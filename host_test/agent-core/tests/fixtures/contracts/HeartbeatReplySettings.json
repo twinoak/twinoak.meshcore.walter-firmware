@@ -1,0 +1,1 @@
+{"serverTime":"2026-09-23T14:00:01Z","budget":{"maxTransactionsPerMinute":2,"minGapSeconds":20},"pollIntervalS":30,"jobsWaiting":true,"settings":{"report":true,"ask":{"id":12,"set":[{"key":"display.timeout","value":"600"},{"key":"mqtt1.password","value":"mqtt-pw-sample"},{"key":"log.frames"}]}}}

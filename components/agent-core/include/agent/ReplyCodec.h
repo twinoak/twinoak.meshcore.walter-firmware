@@ -105,12 +105,22 @@ bool parseRepeaterStats(const uint8_t* stats, size_t len, StatusReading& out);
 // association's verify step records, and beside it the name the repeater answers on the radio
 // and whatever its owner wrote there for anybody who logs in.
 //
-// The two widths are the firmware's own fields less their terminators - `node_name[32]` and
-// `owner_info[120]` of src/helpers/CommonCLI.h - and the same two numbers StatusResult holds its
-// `MaxNodeName` and `MaxOwnerInfo` to. A line longer than its field is a firmware this library
-// does not know; it is kept, cut, with `nodeNameCut` or `ownerInfoCut` set so that the job's log
-// can say so.
-constexpr size_t kMaxFirmwareVersionLen = 24;
+// The name's and the owner info's widths are the firmware's own fields less their terminators -
+// `node_name[32]` and `owner_info[120]` of src/helpers/CommonCLI.h - and the same two numbers
+// StatusResult holds its `MaxNodeName` and `MaxOwnerInfo` to.
+//
+// **The version line has no field in the firmware**: `FIRMWARE_VERSION` is whatever a build
+// defines, and an observer build's is 26 characters (`v1.17.1.2-observer-8998409`). This library
+// gave it 24 until task p1.23-75 and said nowhere that it cut, so a repeater running one was read
+// as `v1.17.1.2-observer-89984` by a status job and whole by the nightly `ver` of a config read:
+// two spellings of one firmware, and meshmaster.dk's *Firmware changed* mailed four times in
+// twenty days for a firmware nobody had touched. So the width is the one the `ver` reply already
+// has - `kMaxConfigTextLen` is **this** constant (agent/ConfigRead.h) - and 64 is what the
+// server's own `firmware_observed` column holds (`RegisterLimits.Firmware`).
+//
+// A line longer than its width is kept, cut, with `firmwareCut`, `nodeNameCut` or `ownerInfoCut`
+// set so that the job's log can say so.
+constexpr size_t kMaxFirmwareVersionLen = 64;
 constexpr size_t kMaxNodeNameLen = 31;
 constexpr size_t kMaxOwnerInfoLen = 119;
 
@@ -126,6 +136,7 @@ struct OwnerInfoReply {
   // absent one stores nothing), so the result has to be able to tell them apart.
   bool hasNodeName = false;
   bool hasOwnerInfo = false;
+  bool firmwareCut = false;
   bool nodeNameCut = false;
   bool ownerInfoCut = false;
 };
