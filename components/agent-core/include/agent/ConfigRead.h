@@ -59,7 +59,12 @@ constexpr size_t kMaxAclValueLen = static_cast<size_t>(kAccessListMaxEntries) * 
 constexpr int kMaxConfigRawLines = 12;
 constexpr int kConfigRawSlots = kMaxConfigRawLines + 1;
 constexpr size_t kMaxConfigRawLen = 200;
-constexpr size_t kMaxConfigTextLen = 64;  // `ver` and `board`
+// `ver` and `board`, the two keys that are not a `get`. The `ver` reply **is** the firmware's
+// version line, which the owner-info reply of a status job carries too, so the two readings of
+// one firmware are held to one width since task p1.23-75: `kMaxFirmwareVersionLen`, 64, which is
+// also what the server's `firmware_observed` column holds. `board` is kept to the same number,
+// as it always was - both come out of CommonCLI's one 160-byte buffer.
+constexpr size_t kMaxConfigTextLen = kMaxFirmwareVersionLen;
 
 struct ConfigValue {
   char key[kMaxConfigKeyLen + 1] = {0};

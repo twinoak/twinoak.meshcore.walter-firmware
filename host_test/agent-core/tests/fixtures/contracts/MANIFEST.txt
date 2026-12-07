@@ -1,5 +1,5 @@
 # The contract fixtures of the .NET agent, copied - never edited here.
-# source: twinoak/meshmaster.dk/tests/fixtures/contracts at commit 28daabd1d3426989a50e579963710d58de7e39cd
+# source: twinoak/meshmaster.dk/tests/fixtures/contracts at commit d1fe99bb24232148435bbee49cef97f5a8e143e1
 # written by tools/sync-fixtures.ps1; see README.md in this directory
 #
 # sha256                                                           bytes  name
@@ -15,12 +15,16 @@ d2fbe1ade4e5076051135b53cf71bcb2468df285d167096822e10583a066b07b      92  AgentF
 a7389b66dbacf0b120fef712c51b073f6c0d6942b291e09d50d32005de2425ca     260  AgentHeartbeatNoKey.json
 2991fa2724df8d42187922d9cd8a56a768cfe1fcd9d999009366c52ad02657c5     495  AgentHeartbeatNoWake.json
 082d3883487506e3910dfd63a822dc9b7b78a766fe0ed26226e4f268e1c628e1     936  AgentHeartbeatObserver.json
+dbc4ea09637308ef16548e1613ac46b859495dd8bc6c54310084ff3c33f04f1b     580  AgentHeartbeatSettings.json
 a8d5005d51ae538ab8fc26ad4838d28c726ee9c0bd7a7038bde6ea3e9503a4c4     594  AgentHeartbeatUpdate.json
 f0362154dfac93d78c4274a0b00afc007700eca22c304545620bfa66e8b96931     381  AgentObserver.json
 c678c7403596ceb9d46ed4257f5c1979d2ae60f39a8de6147787a285cad2f6e9     204  AgentObserverSlot.json
 90c99cdfc099939b0782803cc17ecd758fb35b82de38c984c1320c70f7d8e6e6      51  AgentTransportList.json
 9e5f209fcc1c3cb2aa1d7218cba2d2665a69b72d9129a90a2efe643938db42ac     423  ClaimedJob.json
 c4014a3c623935dc4451d33152df277780772059953fca9bf5ada01723797db5      10  ClaimRequest.json
+e91bad5d4a1fdea1b40969fd9fcaf686e1e2d36e1fd9fc6a0702639689a6b901      28  ClaimRequestHolding.json
+128efa468f516e595fda8e83d528f5fd7fc0bdbc1d1d04b1827bc1e6e223fd11      23  ClaimRequestHoldingNothing.json
+41cf4f0b5c229fc5bddb4edb0254e3180c08c2e9e77001ce0f668aa7677b0014      32  ClaimRequestLeft.json
 27efa8a4cac2d53923ae78462f67307419e1d2e3639a7b3069ac09f6a119fd2b     470  ClaimResponse.json
 eca3b6d765c6e2c265dadd65640df25b8781a37fff3559b2f3389064312ae450      49  CliPayload.json
 44685f101c0b49962165fe3d31c5d44bc8efe62b08381e0541e15ba510943186      81  CliResult.json
@@ -55,10 +59,13 @@ b9cc3aeedd7fdd50136313ede885f3c09d7e18f6fb352226b4bb3989bb03865d      56  Firmwa
 0dd4d818548bf5bb067dcfba73e7bb4f82f40900a11ffc6a945e8a1ae890fd5e      28  FirmwareWalterSlot.json
 be45b910f4b0557c96dc4f532e00b23606bc938d7f82c4ee455de357e270c46e     107  FirmwareWalterState.json
 dc7ff0a2038bb700cea361ce1766f3dda059896ecf25e77518ce6efae5fc81f0     135  HeartbeatReply.json
+03934e1ff77481a8bca2163d61837fd0c187da3b9859b2d8c32d5a5efe748f9b     297  HeartbeatReplySettings.json
 72eba4f1e0f185b6cd2d9ab0da8c5cdddec0a5c69b0a1d347884026cec1e1161     354  HeartbeatReplyUpdate.json
+fa7a61c8b2cc84c0af4d0696e2a00151d09691406ff547249251ef3239fb8b83      25  HeartbeatSettings.json
 c17145bf61a3712674057d1a5a8d2ac9ad16566c801d3329fbd74dfd6f1b6970      41  HeartbeatUpdate.json
 6ee498fbe9c18e1db7baec435f5d0e72fc13b0ce8681327666dd45de1c286a0d     126  JobCredential.json
 f39804cbd8b263563ddf42a595076e1102ed76a4dcbcc0baeeb70b009ea35865      65  JobResultReply.json
+64f9ffb81a1467c371d2f8d9e7cd2b1d4c897245b89d1568203e77bda2ab8ecf      84  JobResultReplyWaiting.json
 1988b7bd8aeb5a4bcce7311fb33d82ca5e0207dd418364702bd4e948f5ec1683     598  JobResultReport.json
 b3d315b1ab6cf52d922d0b9df34ccbca7e63e7a9b286961b8d6862062c332eac     383  JobResultReportAtGuest.json
 0aef12f18aa353b60a291a93aaae9514e3a8b0ac06daf2e8b86699d7d965970b     247  JobResultReportFailed.json
@@ -71,6 +78,7 @@ a4137b88462e1f7ef8786145e5549ec97b2d9844eb18a0a4df08a099bd87ea22     105  Neighb
 a804d97ac51a7655e4ed7b6d288223fb52d32910ffcd612b7e16cf1496011399      25  NoiseScopeLinesReply.json
 26885d473298bc81402d9971b529a128622b32a7e8dece5b6e46f1081f23148f     264  NoiseScopeSessionPayload.json
 726af1f7380b3ef07c276616f55876b6eeb5178341cac03bcf7f1e66dd310ac4     824  NoiseScopeSessionResult.json
+49029270ef64d338423bca20df04407e586f16b802665f54720d4521a55a48de     669  NoiseScopeSessionResultRefused.json
 750df6764a67b080dd146b2f2895c14b108f389908d78a7dd512ab5587fc4a90      47  NoiseScopeSessionStep.json
 cd33e5e44e8b8603b8fb20a1a83e39e7053a55d21af2683f36857d0745dceac8      42  NoiseScopeStepResult.json
 a4902440aff8b2eba4e06d4e448cef8afbdbbf496b764d19e35c34d4ea85e6dd     265  Observation.json
@@ -87,6 +95,12 @@ e5cc9f7f5b7979d2db01acd3264961096012e9040b2f0bf2b223fde6064ce370      17  PowerC
 ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356       3  RebootPayload.json
 7b731d186f9ad59a58b90c94d1288177716b09356971bf482dccc0fe6ff084df      34  RebootResult.json
 22507394421e31d00a74fc1e79a4a5fc7118b583c429698a85f2c33a9308e99d      57  RepeaterRef.json
+6bf99152ceeea8704931920ffa5a617883dc55032e341ea92e12704a4987462d     243  SettingDescription.json
+c6870592e69664711988a7bfd51e5fe4cb602c0a587e0d0519a2adb891cf60be     129  SettingsAsk.json
+d35e3662feee7e76f8248c8c82a8e33f16ebf5a14ac94b3343d1f9762bcd44a6     151  SettingsReply.json
+f7f27b47bcd9df1ca7124547162645d7b096f806fbc635c652923f97bd422164     543  SettingsReport.json
+69633dcc5ece115b87805378d2a6636896259851be9cf7bde202f4b750561ae5      81  SettingsResult.json
+d52c05a8c8711103e6995daf4ccbc6670873830eb051e97409402f3fad7e1048      40  SettingValue.json
 ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356       3  StatusPayload.json
 ee8063bcdf61e18d35da8e1a2a804ced3dd571c097c9c85f2b840da851362703     364  StatusResult.json
 ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356       3  TelemetryPayload.json

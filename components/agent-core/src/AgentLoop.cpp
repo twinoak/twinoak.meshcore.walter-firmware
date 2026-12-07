@@ -155,6 +155,14 @@ void AgentLoop::loop() {
     doUpdateResult();
     return;
   }
+  // And the settings' turn, for the same reason (task p1.25-77): the server is waiting an hour
+  // for the result of an ask and asks for a report at every heartbeat until one arrives, and
+  // neither is anything this board has to put on the air. One post a turn, and the flag is set by
+  // a heartbeat that was answered, so this is a step of the loop and not a loop of its own.
+  if (settingsDue_) {
+    doSettings();
+    return;
+  }
   // A claim before the batch: the server said work was waiting, and a job on the air is what
   // this exit node is for. One claim per heartbeat that said so.
   //
@@ -271,6 +279,16 @@ void AgentLoop::buildHeartbeat(Heartbeat& hb) {
       hb.update = &update_;
       updateWritten_ = true;
     }
+  }
+  // The settings, last (task p1.25-77; meshmaster.dk's D-56 and its task p4.52-271): the revision
+  // of what this consumer would report, and the ask it has in hand. Writing the member at all is
+  // what says the board can be set from the server, so there is nothing at all when there is no
+  // provider or when it answers false - and then the heartbeat is byte for byte what it was. This
+  // library knows only that it is an object the provider fills.
+  hb.settings = nullptr;
+  if (settingsProvider_ != nullptr) {
+    settings_ = HeartbeatSettings();
+    if (settingsProvider_->describeSettings(settings_)) hb.settings = &settings_;
   }
 }
 
@@ -391,6 +409,10 @@ bool AgentLoop::doHeartbeat() {
   hb.errorCount = static_cast<int>(sizeof errors / sizeof errors[0]);
 
   HeartbeatReply reply;
+  // Where an ask's keys are to be copied, if one comes: the store this loop's consumer gave it,
+  // and nullptr for a consumer that gave none - which is a consumer that takes no ask
+  // (task p1.25-77). It is the one field of the reply this end fills.
+  reply.settingsStore = settingsStore_;
   const bool ok = meter_.spend(0, [&] { return server_->postHeartbeat(hb, reply); });
   inHeartbeat_ = false;
   // Whatever happened, the next one is due an interval from now: a failure backs off on top.
@@ -433,6 +455,23 @@ bool AgentLoop::doHeartbeat() {
       LOG_W("server: the heartbeat reply carried an `update` this agent could not read; it was dropped");
     }
     updateResultDue_ = true;
+  }
+  // The settings (task p1.25-77). The member as it came, and then the turn the provider's report
+  // or result gets. **The store is wiped the moment the provider has had the ask**: a value of one
+  // is a secret as far as this library knows, so nothing of it outlives the call.
+  if (settingsProvider_ != nullptr) {
+    if (reply.hasSettings) {
+      if (reply.settings.hasAsk && reply.settings.ask.truncated) {
+        LOG_W("settings: ask %lld names more than this agent can read; the provider is to refuse it whole",
+              reply.settings.ask.id);
+      }
+      settingsProvider_->onSettingsReply(reply.settings);
+    }
+    if (reply.settingsRefused) {
+      LOG_W("server: the heartbeat reply carried a `settings` this agent could not read; it was dropped");
+    }
+    if (settingsStore_ != nullptr) settingsStore_->wipe();
+    settingsDue_ = true;
   }
   LOG_D("server: heartbeat reply: serverTime %s, budget %d/min gap %d s, poll %d s, jobs waiting %s",
         reply.serverTime, reply.budget.maxTransactionsPerMinute, reply.budget.minGapSeconds, reply.pollIntervalS,
@@ -480,6 +519,96 @@ void AgentLoop::doUpdateResult() {
   }
   LOG_W("update: the result of update %lld did not go through; it is posted again at the next heartbeat", id);
   noteFailure(server_->lastCall());
+}
+
+void AgentLoop::doSettings() {
+  settingsDue_ = false;
+  settingsOutcome_ = StepOutcome::Skipped;
+  if (settingsProvider_ == nullptr || settingsBody_ == nullptr || settingsBodyLen_ == 0) return;
+  // The result first: the server gives an ask an hour to be answered and asks for a report at
+  // every heartbeat until one comes, so the one with a clock on it goes first. One post a turn.
+  if (doSettingsResult()) return;
+  doSettingsReport();
+}
+
+bool AgentLoop::doSettingsResult() {
+  long long id = 0;
+  SettingsResult result;
+  if (!settingsProvider_->resultToPost(id, result)) return false;
+  const size_t len = writeSettingsResult(result, settingsBody_, settingsBodyLen_);
+  if (len == 0) {
+    LOG_E("settings: the result of ask %lld did not fit in %u byte(s) and did not go out", id,
+          static_cast<unsigned>(settingsBodyLen_));
+    settingsProvider_->onSettingsResultPosted(id, false, false);
+    settingsOutcome_ = StepOutcome::Failed;
+    return true;
+  }
+  if (!meter_.mayPost(len)) {
+    LOG_I("settings: the result of ask %lld is kept for the next wake: %u byte(s) and %u left", id,
+          static_cast<unsigned>(len), static_cast<unsigned>(meter_.bytesLeft()));
+    settingsOutcome_ = StepOutcome::NoBudget;
+    return true;
+  }
+  bool notFound = false;
+  const bool ok = meter_.spend(len, [&] { return server_->postSettingsResult(id, settingsBody_, len, notFound); });
+  settingsProvider_->onSettingsResultPosted(id, ok, notFound);
+  settingsOutcome_ = ok || notFound ? StepOutcome::Done : StepOutcome::Failed;
+  if (ok) {
+    LOG_I("settings: the result of ask %lld was taken by the server", id);
+    succeeded();
+    return true;
+  }
+  if (notFound) {
+    // The one 404: an id that is not this exit node's, or is no ask at all. The server has
+    // nothing to record and nothing to wait for, so this is an answer and not a failure - it
+    // earns no backoff, as an update's own 404 does not.
+    LOG_W("settings: the server does not know ask %lld; its result is not posted again", id);
+    return true;
+  }
+  LOG_W("settings: the result of ask %lld did not go through; it is posted again at the next heartbeat", id);
+  noteFailure(server_->lastCall());
+  return true;
+}
+
+bool AgentLoop::doSettingsReport() {
+  SettingsReport report;
+  if (!settingsProvider_->reportToPost(report)) return false;
+  const size_t len = writeSettingsReport(report, settingsBody_, settingsBodyLen_);
+  if (len == 0) {
+    // A report this buffer cannot hold is a report no server would take either: the contract's
+    // own bound is 16 384 characters of JSON (mm::kMaxSettingsReportLen), and the provider is the
+    // only thing that can shorten its table.
+    LOG_E("settings: the report did not fit in %u byte(s) and did not go out",
+          static_cast<unsigned>(settingsBodyLen_));
+    settingsProvider_->onReportPosted(false, false);
+    settingsOutcome_ = StepOutcome::Failed;
+    return true;
+  }
+  if (!meter_.mayPost(len)) {
+    LOG_I("settings: the report is kept for the next wake: %u byte(s) and %u left",
+          static_cast<unsigned>(len), static_cast<unsigned>(meter_.bytesLeft()));
+    settingsOutcome_ = StepOutcome::NoBudget;
+    return true;
+  }
+  bool refused = false;
+  const bool ok = meter_.spend(len, [&] { return server_->postSettingsReport(settingsBody_, len, refused); });
+  settingsProvider_->onReportPosted(ok, refused);
+  settingsOutcome_ = ok || refused ? StepOutcome::Done : StepOutcome::Failed;
+  if (ok) {
+    LOG_I("settings: the report went out: %u byte(s)", static_cast<unsigned>(len));
+    succeeded();
+    return true;
+  }
+  if (refused) {
+    // The 400: the server named a field it would not store, nothing of the report was kept and
+    // the one it already holds stands. The same bytes again would earn the same answer, so this
+    // is an answer and not a failure to back off from - the provider heard it and decides.
+    LOG_W("settings: the server would not store the report; it is not posted again as it stands");
+    return true;
+  }
+  LOG_W("settings: the report did not go through; it is posted again at the next heartbeat");
+  noteFailure(server_->lastCall());
+  return true;
 }
 
 AgentLoop::Posted AgentLoop::postWhatWaits() {
@@ -772,6 +901,16 @@ void AgentLoop::wakeResults(WakeReport& report) {
   }
 }
 
+void AgentLoop::wakeSettings(WakeReport& report) {
+  if (settingsProvider_ == nullptr || !settingsDue_) return;
+  if (!uplinkTimeLeft()) {
+    report.settings = StepOutcome::NoTime;
+    return;
+  }
+  doSettings();
+  report.settings = settingsOutcome_;
+}
+
 void AgentLoop::wakeJobs(WakeReport& report) {
   claimDue_ = false;
   if (!lastJobsWaiting_) return;
@@ -1006,6 +1145,7 @@ WakeReport AgentLoop::wake(const WakeIntent& intent, const Budget& budget) {
     // link that just failed. The backoff is in `sleepAtLeastS` and the next wake honours it.
     if (!halted_ && report.heartbeat == StepOutcome::Done) {
       wakeResults(report);
+      wakeSettings(report);
       wakeJobs(report);
       wakeObservations(report);
     }
@@ -1030,9 +1170,10 @@ WakeReport AgentLoop::wake(const WakeIntent& intent, const Budget& budget) {
   wakeReport_ = nullptr;
   meter_.endWake();
 
-  LOG_I("wake: config %s, heartbeat %s, results %s, claim %s, jobs %s, observations %s", stepOutcomeName(report.config),
-        stepOutcomeName(report.heartbeat), stepOutcomeName(report.results), stepOutcomeName(report.claim),
-        stepOutcomeName(report.jobs), stepOutcomeName(report.observations));
+  LOG_I("wake: config %s, heartbeat %s, results %s, settings %s, claim %s, jobs %s, observations %s",
+        stepOutcomeName(report.config), stepOutcomeName(report.heartbeat), stepOutcomeName(report.results),
+        stepOutcomeName(report.settings), stepOutcomeName(report.claim), stepOutcomeName(report.jobs),
+        stepOutcomeName(report.observations));
   LOG_I("wake: %d claim(s)%s%s, %d job(s) run, %d not run, %d transaction(s), %d batch(es), %u byte(s) posted; "
         "%lu ms of %lu at the server%s; next in %d s%s%s%s",
         report.claimsMade, report.claimsEndedBy[0] == '\0' ? "" : ", then ", report.claimsEndedBy,

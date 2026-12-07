@@ -214,6 +214,10 @@ struct WakeReport {
   StepOutcome config = StepOutcome::Skipped;
   StepOutcome heartbeat = StepOutcome::Skipped;
   StepOutcome results = StepOutcome::Skipped;
+  // The settings step (task p1.25-77): the one thing a settings provider had to say, if it had
+  // one. `Skipped` for every consumer that gave the loop no provider, which is what every wake
+  // before that task reported.
+  StepOutcome settings = StepOutcome::Skipped;
   StepOutcome claim = StepOutcome::Skipped;
   StepOutcome jobs = StepOutcome::Skipped;
   StepOutcome observations = StepOutcome::Skipped;
@@ -406,6 +410,66 @@ class IUpdateProvider {
   ~IUpdateProvider() {}
 };
 
+// Where the heartbeat's `settings` member comes from, where the reply's goes, and whose report and
+// result are posted (task p1.25-77; meshmaster.dk's D-56 and its task p4.52-271). Like the
+// observer and the update above, **this library does not know what a setting is** - not a key, not
+// a kind, not a value, not a bound, and not whether a value is good - and it is not going to: a
+// consumer whose settings can be set from the server gives the loop one of these, and the loop
+// carries four things between it and the server and decides none of them.
+//
+// A consumer that has none gives the loop nothing, and then there is no `settings` member in the
+// heartbeat, no reply member is read, no report is enumerated and neither route is called: **its
+// heartbeat is byte for byte the heartbeat it sent before**, and the server's own rule - a board
+// that writes no member is never asked - is what makes that safe. On this firmware the provider is
+// task p1.25-78's, over its own table of keys.
+//
+// **A secret's value never comes back.** The ask's values are handed to `onSettingsReply` and the
+// store they came in is wiped the moment that call returns, so nothing of one outlives the call in
+// this library; a report carries whether a secret is set and never its value, which is the
+// provider's own rule to keep (the contract's §6).
+class ISettingsProvider {
+ public:
+  // Fill `out` for the heartbeat about to go, and return true; false leaves the member out, which
+  // is how a provider says *this board's settings are its console's* - and such an exit node is
+  // never asked and is asked for no report. `out` is the loop's and is fresh at every call; the
+  // `revision` it is given is the provider's and must stay valid until the heartbeat has been
+  // posted - the loop copies nothing, as it copies nothing of HeartbeatIdentity.
+  virtual bool describeSettings(HeartbeatSettings& out) = 0;
+
+  // The `settings` of a reply, as it came: whether a report is wanted, and the ask if there is
+  // one. The loop hands over every one it reads, including the same ask `id` again: **what is new
+  // is the provider's to decide**, because only it knows what it has in hand. Called from inside
+  // the heartbeat, which on some consumers happens inside a job (`heartbeatIfOverdue`), so a
+  // provider that writes flash does its work from its own loop and not here.
+  //
+  // The ask's keys are read through `reply.ask.keys` and are **gone when this returns**. An ask
+  // that says `truncated` is larger than this library can carry and is one to refuse whole.
+  virtual void onSettingsReply(const SettingsReply& reply) = 0;
+
+  // A report waiting to go: its revision, and the keys to enumerate. False when none waits, which
+  // is the usual answer. The loop writes the bytes through `mm::writeSettingsReport` and the
+  // strings every key hands back are borrowed for that one call.
+  virtual bool reportToPost(SettingsReport& out) = 0;
+
+  // What that post came to: `taken` for the 200, `refused` for the 400 the server answers a
+  // report it will not store - naming the field, and storing nothing, so the same bytes again
+  // would earn the same answer. Both mean the report stops being posted; neither means it was
+  // kept. False twice is a post that did not go through, and the report waits for the next
+  // heartbeat's turn.
+  virtual void onReportPosted(bool taken, bool refused) = 0;
+
+  // A result waiting to go: the ask's `id`, and the result to write. False when none waits.
+  virtual bool resultToPost(long long& id, SettingsResult& out) = 0;
+
+  // What that post came to: `taken` for the 200, `notFound` for the one 404. Both mean the result
+  // stops being posted; neither means it was kept. Anything else is false twice and the result
+  // waits for the next heartbeat's turn.
+  virtual void onSettingsResultPosted(long long id, bool taken, bool notFound) = 0;
+
+ protected:
+  ~ISettingsProvider() {}
+};
+
 class AgentLoop {
  public:
   using Counters = AgentCounters;
@@ -426,6 +490,25 @@ class AgentLoop {
   // default - is a consumer that cannot, and its heartbeat does not change by a byte. May be set
   // and unset at any time.
   void setUpdateProvider(IUpdateProvider* provider) { updateProvider_ = provider; }
+
+  // The settings in the heartbeat, the member of its reply, and the report and the result posted,
+  // for a consumer whose settings can be set from the server (ISettingsProvider above). Optional
+  // and additive: nullptr - the default - is a consumer whose settings are its console's, and its
+  // heartbeat does not change by a byte.
+  //
+  // The RAM is the caller's, as a kept image's is (`setRetained`): the library allocates nothing.
+  // `store` is where the keys of an ask are copied as a reply is read - about 2.3 kB, and
+  // `SettingsAskKeys` is sized for any ask that fits a two-kilobyte reply body - and `body` is
+  // where the report and the result are written before they go out, which is the one buffer sized
+  // from the contract (`mm::kMaxSettingsReportLen`, 16 384, is the most the server will take; a
+  // provider whose table is smaller sizes it from its own largest report). Both must outlive the
+  // loop. A provider handed over without either is never asked for anything.
+  void setSettingsProvider(ISettingsProvider* provider, SettingsAskKeys* store, char* body, size_t bodyLen) {
+    settingsProvider_ = provider;
+    settingsStore_ = store;
+    settingsBody_ = body;
+    settingsBodyLen_ = bodyLen;
+  }
 
   void loop();
 
@@ -577,6 +660,13 @@ class AgentLoop {
   // The one result of an update the server asked for, at every heartbeat's turn until the server
   // takes it or answers the one 404 (task p1.15-61).
   void doUpdateResult();
+  // The one thing a settings provider has to say, at every heartbeat's turn (task p1.25-77): the
+  // result of an ask first, because the server is waiting an hour for it, and then the report it
+  // asked for. One post a turn, as an update's result is one post a turn.
+  void doSettings();
+  // Each returns true when the provider offered that thing, whatever came of the post.
+  bool doSettingsResult();
+  bool doSettingsReport();
   // One observation batch, bounded by what a wake may still post (the ledger's `bytesLeft`): a
   // batch that will not fit is shortened until it does, and `loop()`, whose ledger has no
   // bounds, sends the batch it always sent.
@@ -595,6 +685,10 @@ class AgentLoop {
   // The jobs of one claim, each priced before it goes on the air. `count` is what that claim
   // handed over.
   void wakeRunClaimed(WakeReport& report, int count);
+  // The settings step of one wake (task p1.25-77), bounded by the same ledger as every other: a
+  // report that will not fit the bytes the wake has left is **kept** for the next wake and the
+  // step says `NoBudget`, because a bound of ours is not a failure of the server's.
+  void wakeSettings(WakeReport& report);
   void wakeObservations(WakeReport& report);
   // The end of a wake: the kept results and the waiting adverts into the store as one image, if
   // there is a store and the image would differ from what it holds (task p1.6-22).
@@ -660,6 +754,19 @@ class AgentLoop {
   HeartbeatUpdate update_;
   bool updateWritten_ = false;   // the member went out with the heartbeat that is on the wire
   bool updateResultDue_ = false; // a heartbeat was answered: the result, if one waits, goes next
+
+  // The settings (task p1.25-77). The provider's, the two pieces of the caller's RAM it is given
+  // with, and the member of one heartbeat - which outlives buildHeartbeat() as the three above do.
+  ISettingsProvider* settingsProvider_ = nullptr;  // nullptr: no `settings` member, no ask, no post
+  SettingsAskKeys* settingsStore_ = nullptr;
+  char* settingsBody_ = nullptr;
+  size_t settingsBodyLen_ = 0;
+  HeartbeatSettings settings_;
+  bool settingsDue_ = false;     // a heartbeat was answered: the provider gets its turn next
+  // What that turn came to, for the wake's report: `Skipped` when the provider had nothing to
+  // say, which is the usual answer. A member and not a return value because `doSettings()` is
+  // also `loop()`'s step, which has no report to fill.
+  StepOutcome settingsOutcome_ = StepOutcome::Skipped;
 
   ObservationRing ring_;
   Counters counters_;
