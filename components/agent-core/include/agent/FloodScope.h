@@ -39,6 +39,14 @@ enum class FloodMode : uint8_t { Scoped, Unscoped };
 // `Never` is for the day unscoped floods stop being forwarded at all.
 enum class UnscopedRetry : uint8_t { Retry, Never };
 
+// The longest region name a scope can carry. `RegionEntry::name` is `char[31]` in the firmware
+// this repository pins, so thirty characters and the NUL; `src/mesh/TransportScope.h`'s
+// `kRegionNameCap` is the board's own reading of the same line, and `AgentMesh.cpp` holds the two
+// numbers against each other with a static_assert. It is here because a job may now **name** a
+// scope for one of its floods (`ClaimedJob::floodScope`, task p1.29-86) and the library has to
+// have somewhere to put the name.
+constexpr size_t kFloodScopeNameCap = 30;
+
 // The one word `flood.scope` may carry that is not a region's name: every flood goes out with no
 // transport code at all. The same word the contract has (`AgentFloodScopes.Unscoped`).
 extern const char kFloodScopeUnscoped[];
@@ -87,12 +95,15 @@ class FloodPolicy {
   void begin();
   // The mode the next flood of this transaction goes out in, given the mesh's scope: always
   // `Unscoped` when the scope is `*` (there is nothing to drop and nothing to add), else
-  // `floodModeFor`.
+  // `floodModeFor`. **Outside a transaction** no flood of this one has been counted, so the answer
+  // is the first flood's - scoped, under either setting of `flood.unscoped` (task p1.29-86).
   FloodMode modeForNextFlood(const char* scope) const;
   // What the send came to. `flooded` false is a direct send: not counted, and it does not advance
-  // the transaction's flood number.
+  // the transaction's flood number. **A send made outside a transaction moves nothing at all**
+  // (task p1.29-86): a `route.flood` opens none, because its flood is somebody else's scope and
+  // says nothing about whether this board's own unscoped try still earns its airtime.
   void sent(bool flooded, FloodMode mode);
-  // A reply came back to the last send.
+  // A reply came back to the last send. Outside a transaction, nothing - as `sent` above.
   void answered();
   // The transaction is over: one count moves if it ever flooded.
   void end();

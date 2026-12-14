@@ -50,7 +50,11 @@ struct PostedResult {
 class FakeUplink : public mm::IUplink {
  public:
   // What the server answered, where it was not 200.
-  enum class Fault : uint8_t { None, Unreachable, Unauthorized, RateLimited, ServerError, Discard, NotFound };
+  // `Discard` (422), `NotFound` (404) and `BadRequest` (400) are the three of these that
+  // `mm::resultIsTheServersVerdict` calls a verdict on the body; the other three are not. The
+  // 400 is the one of 24 November 2026 (task p1.22-72): meshmaster.dk turned a result away for
+  // what it said.
+  enum class Fault : uint8_t { None, Unreachable, Unauthorized, RateLimited, ServerError, Discard, NotFound, BadRequest };
 
   explicit FakeUplink(FakePlatform& platform) : platform_(platform) {
     configJson_ = contract("AgentConfig");
@@ -127,6 +131,45 @@ class FakeUplink : public mm::IUplink {
     updateFaultCalls_ = calls;
   }
 
+  // ------------------------------------------------------------------ the settings (task p1.25-77)
+
+  // A reply that carries the `settings` member: *post me a report*, an ask, or both. `ask` is the
+  // `set` array as JSON, empty for no ask - which is the contract fixture `SettingsAsk.json`'s own
+  // array when a test wants that one. This fake's own server time, so nothing of the clock moves.
+  void answerSettings(bool wantsReport, long long askId, const std::string& set,
+                      bool jobsWaiting = false) {
+    char iso[32];
+    mm::formatUtc(serverEpoch_ != 0 ? serverEpoch_ : platform_.clock().now(), iso, sizeof iso);
+    std::string json = "{\"serverTime\":\"";
+    json += iso;
+    json += "\",\"budget\":{\"maxTransactionsPerMinute\":60,\"minGapSeconds\":1},\"pollIntervalS\":30,";
+    json += std::string("\"jobsWaiting\":") + (jobsWaiting ? "true" : "false");
+    json += std::string(",\"settings\":{\"report\":") + (wantsReport ? "true" : "false");
+    if (!set.empty()) {
+      char ask[64];
+      std::snprintf(ask, sizeof ask, ",\"ask\":{\"id\":%lld,\"set\":", askId);
+      json += ask;
+      json += set;
+      json += "}";
+    }
+    json += "}}";
+    heartbeatReplyJson_ = json;
+  }
+
+  // The next `calls` posts of a settings report answer this instead of 200. `Fault::BadRequest`
+  // is the 400 the server answers a report it will not store, which is an answer and not a
+  // failure.
+  void failSettingsReports(Fault fault, int calls) {
+    settingsReportFault_ = fault;
+    settingsReportFaultCalls_ = calls;
+  }
+
+  // The same for the result of an ask. `Fault::NotFound` is the one 404.
+  void failSettingsResults(Fault fault, int calls) {
+    settingsResultFault_ = fault;
+    settingsResultFaultCalls_ = calls;
+  }
+
   // Every batch id this fake has been handed, whether its answer reached the board or not: a
   // post under an id that is in here is answered *had it already*, as the server answers one.
   const std::set<std::string>& seenBatches() const { return seenBatches_; }
@@ -156,6 +199,12 @@ class FakeUplink : public mm::IUplink {
     resultFault_ = fault;
     resultFaultCalls_ = calls;
   }
+  // One fault for each of the next result posts **in turn**, and `Fault::None` for a post that is
+  // taken (task p1.22-72): a flush whose oldest result is refused, whose second is not reached and
+  // whose third would be taken needs three different answers from three calls, which one fault
+  // and a count cannot give. The list is consumed from the front and takes precedence over
+  // `failResults` while anything is left in it.
+  void failResultsInTurn(std::vector<Fault> faults) { resultFaultTurns_ = std::move(faults); }
   // The next `calls` **claims** answer this, whatever the other calls do: a claim the server
   // **refused** - a 4xx, a 5xx, a 429 - which is the server having spoken, and which a wake does
   // not ask again (task p1.20-70).
@@ -197,9 +246,13 @@ class FakeUplink : public mm::IUplink {
   const std::vector<std::pair<long long, std::string>>& progress() const { return progress_; }
   // Every result of an update this fake was handed, whatever it answered (task p1.15-61).
   const std::vector<std::pair<long long, std::string>>& updateResults() const { return updateResults_; }
+  // Every settings report, and every result of an ask, this fake was handed - whatever it
+  // answered (task p1.25-77). The bytes, because the bytes are the contract.
+  const std::vector<std::string>& settingsReports() const { return settingsReports_; }
+  const std::vector<std::pair<long long, std::string>>& settingsResults() const { return settingsResults_; }
   // The order of the calls, as words: "config", "heartbeat", "result", "claim", "observations",
-  // "extend", "progress", "update-result". What EXIT-NODES §5's order inside one pass is
-  // asserted against.
+  // "extend", "progress", "update-result", "settings-report", "settings-result". What
+  // EXIT-NODES §5's order inside one pass is asserted against.
   const std::vector<std::string>& calls() const { return calls_; }
   int configCalls() const { return configCalls_; }
   int claimCalls() const { return claimCalls_; }
@@ -365,9 +418,17 @@ class FakeUplink : public mm::IUplink {
     return ok;
   }
 
-  bool postJobResult(long long jobId, const char* body, size_t len, bool& jobsWaiting) override {
+  bool postJobResult(long long jobId, const char* body, size_t len, bool& jobsWaiting, int& refusedWith) override {
     jobsWaiting = false;
-    if (!begin("result")) return false;
+    refusedWith = 0;
+    if (!begin("result")) {
+      // The third answer of IUplink::postJobResult (task p1.22-72), decided here exactly as
+      // `AgentClient::postJobResult` decides it on the board: off the status that came back, with
+      // the library's own list and no second copy of it. A fault that reached no server leaves
+      // `call_.httpStatus` 0, which is *not reached*.
+      if (call_.reachable && mm::resultIsTheServersVerdict(call_.httpStatus)) refusedWith = call_.httpStatus;
+      return false;
+    }
     results_.push_back(PostedResult{jobId, std::string(body, len), platform_.millis()});
     // The answer, as the server writes one: `JobResultReply.json`'s members, and `jobsWaiting`
     // last when this server has more for the exit node - the line of task p1.20-69, which is the
@@ -410,6 +471,26 @@ class FakeUplink : public mm::IUplink {
     return true;
   }
 
+  bool postSettingsReport(const char* body, size_t len, bool& refused) override {
+    settingsReports_.emplace_back(body, len);
+    refused = false;
+    if (!begin("settings-report")) {
+      refused = call_.httpStatus == 400;
+      return false;
+    }
+    return true;
+  }
+
+  bool postSettingsResult(long long askId, const char* body, size_t len, bool& notFound) override {
+    settingsResults_.emplace_back(askId, std::string(body, len));
+    notFound = false;
+    if (!begin("settings-result")) {
+      notFound = call_.httpStatus == 404;
+      return false;
+    }
+    return true;
+  }
+
   bool postProgress(long long jobId, const char* body, size_t len) override {
     progress_.emplace_back(jobId, std::string(body, len));
     if (!begin("progress")) return false;
@@ -444,7 +525,10 @@ class FakeUplink : public mm::IUplink {
     call_.rateLimitRemaining = 119;
 
     Fault fault = Fault::None;
-    if (std::strcmp(what, "result") == 0 && resultFaultCalls_ != 0) {
+    if (std::strcmp(what, "result") == 0 && !resultFaultTurns_.empty()) {
+      fault = resultFaultTurns_.front();
+      resultFaultTurns_.erase(resultFaultTurns_.begin());
+    } else if (std::strcmp(what, "result") == 0 && resultFaultCalls_ != 0) {
       fault = resultFault_;
       if (resultFaultCalls_ > 0) resultFaultCalls_--;
     } else if (std::strcmp(what, "claim") == 0 && claimFaultCalls_ != 0) {
@@ -453,6 +537,12 @@ class FakeUplink : public mm::IUplink {
     } else if (std::strcmp(what, "update-result") == 0 && updateFaultCalls_ != 0) {
       fault = updateFault_;
       if (updateFaultCalls_ > 0) updateFaultCalls_--;
+    } else if (std::strcmp(what, "settings-report") == 0 && settingsReportFaultCalls_ != 0) {
+      fault = settingsReportFault_;
+      if (settingsReportFaultCalls_ > 0) settingsReportFaultCalls_--;
+    } else if (std::strcmp(what, "settings-result") == 0 && settingsResultFaultCalls_ != 0) {
+      fault = settingsResultFault_;
+      if (settingsResultFaultCalls_ > 0) settingsResultFaultCalls_--;
     } else if (std::strcmp(what, "observations") == 0 && obsAnswerLost_ != 0) {
       fault = Fault::Unreachable;
       if (obsAnswerLost_ > 0) obsAnswerLost_--;
@@ -490,6 +580,11 @@ class FakeUplink : public mm::IUplink {
         call_.reachable = true;
         call_.httpStatus = 404;
         std::snprintf(call_.error, sizeof call_.error, "http 404");
+        return false;
+      case Fault::BadRequest:
+        call_.reachable = true;
+        call_.httpStatus = 400;
+        std::snprintf(call_.error, sizeof call_.error, "http 400");
         return false;
       case Fault::None:
       default:
@@ -548,8 +643,13 @@ class FakeUplink : public mm::IUplink {
   // leased. Handed back to the first claim that says it does not hold them.
   std::vector<std::pair<long long, std::string>> lost_;
   int resultFaultCalls_ = 0;
+  std::vector<Fault> resultFaultTurns_;
   Fault updateFault_ = Fault::None;
   int updateFaultCalls_ = 0;
+  Fault settingsReportFault_ = Fault::None;
+  int settingsReportFaultCalls_ = 0;
+  Fault settingsResultFault_ = Fault::None;
+  int settingsResultFaultCalls_ = 0;
   uint32_t retryAfterS_ = 0;
   uint32_t callMs_ = 120;
   uint32_t slowCallMs_ = 0;
@@ -562,6 +662,8 @@ class FakeUplink : public mm::IUplink {
   std::vector<std::pair<long long, std::string>> extends_;
   std::vector<std::pair<long long, std::string>> progress_;
   std::vector<std::pair<long long, std::string>> updateResults_;
+  std::vector<std::string> settingsReports_;
+  std::vector<std::pair<long long, std::string>> settingsResults_;
   int configCalls_ = 0;
   int claimCalls_ = 0;
   std::vector<int> claimMaxes_;

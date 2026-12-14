@@ -53,6 +53,12 @@ int transactionsFor(const char* type, CredentialClass credentialClass, int items
     // high, and this is the one place a type's row moves at all.
     return kTransactionsForOwnEntryWrite;
   }
+  if (std::strcmp(type, "route.flood") == 0) {
+    // **The login is the whole job** (task p1.29-86): one flooded login and nothing after it, so
+    // there is no request to price and `transactionsOf` adds the login itself. A survey's hour
+    // costs one transaction an exit node, which is what makes a day of them affordable at all.
+    return 0;
+  }
   // discover is one at best and three at worst; telemetry and a trace are one - and so are the
   // writes (tasks p4-54, p4-55): one command, one reply, sent once.
   return 1;

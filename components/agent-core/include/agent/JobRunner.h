@@ -56,11 +56,22 @@
 //                 restore (there is no session after it, and before it a restore would make the
 //                 command unanswerable), the session dropped
 //
-// A fourteenth and after: a type that is none of the thirteen is offered to the extension the
+// and one measures a route and reads nothing (task p1.29-86; meshmaster.dk's task p4.58-282):
+//
+//   route.flood **one** flooded login and nothing else on the air - no try along a path
+//               whatever the claim carried, no second login, no path-discovery request - in the
+//               region the payload named or this board's own, at the class the claim says. Its
+//               result is a discover's: the route the reply came back by. It keeps **nothing** -
+//               the session it opened is dropped and so is one held for that repeater before it -
+//               and its flood is in **none** of the three flood counts, because the counts say
+//               whether this board's own unscoped try still earns its airtime and a flood
+//               somebody else scoped says nothing about that
+//
+// A fifteenth and after: a type that is none of the fourteen is offered to the extension the
 // board set, if any (IJobExtension.h), before it is answered `unsupported`. The runner still owns
 // the pacing, the lease, the envelope and the log; the extension writes the data and the outcome.
 //
-// And one of the thirteen the mesh cannot carry (IMesh::supports, task p1.6-23) - a trace over a
+// And one of the fourteen the mesh cannot carry (IMesh::supports, task p1.6-23) - a trace over a
 // link that has no request for one - is `unsupported` at no transaction too, with nothing sent
 // and the job never begun on the mesh; the heartbeat did not advertise it either.
 //
@@ -182,6 +193,12 @@ class JobRunner {
     int transactions = 0;
     uint32_t atEpoch = 0;
     bool posted = false;
+    // **The status the server refused this job's result with**, or 0 (task p1.22-72): the result
+    // was made, posted, and turned away for what it said, so it is gone and will not be sent
+    // again. `posted` stays false - it never was - and `jobs` prints the status rather than the
+    // bare *(not posted)*, which is the difference between a result still on its way and one
+    // nobody will ever have.
+    int refusedWith = 0;
   };
   static constexpr int kRemembered = 10;
 
@@ -254,8 +271,8 @@ class JobRunner {
   // calls as it always did, bounded by nothing.
   void setMeter(UplinkMeter* meter) { meter_ = meter; }
 
-  // The handlers compiled in beside the thirteen (IJobExtension.h), or nullptr: the Heltec sets
-  // none. The heartbeat advertises its types after the thirteen.
+  // The handlers compiled in beside the fourteen (IJobExtension.h), or nullptr: the Heltec sets
+  // none. The heartbeat advertises its types after the fourteen.
   void setExtension(IJobExtension* extension) { extension_ = extension; }
   const IJobExtension* extension() const { return extension_; }
 
@@ -319,6 +336,13 @@ class JobRunner {
   // with the timestamps they were made with. Nothing is dropped and nothing goes out of order;
   // with no ledger, or a ledger with no bounds - `loop()`, so the Heltec - the bound is nothing
   // and this is what it always was.
+  //
+  // **A result the server refuses holds nobody back** (task p1.22-72). A post that was *not
+  // reached* stops the flush and is tried again, as it always did; a post the server **refused** -
+  // it answered, and its answer is a verdict on that body (`IUplink::postJobResult`'s
+  // `refusedWith`) - is dropped, counted (`resultsRefused`), said with the job and the status, and
+  // the flush **goes on to the next**. The return is results the server **took**, which a refused
+  // one is not.
   int flushResults();
 
   // How many results are waiting to be posted, which is the heartbeat's `queueDepth`.
@@ -350,6 +374,16 @@ class JobRunner {
   // for the next wake: *kept: budget*, which is a bound of ours and not a failure of the
   // server's, so it backs nothing off (task p1.6-21). The WakeReport carries a wake's own count.
   uint32_t resultsKeptForBudget() const { return resultsKeptForBudget_; }
+
+  // **Results the server refused** (task p1.22-72): posted, answered with a verdict on the body
+  // (`mm::resultIsTheServersVerdict`), and dropped rather than kept - the same bytes would be
+  // refused at every wake for ever. Not a `resultsDropped()`, which is the buffer having run out
+  // of room and is the heartbeat's `resultsDropped`: the heartbeat's counters are a contract and
+  // this is not in them. It is in `status` and in `jobs` at the console, and in the log with the
+  // job and the status.
+  uint32_t resultsRefused() const { return resultsRefused_; }
+  // The status of the last one, or 0: what `status` prints beside the count.
+  int lastRefusedWith() const { return lastRefusedWith_; }
 
   // **What this exit node holds** (API §3's `holding`, task p1.20-70): the ids of the results it
   // keeps and has not had taken, oldest first, into `out` - at most `cap` of them, and the count
@@ -547,7 +581,8 @@ class JobRunner {
   Outcome runClockSync(const ClaimedJob& job, Context& ctx, size_t& dataLen);
   Outcome runPasswordSet(const ClaimedJob& job, Context& ctx, size_t& dataLen);
   Outcome runReboot(const ClaimedJob& job, Context& ctx, size_t& dataLen);
-  // A type that is none of the thirteen, offered to the extension (IJobExtension.h).
+  Outcome runRouteFlood(const ClaimedJob& job, Context& ctx, size_t& dataLen);
+  // A type that is none of the fourteen, offered to the extension (IJobExtension.h).
   Outcome runExtension(const ClaimedJob& job, Context& ctx, size_t& dataLen);
   class ExtensionJob;
   friend class ExtensionJob;
@@ -561,8 +596,12 @@ class JobRunner {
   // The pieces of a config read.
   Outcome readRegions(const ClaimedJob& job, Context& ctx, ConfigSnapshot& snapshot);
   Outcome readAccessList(const ClaimedJob& job, Context& ctx, ConfigSnapshot& snapshot);
-  // The discover's result, from the path the mesh holds now.
-  Outcome learned(const ClaimedJob& job, Context& ctx, LoginResult from, const char* source, size_t& dataLen);
+  // The discover's result, from the path the mesh holds now - and the `route.flood`'s, which is
+  // the same record written by the same code. `keepsNothing` is that job and that job alone
+  // (task p1.29-86): the session its login opened is dropped rather than kept for the next job,
+  // so the line this writes about the session says what really happens to it.
+  Outcome learned(const ClaimedJob& job, Context& ctx, LoginResult from, const char* source, size_t& dataLen,
+                  bool keepsNothing = false);
 
   // The login material of the job's class: the password the claim carried, "" for the ACL login
   // (class acl and none) and for a guest-class job the claim carried no password for - the guest
@@ -698,6 +737,9 @@ class JobRunner {
   }
   // Every remembered job with this id is marked posted, once its result has gone through.
   void markPosted(long long jobId);
+  // A result the server refused: counted, said with the job and the status, and marked on every
+  // remembered job with this id (task p1.22-72). The caller drops the body; this is the book.
+  void noteRefused(long long jobId, int httpStatus);
   // The platform's millisecond clock, under the name every line of JobRunner.cpp already used
   // when it was Arduino's.
   uint32_t millis() const { return platform_->millis(); }
@@ -714,6 +756,22 @@ class JobRunner {
     FloodTransaction(const FloodTransaction&) = delete;
     FloodTransaction& operator=(const FloodTransaction&) = delete;
     FloodPolicy& policy_;
+  };
+  // **The scope one job named, for its one flood** (task p1.29-86). While this lives,
+  // `scopeTheNextSend` tells the mesh `FloodMode::Scoped` whatever this board's own setting is -
+  // the job asked for a region, so `flood.unscoped` and a `flood.scope` of `*` have nothing to
+  // say about it - and `describeSend` prints that region's name. The mesh is told the name by the
+  // handler, before anything goes out, and is told to **drop** it here: the name is for one
+  // flood, sent or not.
+  struct NamedFloodScope {
+    NamedFloodScope(JobRunner& runner, const char* region) : runner_(runner) { runner_.namedFloodScope_ = region; }
+    ~NamedFloodScope() {
+      runner_.namedFloodScope_ = nullptr;
+      if (runner_.mesh_ != nullptr) runner_.mesh_->scopeTheNextFloodAs(nullptr);
+    }
+    NamedFloodScope(const NamedFloodScope&) = delete;
+    NamedFloodScope& operator=(const NamedFloodScope&) = delete;
+    JobRunner& runner_;
   };
   FloodMode scopeTheNextSend();
   void noteSend(SendResult sent, FloodMode mode);
@@ -732,6 +790,9 @@ class JobRunner {
   SessionStore sessions_;
   // The flood scope's rule and its counts (agent/FloodScope.h, task p1.8-32).
   FloodPolicy flood_;
+  // The region the job in hand named for its one flood, or nullptr (task p1.29-86). Points into
+  // the claim, which outlives the job; `NamedFloodScope` above is what sets and clears it.
+  const char* namedFloodScope_ = nullptr;
   // The wake's ledger, or null: AgentLoop::begin lends it (setMeter).
   UplinkMeter* meter_ = nullptr;
 
@@ -745,6 +806,15 @@ class JobRunner {
   uint32_t ran_ = 0;
   uint32_t postFailures_ = 0;
   uint32_t resultsKeptForBudget_ = 0;
+  uint32_t resultsRefused_ = 0;
+  int lastRefusedWith_ = 0;
+  // The one result whose own post - not the queue's, the job's own, the one `post()` makes with
+  // the body it was handed - the server refused, handed from `post()` to the `remember()` that
+  // follows it so that the job's record carries the status (task p1.22-72). The id is kept with
+  // it, so a job that runs again later is never marked from a stale refusal, and both are cleared
+  // the moment they are read.
+  long long postRefusedJob_ = 0;
+  int postRefusedWith_ = 0;
   // API §3's `jobsWaiting` from the answer to the last result posted since the last claim.
   bool lastResultJobsWaiting_ = false;
   // Jobs handed over again whose result this end already kept, and so did not run (task p1.20-70).

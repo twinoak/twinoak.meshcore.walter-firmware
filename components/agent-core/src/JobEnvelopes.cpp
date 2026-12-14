@@ -30,7 +30,7 @@ void copyText(const char* from, char* to, size_t cap) {
 
 const char* const kJobTypes[kJobTypeCount] = {"status",       "telemetry", "neighbours", "config.read",    "config.apply",
                                               "cli",          "trace",     "discover",   "advert.request", "clock.sync",
-                                              "password.set", "acl.set",   "reboot"};
+                                              "password.set", "acl.set",   "reboot",     "route.flood"};
 
 const char* passwordFieldName(PasswordField f) {
   switch (f) {
@@ -88,6 +88,15 @@ bool typeAllowsClass(const char* type, CredentialClass c) {
   // repeater that has not granted our key an entry answers that with silence (task p3.5-40).
   if (std::strcmp(type, "discover") == 0) {
     return c == CredentialClass::Guest || c == CredentialClass::Admin;
+  }
+  // `route.flood` is a measurement and not a read: the login **is** the whole job, and the class
+  // is the one the claim says (task p1.29-86; meshmaster.dk's task p4.58-282, `acl` where this
+  // exit node holds an entry on the repeater and `guest` where it holds none). `admin` is not one
+  // of them - it would put the admin password on the air to measure a route, and rewrite the
+  // entry of this key to admin while doing it - and neither is `none`, which has no login to make
+  // and so no reply to read a route out of.
+  if (std::strcmp(type, "route.flood") == 0) {
+    return c == CredentialClass::Guest || c == CredentialClass::Acl;
   }
   // acl.set, config.read, and everything that writes: the admin password, and nothing less.
   return c == CredentialClass::Admin;
@@ -202,6 +211,26 @@ bool resultReplySaysJobsWaiting(const char* json, size_t len) {
   // this only to an exit node that paces itself, and a reply that does not carry it is not a
   // reply that says there is more.
   return waiting.is<bool>() && waiting.as<bool>();
+}
+
+bool resultIsTheServersVerdict(int httpStatus) {
+  // Written out rather than as a range, because the half of the list that matters is the statuses
+  // that are **not** here: a 401, a 403, a 408, a 429 and every 5xx are about the token, the
+  // pause, the clock or the server, and the result they did not take is posted again when that is
+  // over. Anything this function does not know keeps the result, which is this firmware's
+  // behaviour since the offline buffer was written: a result dropped is gone, and a result kept
+  // too long is counted, said, and bounded by the buffer.
+  switch (httpStatus) {
+    case 400:  // the envelope, or the job type's own contract
+    case 404:  // no such job, or this exit node never attempted it
+    case 409:  // the clientId belongs to another job
+    case 410:
+    case 413:  // larger than the server will read
+    case 422:
+      return true;
+    default:
+      return false;
+  }
 }
 
 bool parseClaimResponse(char* json, size_t len, ClaimedJob* jobs, int max, int& count, uint32_t& serverTime, char* err,
@@ -385,6 +414,22 @@ bool parseClaimResponse(char* json, size_t len, ClaimedJob* jobs, int max, int& 
       // A payload that says nothing is an older server, and that still means "read the version":
       // tests/fixtures/contracts/StatusPayload.json is `{}` for exactly that reason.
       job.statusVersion = payload["version"] | true;
+    }
+    if (!payload.isNull() && std::strcmp(job.type, "route.flood") == 0) {
+      // RouteFloodPayload.Scope (task p1.29-86): optional, and what is **not** done here is any
+      // judgement of it. A name that is no region's - `*`, a private `$name`, a character the
+      // firmware's name alphabet has not got - is kept exactly as it came and refused at the
+      // mesh, where the only thing that knows what a region's key is lives: dropping it here
+      // would turn "a scope this board cannot send in" into "no scope was named", and the flood
+      // would go out in this board's own scope and be reported `ok`. An **empty** string is a
+      // named scope too, and is kept as one: `""` is the member present and saying nothing,
+      // which the mesh refuses like any other name it cannot send in. Only a payload with no
+      // `scope` member at all is *absent*, and that one floods in this board's own scope.
+      const char* scope = payload["scope"].as<const char*>();
+      if (scope != nullptr) {
+        job.hasFloodScope = true;
+        copyText(scope, job.floodScope, sizeof job.floodScope);
+      }
     }
     if (!payload.isNull() && std::strcmp(job.type, "password.set") == 0) {
       const char* field = payload["field"].as<const char*>();
