@@ -147,7 +147,18 @@ std::vector<fake::NeighbourEntry> neighbourList(int count) {
   return list;
 }
 
-// Two invented job types compiled in beside the thirteen: what a consumer of the library does
+// The frames of a job, in order, with the ways back among them - `mesh.frames()` as a sentence,
+// so a failure prints what went on the air rather than an index.
+std::string framesOf(const fake::FakeMesh& mesh) {
+  std::string out;
+  for (const std::string& frame : mesh.frames()) {
+    if (!out.empty()) out += " ";
+    out += frame;
+  }
+  return out;
+}
+
+// Two invented job types compiled in beside the fourteen: what a consumer of the library does
 // with `IJobExtension` (agent/IJobExtension.h).
 class FakeExtension : public mm::IJobExtension {
  public:
@@ -240,6 +251,19 @@ class RunnerTest : public ::testing::Test {
   static constexpr int kThirtyKeyRead = 34;
 
   std::string outcomeOf(const std::string& body) const { return memberOf(body, "outcome"); }
+
+  // What `sessions` prints, for a test that asks whether a session was kept at all (task
+  // p1.29-86): `0 live of 4 slots` or `1 live of 4 slots`, and the keys under it.
+  std::string sessionsReport() const {
+    class Out : public mm::TextOut {
+     public:
+      void write(const char* text, size_t len) override { out.append(text, len); }
+      std::string out;
+    };
+    Out sink;
+    runner.reportSessions(sink);
+    return sink.out;
+  }
   // Where a failed job failed (task p1.7-28), or "" when the result carries no such member -
   // which is what `memberOf` gives for an absent one, and an absent one is the point of half the
   // tests below.
@@ -648,6 +672,42 @@ TEST_F(RunnerTest, ACutNameOrOwnerInfoSaysSoInTheLog) {
       << memberOf(info, "log");
 }
 
+// **The mail of 2 December, through a whole status job** (task p1.23-75). An observer build's
+// version is 26 characters and this library kept 24 of them, so the server was told one firmware
+// in two spellings and opened *Firmware changed* four times in twenty days. The version reaches
+// the result whole now - it is kept at the width the nightly `ver` reply already has - and a line
+// longer than even that is kept cut with the job's log saying so, in the words the node name's
+// and the owner info's cuts use.
+//
+// **No stock repeater can send a cut one.** The reply is `FIRMWARE_VERSION\nnode_name\nowner_info`
+// and `Mesh::createDatagram` refuses a plaintext past 167 bytes, so a version line of 65 leaves
+// the two other fields almost no room - which is why the long case here carries a short name and
+// a short owner info. A firmware whose version line is wider than this library's field is what
+// the log line guards against.
+TEST_F(RunnerTest, TheObserverBuildsVersionTravelsWholeAndALongerOneSaysSoInTheLog) {
+  mesh.grant(self(), mm::kPermReadOnly);
+  mesh.setOwnerInfoReply("v1.17.1.2-observer-8998409\nSkyMesh Tinghoej MQTT\nSkyMeshMaster");
+  const std::string whole =
+      run(fake::Job(12345, "status").atClass("acl").leasedUntil(kLease).withAclLevel(mm::kPermReadOnly));
+
+  EXPECT_EQ(outcomeOf(whole), "ok");
+  EXPECT_NE(dataOf(whole).find("\"firmware\":\"v1.17.1.2-observer-8998409\""), std::string::npos) << dataOf(whole);
+  EXPECT_EQ(memberOf(whole, "log").find("the firmware version was longer"), std::string::npos)
+      << memberOf(whole, "log");
+
+  mesh.setOwnerInfoReply(std::string(mm::kMaxFirmwareVersionLen + 1, 'v') + "\nGrenaa\nTwinOak");
+  const std::string cut =
+      run(fake::Job(12346, "status").atClass("acl").leasedUntil(kLease).withAclLevel(mm::kPermReadOnly));
+
+  EXPECT_EQ(outcomeOf(cut), "ok");
+  EXPECT_NE(dataOf(cut).find("\"firmware\":\"" + std::string(mm::kMaxFirmwareVersionLen, 'v') + "\""),
+            std::string::npos)
+      << dataOf(cut);
+  EXPECT_NE(memberOf(cut, "log").find("the firmware version was longer than the 64 characters"), std::string::npos)
+      << memberOf(cut, "log");
+  EXPECT_NE(dataOf(cut).find("\"nodeName\":\"Grenaa\",\"ownerInfo\":\"TwinOak\""), std::string::npos) << dataOf(cut);
+}
+
 // A job the mesh answers **without the air** (tasks p1.10-40 and 41) follows the same rule: the
 // claim's payload decides, the request is made through the door, and it costs the airtime budget
 // nothing - which is the point of the door and not an exception to this rule.
@@ -954,6 +1014,216 @@ TEST_F(RunnerTest, DiscoverAtGuestWithNoPasswordOnARepeaterThatHasOneIsTheSilenc
   ASSERT_EQ(mesh.sendCount(), 2);
   EXPECT_EQ(mesh.sends()[1].kindName(), std::string("discovery")) << "the last resort, once";
   EXPECT_NE(logOf(body).find("the last resort"), std::string::npos) << body;
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// route.flood (task p1.29-86; meshmaster.dk's task p4.58-282, the same contract text)
+//
+// One flooded login and nothing else on the air. What these hold is each clause of that: how many
+// packets went out and of what kind, that the claim's path is ignored, that the result is a
+// discover's, that nothing is kept and that nothing is counted. The **scope** is held in
+// test/test_flood_scope, where the arithmetic a scope is made of lives.
+
+TEST_F(RunnerTest, ARouteFloodIsOneFloodedLoginAndReportsTheRouteItsReplyCameBackBy) {
+  mesh.setGuestPassword("gu3st-pass");
+  mesh.setReturnPath({0x86, 0x23, 0x86, 0x26}, 2);  // the two hops of 9 December, two bytes each
+  const std::string body = run(fake::Job(12700, "route.flood")
+                                   .atClass("guest")
+                                   .leasedUntil(kLease)
+                                   .withGuestPassword("gu3st-pass")
+                                   .withNoPath());
+
+  EXPECT_EQ(outcomeOf(body), "ok");
+  EXPECT_EQ(framesOf(mesh), "login") << "one packet, and it is the login: " << logOf(body);
+  EXPECT_EQ(mesh.logins(), 1);
+  EXPECT_EQ(mesh.requests(), 0) << "no path-discovery request and no read";
+  EXPECT_EQ(mesh.waysBackCount(), 0) << "a flooded login is preceded by nothing";
+  EXPECT_EQ(transactionsOf(body), 1) << "the login, and nothing to pay for after it";
+  ASSERT_EQ(mesh.sendCount(), 1);
+  EXPECT_FALSE(mesh.sends()[0].direct) << "it floods, whatever anybody holds";
+
+  const std::string data = dataOf(body);
+  EXPECT_TRUE(fake::followsShapeOf(data, fake::contract("DiscoverResult"))) << data;
+  EXPECT_NE(data.find("\"hops\":[\"8623\",\"8626\"]"), std::string::npos) << data;
+  EXPECT_NE(data.find("\"source\":\"login\""), std::string::npos) << data;
+  EXPECT_NE(data.find("\"loggedInAs\":\"guest\""), std::string::npos) << data;
+  EXPECT_NE(logOf(body).find("flooded login, for the route its reply comes back along"), std::string::npos) << body;
+}
+
+TEST_F(RunnerTest, ARouteFloodNobodyAnsweredIsOneLoginAndUnreachableAndNothingFollowsIt) {
+  mesh.setGuestPassword("something-else");  // the blank login is the silence it is meant to be
+  const std::string body = run(fake::Job(12701, "route.flood").atClass("guest").leasedUntil(kLease).withNoPath());
+
+  EXPECT_EQ(outcomeOf(body), "unreachable");
+  EXPECT_EQ(failedAtOf(body), "login");
+  EXPECT_EQ(framesOf(mesh), "login") << "one login and no second try of any shape: " << logOf(body);
+  EXPECT_EQ(mesh.logins(), 1);
+  EXPECT_EQ(mesh.requests(), 0) << "the path-discovery request is a discover's last resort, not this job's";
+  EXPECT_EQ(transactionsOf(body), 1);
+  EXPECT_EQ(dataOf(body), "{}") << "a result with no route is a discover's empty one";
+  EXPECT_EQ(logOf(body).find("the last resort"), std::string::npos) << body;
+}
+
+// `flood.unscoped never` is the day unscoped floods stop being forwarded at all, and it has
+// nothing to say here either way: there is no second flood for it to unscope, so the same one
+// packet goes out and the job ends the same.
+TEST_F(RunnerTest, UnderFloodUnscopedNeverARouteFloodIsStillTheSameOnePacket) {
+  runner.setFloodRetry(mm::UnscopedRetry::Never);
+  mesh.setGuestPassword("something-else");
+  const std::string body = run(fake::Job(12712, "route.flood").atClass("guest").leasedUntil(kLease).withNoPath());
+
+  EXPECT_EQ(outcomeOf(body), "unreachable");
+  EXPECT_EQ(framesOf(mesh), "login") << logOf(body);
+  EXPECT_EQ(mesh.logins(), 1);
+  EXPECT_EQ(transactionsOf(body), 1);
+}
+
+TEST_F(RunnerTest, ARouteFloodWhoseClaimCarriedAPathFloodsAllTheSameAndTheLogSaysThePathWasIgnored) {
+  mesh.setGuestPassword("gu3st-pass");
+  mesh.setReturnPath({0x11, 0x22}, 2);
+  const std::string body = run(fake::Job(12702, "route.flood")
+                                   .atClass("guest")
+                                   .leasedUntil(kLease)
+                                   .withGuestPassword("gu3st-pass")
+                                   .alongPath({"ef15", "f77b"}));
+
+  EXPECT_EQ(outcomeOf(body), "ok");
+  ASSERT_EQ(mesh.sendCount(), 1);
+  EXPECT_FALSE(mesh.sends()[0].direct) << "the claim's path is not used: a login along it answers another question";
+  EXPECT_EQ(framesOf(mesh), "login") << "and no way back, because there are no hops to tell one along";
+  EXPECT_NE(logOf(body).find("the claim carried a path and it is ignored"), std::string::npos) << body;
+  EXPECT_NE(dataOf(body).find("\"hops\":[\"1122\"]"), std::string::npos) << dataOf(body);
+}
+
+TEST_F(RunnerTest, ASessionHeldForTheRepeaterIsGoneAfterARouteFloodAndTheNextJobLogsInAgain) {
+  // A read opens a session; the route.flood that follows drops it - the one it was handed and the
+  // one its own login opened - so the job after it logs in afresh along its claim's path, with
+  // the way back told before that login.
+  mesh.grant(self(), mm::kPermReadOnly);
+  const std::string read = run(fake::Job(12703, "status")
+                                   .atClass("acl")
+                                   .leasedUntil(kLease)
+                                   .withAclLevel(mm::kPermReadOnly)
+                                   .alongPath({"ef15", "f77b"}));
+  ASSERT_EQ(outcomeOf(read), "ok");
+  EXPECT_NE(sessionsReport().find("1 live of"), std::string::npos) << "the read left a session: " << sessionsReport();
+
+  mesh.forgetSends();
+  mesh.setReturnPath({0x11, 0x22}, 2);
+  const std::string flood = run(fake::Job(12704, "route.flood")
+                                    .atClass("acl")
+                                    .leasedUntil(kLease)
+                                    .withAclLevel(mm::kPermReadOnly)
+                                    .withNoPath());
+  EXPECT_EQ(outcomeOf(flood), "ok");
+  EXPECT_EQ(framesOf(mesh), "login") << "it reused nothing and sent nothing else: " << logOf(flood);
+  EXPECT_NE(sessionsReport().find("0 live of"), std::string::npos)
+      << "and kept nothing, so nothing is left for the next job: " << sessionsReport();
+  EXPECT_NE(logOf(flood).find("the session is dropped"), std::string::npos) << flood;
+
+  mesh.forgetSends();
+  const std::string next = run(fake::Job(12705, "status")
+                                   .atClass("acl")
+                                   .leasedUntil(kLease)
+                                   .withAclLevel(mm::kPermReadOnly)
+                                   .alongPath({"ef15", "f77b"}));
+  EXPECT_EQ(outcomeOf(next), "ok");
+  EXPECT_EQ(framesOf(mesh), "wayback login request request")
+      << "the way back along its claim's path, then the login along it: " << logOf(next);
+}
+
+TEST_F(RunnerTest, ARouteFloodNobodyAnsweredLeavesNoSessionEither) {
+  mesh.grant(self(), mm::kPermReadOnly);
+  const std::string read = run(fake::Job(12706, "status")
+                                   .atClass("acl")
+                                   .leasedUntil(kLease)
+                                   .withAclLevel(mm::kPermReadOnly)
+                                   .alongPath({"ef15", "f77b"}));
+  ASSERT_EQ(outcomeOf(read), "ok");
+  ASSERT_NE(sessionsReport().find("1 live of"), std::string::npos) << sessionsReport();
+
+  mesh.forgetSends();
+  mesh.beSilentAlways();
+  const std::string body = run(fake::Job(12707, "route.flood")
+                                   .atClass("acl")
+                                   .leasedUntil(kLease)
+                                   .withAclLevel(mm::kPermReadOnly)
+                                   .withNoPath());
+  EXPECT_EQ(outcomeOf(body), "unreachable");
+  EXPECT_EQ(mesh.logins(), 1) << "one login, and no second try on a silence";
+  EXPECT_NE(sessionsReport().find("0 live of"), std::string::npos)
+      << "the session it was handed is gone whether the login was answered or not: " << sessionsReport();
+}
+
+TEST_F(RunnerTest, TheThreeFloodCountsAreTheSameBeforeAndAfterARouteFloodAnsweredOrNot) {
+  // The counts say whether **this board's own** unscoped try still earns its airtime
+  // (agent/FloodScope.h). A flood a survey asked for says nothing about that, so it is in none of
+  // them: the handler opens no transaction, and only a transaction's end moves a count.
+  mesh.setFloodScope("dk");
+  mesh.setGuestPassword("gu3st-pass");
+  mesh.setReturnPath({0x11, 0x22}, 2);
+  const mm::FloodCounts before = runner.floodCounts();
+  ASSERT_EQ(before.answeredScoped + before.answeredUnscoped + before.unanswered, 0u);
+
+  const std::string ok = run(fake::Job(12708, "route.flood")
+                                 .atClass("guest")
+                                 .leasedUntil(kLease)
+                                 .withGuestPassword("gu3st-pass")
+                                 .withNoPath());
+  EXPECT_EQ(outcomeOf(ok), "ok");
+  EXPECT_EQ(runner.floodCounts().answeredScoped, 0u) << "not even an answered one";
+  EXPECT_EQ(runner.floodCounts().answeredUnscoped, 0u);
+  EXPECT_EQ(runner.floodCounts().unanswered, 0u);
+
+  mesh.beSilentAlways();
+  const std::string lost = run(fake::Job(12709, "route.flood")
+                                   .atClass("guest")
+                                   .leasedUntil(kLease)
+                                   .withGuestPassword("gu3st-pass")
+                                   .withNoPath());
+  EXPECT_EQ(outcomeOf(lost), "unreachable");
+  EXPECT_EQ(runner.floodCounts().answeredScoped, 0u);
+  EXPECT_EQ(runner.floodCounts().answeredUnscoped, 0u);
+  EXPECT_EQ(runner.floodCounts().unanswered, 0u) << "and not the silence either";
+}
+
+TEST_F(RunnerTest, ARouteFloodAnsweredBelowItsClassReportsTheRouteAndIsUnauthorized) {
+  // The rest as a discover's (the contract): an `acl`-class login answered at guest says the ACL
+  // entry this exit node's key had is gone or demoted, the route is real and is reported, and the
+  // job is `unauthorized` because an admin job that followed would fail at this same login.
+  mesh.setGuestPassword("");
+  mesh.setReturnPath({0x11, 0x22}, 2);
+  const std::string body =
+      run(fake::Job(12710, "route.flood").atClass("acl").leasedUntil(kLease).withNoPath());
+
+  EXPECT_EQ(outcomeOf(body), "unauthorized");
+  EXPECT_EQ(mesh.logins(), 1);
+  EXPECT_EQ(framesOf(mesh), "login") << logOf(body);
+  const std::string data = dataOf(body);
+  EXPECT_TRUE(fake::followsShapeOf(data, fake::contract("DiscoverResult"))) << data;
+  EXPECT_NE(data.find("\"hops\":[\"1122\"]"), std::string::npos) << data;
+  EXPECT_NE(data.find("\"loggedInAs\":\"guest\""), std::string::npos) << data;
+}
+
+TEST_F(RunnerTest, ARouteFloodAnsweredWithNoRouteAtAllIsOkWithNoPathInItsResult) {
+  // A reply that taught no route: `ok` is what the contract calls an answered login, and
+  // `DiscoverResult.Path` is nullable - so the result is the tier and no `path` object at all.
+  mesh.setGuestPassword("gu3st-pass");
+  mesh.setReturnPath({}, 2);  // answered, and the reply came home with no hops to teach
+  const std::string body = run(fake::Job(12711, "route.flood")
+                                   .atClass("guest")
+                                   .leasedUntil(kLease)
+                                   .withGuestPassword("gu3st-pass")
+                                   .withNoPath());
+
+  EXPECT_EQ(outcomeOf(body), "ok");
+  EXPECT_EQ(mesh.logins(), 1);
+  const std::string data = dataOf(body);
+  EXPECT_TRUE(fake::followsShapeOf(data, fake::contract("DiscoverResult"))) << data;
+  EXPECT_EQ(data.find("\"path\""), std::string::npos) << data;
+  EXPECT_NE(data.find("\"loggedInAs\":\"guest\""), std::string::npos) << data;
+  EXPECT_NE(logOf(body).find("no route came back with its reply"), std::string::npos) << body;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -3096,6 +3366,190 @@ TEST_F(RunnerTest, AJobOfATypeTheMeshCannotCarryIsUnsupportedAtNoTransactionWith
   EXPECT_EQ(mesh.logins(), 1);
 }
 
+
+// ---------------------------------------------------------------------------------------------
+// A refused result holds nobody back (task p1.22-72)
+//
+// On 24 November 2026 the unit at Bellevue posted a result meshmaster.dk turned away for what it
+// said. The library keeps results until they are taken, oldest first, and the flush stopped at
+// the first post that failed - so that one result was the oldest for three hours and every
+// reading behind it waited, until the kept image filled and dropped it. A post has three answers
+// now (agent/IUplink.h): taken, not reached, and **refused**, which is the server having given
+// its verdict on that body.
+
+// Three results in the buffer, oldest first, with nothing posted: the server is away for as long
+// as the jobs take. `Fault::Unreachable` forever, because `post()` flushes the queue ahead of
+// every result it makes and how many calls that takes is the runner's business and not a test's.
+class RefusedResultTest : public RunnerTest {
+ protected:
+  void threeKeptResults() {
+    mesh.grant(self(), mm::kPermReadOnly);
+    server.failResults(fake::FakeUplink::Fault::Unreachable, -1);
+    server.queue(std::vector<std::string>{job(12430), job(12431), job(12432)});
+    ASSERT_EQ(runner.claimAndRun(), 2);
+    ASSERT_EQ(runner.claimAndRun(), 1);
+    ASSERT_EQ(runner.queueDepth(), 3) << "three results waiting, oldest first";
+    ASSERT_TRUE(server.results().empty()) << "the server took none of them";
+    // Posting three results took more calls than three - every `post()` flushes the queue ahead
+    // of its own body - so what each test holds is the **change** in the count and not the count.
+    failuresAfterSetup = runner.postFailures();
+    // The server is answering again; what each of the next posts is answered is each test's own.
+    server.failResults(fake::FakeUplink::Fault::None, 0);
+    server.forgetCalls();
+  }
+
+  uint32_t failuresAfterSetup = 0;
+
+  static std::string job(long long id) {
+    return fake::Job(id, "status")
+        .atClass("acl")
+        .leasedUntil(kLease)
+        .withAclLevel(mm::kPermReadOnly)
+        .withPayload("{\"version\":false}")
+        .json();
+  }
+
+  class Out : public mm::TextOut {
+   public:
+    void write(const char* text, size_t len) override { out.append(text, len); }
+    std::string out;
+  };
+};
+
+TEST_F(RefusedResultTest, TheOldestResultRefusedIsDroppedAndTheTwoBehindItGoInTheSameFlush) {
+  threeKeptResults();
+  // The 400 of 24 November: the server read the body and would not have it.
+  server.failResultsInTurn({fake::FakeUplink::Fault::BadRequest});
+
+  const int posted = runner.flushResults();
+
+  EXPECT_EQ(posted, 2) << "the two behind the refused one went, in this flush and not the next";
+  EXPECT_EQ(runner.queueDepth(), 0) << "and nothing is left waiting behind it";
+  EXPECT_EQ(runner.resultsRefused(), 1u);
+  EXPECT_EQ(runner.lastRefusedWith(), 400);
+  EXPECT_EQ(runner.postFailures(), failuresAfterSetup) << "a refusal is not a failure of the server's: it answered";
+  EXPECT_EQ(runner.resultsDropped(), 0u)
+      << "a refusal is not the buffer running out of room, which is the heartbeat's figure";
+  ASSERT_EQ(server.results().size(), 2u);
+  EXPECT_EQ(server.results()[0].jobId, 12431) << "in the order they were made";
+  EXPECT_EQ(server.results()[1].jobId, 12432);
+  EXPECT_EQ(server.calls().size(), 3u) << "the refused one, and the two that went";
+  EXPECT_TRUE(fake::LogCapture::the().holds("the result of job 12430 was refused by the server: http 400"));
+
+  // What the console says. `jobs` marks the job itself - *(not posted)* would read as "still on
+  // its way" - and counts them; `status` carries the count and the last status in its one line.
+  Out jobs;
+  runner.report(jobs);
+  EXPECT_NE(jobs.out.find("(refused by the server: http 400)"), std::string::npos) << jobs.out;
+  EXPECT_NE(jobs.out.find("1 result(s) refused by the server and dropped; the last with http 400"), std::string::npos)
+      << jobs.out;
+  const size_t refusedJob = jobs.out.find("12430");
+  ASSERT_NE(refusedJob, std::string::npos);
+  EXPECT_EQ(jobs.out.find("(not posted)", refusedJob), std::string::npos)
+      << "the refused job carries the status and not the bare mark";
+
+  char line[320];
+  runner.describe(line, sizeof line);
+  EXPECT_NE(std::string(line).find("1 result(s) refused (last http 400)"), std::string::npos) << line;
+
+  // And it is gone for good: a flush with the server perfectly well posts nothing more, and the
+  // claim no longer says this end holds it.
+  server.forgetCalls();
+  EXPECT_EQ(runner.flushResults(), 0);
+  EXPECT_TRUE(server.calls().empty());
+  long long holding[mm::kClaimHoldingMax] = {};
+  EXPECT_EQ(runner.holding(holding, mm::kClaimHoldingMax), 0);
+}
+
+TEST_F(RefusedResultTest, TheOldestResultNotReachedStopsTheFlushAndTheTwoBehindItWait) {
+  threeKeptResults();
+  // The other half, unchanged: the call did not come back, so the server said nothing about this
+  // body and nothing can be said about the ones behind it either.
+  server.failResultsInTurn({fake::FakeUplink::Fault::Unreachable});
+
+  const int posted = runner.flushResults();
+
+  EXPECT_EQ(posted, 0);
+  EXPECT_EQ(runner.queueDepth(), 3) << "all three are still waiting, in the order they were made";
+  EXPECT_EQ(runner.resultsRefused(), 0u) << "not reached is not refused";
+  EXPECT_EQ(runner.lastRefusedWith(), 0);
+  EXPECT_EQ(runner.postFailures(), failuresAfterSetup + 1) << "a call that did not come back is a failure, as before";
+  EXPECT_EQ(server.calls().size(), 1u) << "one call: the flush stopped at the oldest";
+  EXPECT_TRUE(server.results().empty());
+
+  // And a 401, a 429 and a 503 are read the same way: the token, a rate limit and a server that is
+  // unwell say nothing about a body, so the result waits for each of them.
+  for (fake::FakeUplink::Fault silent : {fake::FakeUplink::Fault::Unauthorized, fake::FakeUplink::Fault::RateLimited,
+                                         fake::FakeUplink::Fault::ServerError}) {
+    server.failResultsInTurn({silent});
+    EXPECT_EQ(runner.flushResults(), 0);
+    EXPECT_EQ(runner.queueDepth(), 3);
+    EXPECT_EQ(runner.resultsRefused(), 0u) << "none of these is a verdict on the body";
+  }
+
+  // The server comes back and all three go, oldest first: nothing was lost by waiting.
+  EXPECT_EQ(runner.flushResults(), 3);
+  ASSERT_EQ(server.results().size(), 3u);
+  EXPECT_EQ(server.results()[0].jobId, 12430);
+  EXPECT_EQ(server.results()[1].jobId, 12431);
+  EXPECT_EQ(server.results()[2].jobId, 12432);
+}
+
+TEST_F(RefusedResultTest, RefusedThenNotReachedThenTaken) {
+  threeKeptResults();
+  // The oldest is refused and goes; the second is not reached, which stops the flush where it
+  // always stopped; the third is never offered, because the server has not been reached.
+  server.failResultsInTurn({fake::FakeUplink::Fault::NotFound, fake::FakeUplink::Fault::Unreachable});
+
+  EXPECT_EQ(runner.flushResults(), 0) << "nothing was taken, and one was dropped";
+  EXPECT_EQ(runner.queueDepth(), 2);
+  EXPECT_EQ(runner.resultsRefused(), 1u);
+  EXPECT_EQ(runner.lastRefusedWith(), 404) << "no such job, or this exit node never attempted it";
+  EXPECT_EQ(runner.postFailures(), failuresAfterSetup + 1) << "the one that was not reached, and not the refusal";
+  EXPECT_EQ(server.calls().size(), 2u) << "the refused one and the one that was not reached, and no third";
+  EXPECT_TRUE(server.results().empty());
+
+  // The next flush, with the server answering: the two that are left go in order.
+  EXPECT_EQ(runner.flushResults(), 2);
+  ASSERT_EQ(server.results().size(), 2u);
+  EXPECT_EQ(server.results()[0].jobId, 12431);
+  EXPECT_EQ(server.results()[1].jobId, 12432);
+  EXPECT_EQ(runner.queueDepth(), 0);
+  EXPECT_EQ(runner.resultsRefused(), 1u) << "and no second refusal was invented";
+}
+
+TEST_F(RefusedResultTest, AResultRefusedAtItsOwnPostIsNeverKeptAtAll) {
+  // Not the flush: the result of the job that has just run, refused the moment it is posted. It
+  // does not reach the buffer, so no later wake posts it and the claim's `holding` never names it
+  // - and the job's own record says what it was refused with.
+  mesh.grant(self(), mm::kPermReadOnly);
+  server.failResults(fake::FakeUplink::Fault::Discard, 1);  // http 422
+  server.queue(job(12435));
+
+  ASSERT_EQ(runner.claimAndRun(), 1);
+
+  EXPECT_EQ(runner.queueDepth(), 0) << "the result was not kept";
+  EXPECT_EQ(runner.resultsRefused(), 1u);
+  EXPECT_EQ(runner.lastRefusedWith(), 422);
+  EXPECT_EQ(runner.postFailures(), 0u) << "the server answered";
+  EXPECT_EQ(runner.resultsDropped(), 0u);
+  ASSERT_NE(runner.newest(), nullptr);
+  EXPECT_EQ(runner.newest()->id, 12435);
+  EXPECT_FALSE(runner.newest()->posted) << "it never was";
+  EXPECT_EQ(runner.newest()->refusedWith, 422);
+  EXPECT_TRUE(fake::LogCapture::the().holds("the result of job 12435 was refused by the server: http 422"));
+  EXPECT_FALSE(fake::LogCapture::the().holds("it is kept (1 waiting) and sent again"));
+
+  // A job that runs afterwards and is taken carries no mark of it.
+  server.queue(job(12436));
+  ASSERT_EQ(runner.claimAndRun(), 1);
+  ASSERT_NE(runner.newest(), nullptr);
+  EXPECT_EQ(runner.newest()->id, 12436);
+  EXPECT_TRUE(runner.newest()->posted);
+  EXPECT_EQ(runner.newest()->refusedWith, 0) << "one refusal does not mark the job after it";
+  EXPECT_EQ(runner.resultsRefused(), 1u);
+}
+
 // ---------------------------------------------------------------------------------------------
 // The two calls the protocol has and the reference agent never makes (API §3)
 
@@ -3174,16 +3628,6 @@ TEST_F(RunnerTest, TheConsoleReportsReadBackWhatTheRunnerDid) {
 // its access list does not hold, forgets it when a login of that key arrives as a flood, and
 // answers along it when it holds one.
 
-// The frames of a job, in order, with the ways back among them - `mesh.frames()` as a sentence,
-// so a failure prints what went on the air rather than an index.
-std::string framesOf(const fake::FakeMesh& mesh) {
-  std::string out;
-  for (const std::string& frame : mesh.frames()) {
-    if (!out.empty()) out += " ";
-    out += frame;
-  }
-  return out;
-}
 
 TEST_F(RunnerTest, TwentyTwoNovemberTheRepliesComeBackTheWayTheRequestsWent) {
   // The read that failed: two hops from the server, and a repeater whose access list already

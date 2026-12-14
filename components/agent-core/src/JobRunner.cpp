@@ -1181,6 +1181,14 @@ Outcome JobRunner::runStatus(const ClaimedJob& job, Context& ctx, size_t& dataLe
       const MeshReply& reply2 = mesh_->reply();
       haveOwner = parseOwnerInfo(reply2.data, reply2.len, owner);
       if (haveOwner) {
+        // A line longer than the width it is kept at is kept cut, and said here rather than left
+        // for the server to guess at. The name's and the owner info's widths are the firmware's
+        // own fields; the version line has no field of its own (agent/ReplyCodec.h), which is why
+        // its line says *the field* and not *the firmware's field*.
+        if (owner.firmwareCut) {
+          g_log.add("the firmware version was longer than the %u characters the field holds, and the rest is dropped",
+                    static_cast<unsigned>(kMaxFirmwareVersionLen));
+        }
         if (owner.nodeNameCut) {
           g_log.add("the node name was longer than the %u characters the firmware's field holds, and the rest is "
                     "dropped",
@@ -1371,27 +1379,46 @@ Outcome JobRunner::runTrace(const ClaimedJob& job, Context& ctx, size_t& dataLen
 // ------------------------------------------------------------------ discover (tasks p3.5-39, 40, 41)
 
 Outcome JobRunner::learned(const ClaimedJob& job, Context& ctx, LoginResult from, const char* source,
-                           size_t& dataLen) {
+                           size_t& dataLen, bool keepsNothing) {
   (void)job;
-  const int hopCount = mesh_->describePath(g_pathHops, kMaxClaimPathHops);
+  // **The route, when one came back with the reply.** A discover reaches this only with a path in
+  // hand; a `route.flood` reaches it for an answered login whatever the reply taught (task
+  // p1.29-86), and `DiscoverResult.Path` is a nullable record - so a result with no route is the
+  // tier alone and the `path` object is left out, which is what the writer does for `false`.
+  const bool hasPath = mesh_->hasPath();
+  const int hopCount = hasPath ? mesh_->describePath(g_pathHops, kMaxClaimPathHops) : 0;
   for (int h = 0; h < hopCount; h++) g_pathPtrs[h] = g_pathHops[h];
-  g_log.add("path of %d hop(s), learned from the %s", hopCount, source);
-  const uint32_t learnedAt = clock_->now();
+  if (hasPath) {
+    g_log.add("path of %d hop(s), learned from the %s", hopCount, source);
+  } else {
+    g_log.add("the login was answered and no route came back with its reply");
+  }
+  const uint32_t learnedAt = hasPath ? clock_->now() : 0;
   if (ctx.grantedBelowClass) {
     // The route is real and is reported; the job is unauthorized, because the grant that would
     // follow would fail at this same login (task p3.5-41).
     g_log.add("the path is reported; the job is unauthorized, because an admin job that follows would fail at this "
               "same login");
-    dataLen = writeDiscoverResult(true, g_pathPtrs, hopCount, source, learnedAt, permissionName(ctx.grantedRole),
+    dataLen = writeDiscoverResult(hasPath, g_pathPtrs, hopCount, source, learnedAt, permissionName(ctx.grantedRole),
                                   g_data, kDataCap);
     return dataLen > 0 ? Outcome::Unauthorized : Outcome::Failed;
   }
   if (ctx.hasSession) {
-    // The session's own tier, not the word "admin": a discover at the guest door opens a guest
-    // one (task p1.4-14), and the association step reads the level the reply granted.
-    g_log.add("the %s session is open for %lu s: the next job for this repeater logs in again only if it has gone",
-              permissionName(ctx.sessionRole), static_cast<unsigned long>(SessionStore::kLifetimeMs / 1000));
-    dataLen = writeDiscoverResult(true, g_pathPtrs, hopCount, source, learnedAt, permissionName(ctx.sessionRole),
+    if (keepsNothing) {
+      // **The session this login opened is already gone** (task p1.29-86): the handler dropped it
+      // before this, so the next job for this repeater logs in afresh - told the way back along
+      // its claim's path first, and then the login along that path - rather than reusing a session
+      // the repeater has forgotten the way home to.
+      g_log.add("logged in as %s, and the session is dropped: the next job for this repeater is told the way back "
+                "along its claim's path and logs in along it",
+                permissionName(ctx.sessionRole));
+    } else {
+      // The session's own tier, not the word "admin": a discover at the guest door opens a guest
+      // one (task p1.4-14), and the association step reads the level the reply granted.
+      g_log.add("the %s session is open for %lu s: the next job for this repeater logs in again only if it has gone",
+                permissionName(ctx.sessionRole), static_cast<unsigned long>(SessionStore::kLifetimeMs / 1000));
+    }
+    dataLen = writeDiscoverResult(hasPath, g_pathPtrs, hopCount, source, learnedAt, permissionName(ctx.sessionRole),
                                   g_data, kDataCap);
     return dataLen > 0 ? Outcome::Ok : Outcome::Failed;
   }
@@ -1399,7 +1426,7 @@ Outcome JobRunner::learned(const ClaimedJob& job, Context& ctx, LoginResult from
     g_log.add("the login was refused, which still taught the path - but an admin job through this exit node needs a "
               "password this repeater accepts");
   }
-  dataLen = writeDiscoverResult(true, g_pathPtrs, hopCount, source, learnedAt, nullptr, g_data, kDataCap);
+  dataLen = writeDiscoverResult(hasPath, g_pathPtrs, hopCount, source, learnedAt, nullptr, g_data, kDataCap);
   return dataLen > 0 ? Outcome::Ok : Outcome::Failed;
 }
 
@@ -1483,6 +1510,93 @@ Outcome JobRunner::runDiscover(const ClaimedJob& job, Context& ctx, size_t& data
     return learned(job, ctx, LoginResult::NoReply, kPathSourceDiscovery, dataLen);
   }
   g_log.add("path discovery request, the last resort (some firmware never answers it): no reply (%s)", shape);
+  dataLen = writeDiscoverResult(false, nullptr, 0, nullptr, 0, nullptr, g_data, kDataCap);
+  return Outcome::Unreachable;
+}
+
+// ------------------------------------------------------------------ route.flood (task p1.29-86)
+
+// **One flooded login, because somebody asked for one.**
+//
+// A route survey (meshmaster.dk's pile 4.58, its task p4.58-282 - the same contract text as this
+// repository's task file) asks an exit node once an hour for a day which way a flood gets to a
+// repeater. Nothing this board had answered exactly that. A `discover` tries the claim's path
+// first and floods only when that is not answered - on 9 December the discover through Sunds
+// never flooded, because its first try came back - and when a discover does flood it floods
+// twice, the login and then the path-discovery request, the second one unscoped while
+// `flood.unscoped` is `retry`.
+//
+// So this handler is one login, flooded, and nothing else on the air:
+//
+//   no try along a path   the mesh holds none when the login goes out, whatever the claim carried
+//                         (the contract says such a claim carries no path, and one that carries
+//                         one all the same is flooded all the same - a login along a path would
+//                         answer a different question)
+//   no second try         not answered is the end of the job: `unreachable`, no re-login, no
+//                         path-discovery request. `flood.unscoped` has nothing to say here,
+//                         because there is no second flood for it to unscope
+//   nothing kept          the session this login opened is dropped, and so is one held for this
+//                         repeater before it. The next job for it starts from its own claim
+//   nothing counted       no `FloodTransaction` is opened, and `FloodPolicy::end()` - the only
+//                         thing that moves one of the three counts - is what a transaction calls.
+//                         The counts say whether *this board's own* unscoped try still earns its
+//                         airtime (agent/FloodScope.h); a flood a survey scoped says nothing
+//                         about that
+//
+// The scope is the payload's, for this one send, or this board's own when the payload named none.
+Outcome JobRunner::runRouteFlood(const ClaimedJob& job, Context& ctx, size_t& dataLen) {
+  // **Whatever the pair has.** `beginJob` has already taken the claim's path, because every job
+  // of every type goes through the same door; this is where it goes again.
+  if (mesh_->hasPath()) {
+    mesh_->forgetPath();
+    g_log.add("the claim carried a path and it is ignored: this job is one flooded login and the route its reply "
+              "comes back by");
+  }
+  // A session held for this repeater goes **before** the login rather than after it: this login
+  // reuses nothing and this job leaves nothing, so the one that was there has no part in either.
+  sessions_.invalidate(job.repeaterKey);
+
+  const char* material = loginMaterial(job);
+  if (material == nullptr) return Outcome::Unauthorized;  // class admin with no password; not a class of this type
+
+  // **The scope, for this one send.** A name in the payload goes to the mesh through the one seam
+  // that takes one (IMesh::scopeTheNextFloodAs) and is asked for **before** anything goes out: a
+  // mesh that cannot send in a named scope - the seam's default, which is what a firmware built
+  // on this library has until it implements it - and a name that is no region's are the same
+  // answer, and for either nothing is sent at all. A measurement made in the wrong scope would be
+  // worse than no measurement.
+  if (job.hasFloodScope && !mesh_->scopeTheNextFloodAs(job.floodScope)) {
+    g_log.add("this exit node cannot flood in the scope the job named ('%s'): nothing was sent, and this board's own "
+              "scope is untouched",
+              job.floodScope);
+    dataLen = writeDiscoverResult(false, nullptr, 0, nullptr, 0, nullptr, g_data, kDataCap);
+    return Outcome::Unsupported;
+  }
+  // Scoped while this lives, and the name dropped when it dies - sent or not.
+  const NamedFloodScope named(*this, job.hasFloodScope ? job.floodScope : nullptr);
+
+  // **From here the job is at its login** (task p1.7-28), which is what `failedAt` is for: this
+  // handler does not go through ensureSession(), where every other job's stage is set, because it
+  // reuses no session and opens none to keep - so it says so itself, and it says it here, after
+  // the two roads that send nothing at all (no material, and a scope this board cannot flood in)
+  // have already turned back without a `failedAt`.
+  ctx.stage = Context::Stage::Login;
+  const LoginResult flooded =
+      loginOnce(job, ctx, material, "flooded login, for the route its reply comes back along");
+  // **And the session this login opened.** Dropped here and not at the end of the job, so that
+  // every road out of this handler leaves the same nothing behind.
+  sessions_.invalidate(job.repeaterKey);
+  if (flooded == LoginResult::Failed || flooded == LoginResult::Timeout) {
+    dataLen = writeDiscoverResult(false, nullptr, 0, nullptr, 0, nullptr, g_data, kDataCap);
+    return flooded == LoginResult::Failed ? Outcome::Failed : Outcome::Timeout;
+  }
+  if (flooded == LoginResult::Ok || flooded == LoginResult::Refused) {
+    // `ok` is what the contract calls an answered login, and the result is a discover's, written
+    // by a discover's own code: the route the reply came back by, and the tier it was answered at.
+    return learned(job, ctx, flooded, kPathSourceLogin, dataLen, /*keepsNothing=*/true);
+  }
+  // Silence, which on stock firmware is also a password it would not take: `unreachable`, and the
+  // job is over.
   dataLen = writeDiscoverResult(false, nullptr, 0, nullptr, 0, nullptr, g_data, kDataCap);
   return Outcome::Unreachable;
 }
@@ -2049,9 +2163,9 @@ Outcome JobRunner::runReboot(const ClaimedJob& job, Context& ctx, size_t& dataLe
 
 // ------------------------------------------------------------------ the runner
 
-// One question, asked in two places: by runJob() below, before a job of one of the thirteen
+// One question, asked in two places: by runJob() below, before a job of one of the fourteen
 // reaches the air, and by a caller that prices a claimed job before it runs it. An extension's
-// own type is never asked - IJobExtension.h: a type that is none of the thirteen is the
+// own type is never asked - IJobExtension.h: a type that is none of the fourteen is the
 // extension's to run or decline - and a runner with no mesh declines nothing.
 bool JobRunner::meshDeclines(const ClaimedJob& job) const {
   if (mesh_ == nullptr) return false;
@@ -2082,8 +2196,8 @@ Outcome JobRunner::runJob(const ClaimedJob& job, Context& ctx, size_t& dataLen) 
     LOG_W("jobs: job %lld %s: the lease had already run out; nothing was sent", job.id, job.type);
     return Outcome::Timeout;
   }
-  // A type that is none of the thirteen is the extension's to run or decline (IJobExtension.h),
-  // and the class rules of canRun() are the thirteen's; with no extension set it is `unsupported`
+  // A type that is none of the fourteen is the extension's to run or decline (IJobExtension.h),
+  // and the class rules of canRun() are the fourteen's; with no extension set it is `unsupported`
   // there, as before.
   const bool offered = extension_ != nullptr && !isKnownJobType(job.type);
   char why[200] = {0};
@@ -2091,7 +2205,7 @@ Outcome JobRunner::runJob(const ClaimedJob& job, Context& ctx, size_t& dataLen) 
     g_log.add("%s", why);
     return Outcome::Unsupported;
   }
-  // The mesh's own answer for one of the thirteen (IMesh::supports, task p1.6-23). A type it
+  // The mesh's own answer for one of the fourteen (IMesh::supports, task p1.6-23). A type it
   // cannot carry is not advertised, so the server routes none of it here - but a job claimed
   // before a heartbeat said so, or one bound to this agent, can still arrive, and it is
   // `unsupported` at no transaction with nothing sent, as a type nobody handles is. Asked
@@ -2141,6 +2255,7 @@ Outcome JobRunner::runJob(const ClaimedJob& job, Context& ctx, size_t& dataLen) 
   if (std::strcmp(job.type, "clock.sync") == 0) return runClockSync(job, ctx, dataLen);
   if (std::strcmp(job.type, "password.set") == 0) return runPasswordSet(job, ctx, dataLen);
   if (std::strcmp(job.type, "reboot") == 0) return runReboot(job, ctx, dataLen);
+  if (std::strcmp(job.type, "route.flood") == 0) return runRouteFlood(job, ctx, dataLen);
   if (offered) return runExtension(job, ctx, dataLen);
   return Outcome::Unsupported;
 }
@@ -2198,14 +2313,29 @@ bool JobRunner::post(long long jobId, const char* body, size_t len) {
   // in front of it. The flush is the bounded one and there is no other (task p1.6-21): a wake's
   // budget covers the job step's posts as it covers the rest.
   const uint32_t failuresBefore = postFailures_;
+  postRefusedJob_ = 0;
+  postRefusedWith_ = 0;
   flushResults();
   if (results_.empty() && mayPost(len)) {
     // What the answer said about more work waiting is read here and nowhere else, from the body
     // this call already had: a wake claims again on it (task p1.20-69).
     bool waiting = false;
-    const bool took = spend(len, [&] { return server_->postJobResult(jobId, body, len, waiting); });
+    int refusedWith = 0;
+    const bool took = spend(len, [&] { return server_->postJobResult(jobId, body, len, waiting, refusedWith); });
     lastResultJobsWaiting_ = took && waiting;
     if (took) return true;
+    if (refusedWith != 0) {
+      // The server answered, and its answer is a verdict on **this body** (task p1.22-72): the
+      // same bytes at every wake for ever would be refused again, so the result is not kept. It is
+      // dropped here, before the buffer ever sees it - counted, said, and marked on the job -
+      // which is also what keeps it out of the claim's `holding` and out of the kept image.
+      noteRefused(jobId, refusedWith);
+      // The record of this job does not exist yet - `remember()` is the line after `post()` at
+      // every call site - so the status is handed to it rather than written here.
+      postRefusedJob_ = jobId;
+      postRefusedWith_ = refusedWith;
+      return false;
+    }
     postFailures_++;
   } else if (postFailures_ == failuresBefore) {
     // Not the server: what stopped this was the wake's own bytes or its uplink seconds, here or
@@ -2239,6 +2369,20 @@ void JobRunner::markPosted(long long jobId) {
   }
 }
 
+void JobRunner::noteRefused(long long jobId, int httpStatus) {
+  resultsRefused_++;
+  lastRefusedWith_ = httpStatus;
+  // The one record of it on the board, beside the counter: a line with the job and the status, so
+  // that a console that watched the wake can see which result was dropped and why. A result is not a
+  // secret - it is a reading of a repeater - but no body is printed here all the same: the status
+  // is the whole of what a person needs to take this to the server's own record of the job.
+  LOG_W("jobs: the result of job %lld was refused by the server: http %d; it is dropped and will not be sent again",
+        jobId, httpStatus);
+  for (int i = 0; i < recentCount_; i++) {
+    if (recent_[i].id == jobId) recent_[i].refusedWith = httpStatus;
+  }
+}
+
 int JobRunner::flushResults() {
   int posted = 0;
   while (!results_.empty()) {
@@ -2260,8 +2404,19 @@ int JobRunner::flushResults() {
       return posted;
     }
     bool waiting = false;
-    if (!spend(len, [&] { return server_->postJobResult(jobId, body, len, waiting); })) {
+    int refusedWith = 0;
+    if (!spend(len, [&] { return server_->postJobResult(jobId, body, len, waiting, refusedWith); })) {
       lastResultJobsWaiting_ = false;
+      if (refusedWith != 0) {
+        // **Refused, not unreached** (task p1.22-72): the server answered and its answer is about
+        // these bytes, so posting them again at the next wake and the wake after it would only be
+        // refused again - and while this one sat oldest, every result behind it waited. It goes,
+        // it is counted and said, and the flush carries on with the next. `postFailures_` does not
+        // move and nothing backs off: the server is answering, and the link is well.
+        noteRefused(jobId, refusedWith);
+        results_.popOldest();
+        continue;
+      }
       postFailures_++;
       return posted;
     }
@@ -2284,6 +2439,11 @@ void JobRunner::remember(const ClaimedJob& job, Outcome outcome, int transaction
   r.transactions = transactions;
   r.atEpoch = clock_->now();
   r.posted = posted;
+  // What this job's own post was refused with, if it was (task p1.22-72). Read once and cleared,
+  // and only ever for the job it was set for.
+  r.refusedWith = postRefusedJob_ == job.id ? postRefusedWith_ : 0;
+  postRefusedJob_ = 0;
+  postRefusedWith_ = 0;
   if (recentCount_ < kRemembered) recentCount_++;
 }
 
@@ -2544,6 +2704,12 @@ void JobRunner::report(TextOut& out) const {
   out.printf("claims    %lu made, %lu job(s) run, %lu result(s) not taken first time\r\n",
              static_cast<unsigned long>(claims_), static_cast<unsigned long>(ran_),
              static_cast<unsigned long>(postFailures_));
+  // Only when it has happened: a board that has never had a result refused says nothing about it,
+  // and one that has says how many and what the last was answered with (task p1.22-72).
+  if (resultsRefused_ > 0) {
+    out.printf("refused   %lu result(s) refused by the server and dropped; the last with http %d\r\n",
+               static_cast<unsigned long>(resultsRefused_), lastRefusedWith_);
+  }
   out.printf("buffer    %u result(s) waiting of %u, %u of %u bytes; %lu dropped, %lu held in all\r\n",
              static_cast<unsigned>(results_.count()), static_cast<unsigned>(ResultBuffer::kMaxResults),
              static_cast<unsigned>(results_.bytes()), static_cast<unsigned>(ResultBuffer::kCapacityBytes),
@@ -2567,8 +2733,18 @@ void JobRunner::report(TextOut& out) const {
   for (int i = 0; i < recentCount_; i++) {
     const Record& r = recent_[i];
     formatClock(r.atEpoch, when, sizeof when);
+    char mark[48];
+    if (r.posted) {
+      mark[0] = '\0';
+    } else if (r.refusedWith != 0) {
+      // Not *(not posted)*, which reads as "still on its way": this result was posted, turned
+      // away for what it said, and dropped (task p1.22-72).
+      std::snprintf(mark, sizeof mark, "  (refused by the server: http %d)", r.refusedWith);
+    } else {
+      std::snprintf(mark, sizeof mark, "  (not posted)");
+    }
     out.printf("  %-8lld %-11s %-13s %d tx  %s%s\r\n", r.id, r.type, outcomeName(r.outcome), r.transactions, when,
-               r.posted ? "" : "  (not posted)");
+               mark);
   }
 }
 
@@ -2597,14 +2773,31 @@ void JobRunner::describe(char* out, size_t cap) const {
     return;
   }
   const Record& r = recent_[0];
-  std::snprintf(out, cap, "%lu run, %lu transaction(s); last job %lld %s %s after %d tx", static_cast<unsigned long>(ran_),
-                static_cast<unsigned long>(gate_.transmissions()), r.id, r.type, outcomeName(r.outcome),
-                r.transactions);
+  // What a refusal adds, and only when there has been one: the count and the last status, so that
+  // `status` alone says a result was dropped by the server's verdict rather than lost (task
+  // p1.22-72). `jobs` is where the job it belonged to is.
+  char refused[64];
+  refused[0] = '\0';
+  if (resultsRefused_ > 0) {
+    std::snprintf(refused, sizeof refused, "; %lu result(s) refused (last http %d)",
+                  static_cast<unsigned long>(resultsRefused_), lastRefusedWith_);
+  }
+  std::snprintf(out, cap, "%lu run, %lu transaction(s); last job %lld %s %s after %d tx%s",
+                static_cast<unsigned long>(ran_), static_cast<unsigned long>(gate_.transmissions()), r.id, r.type,
+                outcomeName(r.outcome), r.transactions, refused);
 }
 
 // ------------------------------------------------------------------ the flood scope
 
 FloodMode JobRunner::scopeTheNextSend() {
+  // **A scope the job named is scoped, whatever this board's setting is** (task p1.29-86): the
+  // mesh already holds that region's key for this one flood, and `flood.unscoped` and a
+  // `flood.scope` of `*` are about this board's own floods and have nothing to say about a send
+  // a survey chose the region for.
+  if (namedFloodScope_ != nullptr) {
+    mesh_->setFloodMode(FloodMode::Scoped);
+    return FloodMode::Scoped;
+  }
   const FloodMode mode = flood_.modeForNextFlood(mesh_->floodScope());
   mesh_->setFloodMode(mode);
   return mode;
@@ -2613,7 +2806,10 @@ FloodMode JobRunner::scopeTheNextSend() {
 void JobRunner::noteSend(SendResult sent, FloodMode mode) { flood_.sent(sent == SendResult::Flood, mode); }
 
 void JobRunner::describeSend(SendResult sent, FloodMode mode, char* out, size_t cap) const {
-  FloodPolicy::describeSend(sent == SendResult::Direct, mode, mesh_->floodScope(), out, cap);
+  // The scope the send went out in, which for the one flood of a `route.flood` is the region the
+  // job named and not this board's (task p1.29-86), so the job's log says which one it was.
+  const char* scope = namedFloodScope_ != nullptr ? namedFloodScope_ : mesh_->floodScope();
+  FloodPolicy::describeSend(sent == SendResult::Direct, mode, scope, out, cap);
 }
 
 void JobRunner::describeFlood(char* out, size_t cap) const {

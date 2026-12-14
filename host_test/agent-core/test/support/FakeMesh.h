@@ -111,6 +111,11 @@
 #include <support/FakePlatform.h>
 #include <support/Fixtures.h>
 
+// The region names this firmware takes, read off `RegionMap::is_name_char` at the pin. The
+// **names** only: nothing here hashes anything, and the transport code a flood carries is a
+// test's own to compute from `Send::scope` with the same file (test/test_flood_scope).
+#include "mesh/TransportScope.h"
+
 namespace fake {
 
 // MeshCore's own constants at the pin, written here because this is a host build and includes
@@ -179,6 +184,11 @@ struct Send {
   // Which shape a flood went out in (IMesh::setFloodMode, task p1.8-32); false for a direct send
   // and for a mesh whose scope is `*`.
   bool scoped = false;
+  // **Which region it carried** (task p1.29-86): the name a job gave this one flood
+  // (IMesh::scopeTheNextFloodAs) or this mesh's own `flood.scope`, and empty for a direct send
+  // and for one that went out with no transport code at all. A test reads the transport code
+  // from it with `mesh/TransportScope.h`'s own arithmetic, which is what the two ends agree on.
+  std::string scope;
 
   const char* kindName() const {
     switch (kind) {
@@ -279,6 +289,11 @@ class FakeMesh : public mm::IMesh {
     scopedReaches_ = scoped;
     unscopedReaches_ = unscoped;
   }
+  // Whether this mesh takes a scope for one flood at all (IMesh::scopeTheNextFloodAs, task
+  // p1.29-86). True by default, as this board's mesh is; `false` is the seam's own default - the
+  // mesh a firmware built on the library has until it implements it - and a `route.flood` that
+  // names a scope on such a mesh is `unsupported` with nothing sent.
+  void setTakesANamedFloodScope(bool takes) { takesANamedFloodScope_ = takes; }
   void setRegionDefault(const std::string& scope) { regionDefault_ = scope; }
   void setNeighbours(std::vector<NeighbourEntry> list) { neighbours_ = std::move(list); }
   void setRepeaterClock(uint32_t epoch) { repeaterNow_ = epoch; }
@@ -519,6 +534,20 @@ class FakeMesh : public mm::IMesh {
 
   const char* floodScope() const override { return floodScope_.empty() ? nullptr : floodScope_.c_str(); }
   void setFloodMode(mm::FloodMode mode) override { nextMode_ = mode; }
+  // answer: flood-scope - the region **one** flood is given for itself
+  // (IMesh::scopeTheNextFloodAs, task p1.29-86), and the names this mesh will take, which are
+  // the key table's: a public region's name, never `*` (that is *no transport code at all* and
+  // not a region), never a private `$name`, never empty. What a repeater does with such a flood
+  // is the citation above: it forwards one whose scope its region map holds and no other.
+  // `nullptr` drops a name already given, which is what the end of such a job does.
+  bool scopeTheNextFloodAs(const char* region) override {
+    namedScope_.clear();
+    if (!takesANamedFloodScope_) return false;
+    if (region == nullptr) return true;
+    if (!mm::isFloodScopeValue(region) || mm::floodScopeIsUnscoped(region)) return false;
+    namedScope_ = mm::floodScopeBareName(region);
+    return true;
+  }
   // The width this mesh's floods originate at (IMesh::floodPathHashSize, task p1.10-39): two
   // bytes, as the Heltec's `AgentMesh::kFloodPathHashSize` is and as the rail asks. A test that
   // wants to see the library *ask* rather than assume says `setFloodPathHashSize(4)`.
@@ -914,9 +943,15 @@ class FakeMesh : public mm::IMesh {
     s.kind = kind;
     s.atMs = platform_.millis();
     s.direct = alwaysDirect || (!alwaysFlood && havePath_);
-    // What the mesh was last told, as this mesh's own scope allows it: `*` and "nothing at all"
-    // have no scope to carry, so every flood of theirs is unscoped.
-    s.scoped = !s.direct && floodScope_ != "*" && !floodScope_.empty() && nextMode_ == mm::FloodMode::Scoped;
+    // What the mesh was last told, as the scope of this send allows it: `*` and "nothing at all"
+    // have no scope to carry, so every flood of theirs is unscoped. The scope of **this** send is
+    // the region a job named for its one flood, when one did, and this mesh's own otherwise
+    // (task p1.29-86) - and the name is forgotten here, by the send that took it, sent or not,
+    // exactly as the board's mesh forgets it in `floodOut`.
+    const std::string scope = namedScope_.empty() ? floodScope_ : namedScope_;
+    namedScope_.clear();
+    s.scoped = !s.direct && scope != "*" && !scope.empty() && nextMode_ == mm::FloodMode::Scoped;
+    if (s.scoped) s.scope = scope;
     s.tag = tag;
     sends_.push_back(s);
     frames_.push_back(s.kindName());
@@ -1443,6 +1478,9 @@ class FakeMesh : public mm::IMesh {
   std::string board_ = "Heltec";
   std::string regionListing_ = "* F\n dk F\n";
   std::string floodScope_;
+  // The region one flood was given (scopeTheNextFloodAs), until the send that takes it.
+  std::string namedScope_;
+  bool takesANamedFloodScope_ = true;
   uint8_t floodPathHashSize_ = 2;
   bool answersLocally_ = false;
   std::string doorKey_;  // the one repeater this mesh reaches without the air, if any

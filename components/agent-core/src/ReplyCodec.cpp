@@ -264,8 +264,7 @@ bool parseOwnerInfo(const uint8_t* data, size_t len, OwnerInfoReply& out) {
   // verbatim, however many newlines of its own it carries.
   size_t first = 0;
   while (first < len && data[first] != '\n') first++;
-  bool versionCut = false;  // a version longer than 24 characters is nobody's firmware; no field reports it
-  ownerInfoLine(data, first, out.firmware, sizeof out.firmware, versionCut);
+  ownerInfoLine(data, first, out.firmware, sizeof out.firmware, out.firmwareCut);
   if (first >= len) return true;
 
   const size_t nameFrom = first + 1;

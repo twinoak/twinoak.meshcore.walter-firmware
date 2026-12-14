@@ -83,7 +83,29 @@ bool parseDocument(const char* json, size_t len, JsonDocument& doc, char* err, s
   return true;
 }
 
+// One name or value of an ask into the store's text block, NUL-terminated, and its offset.
+// False when it does not fit, which makes the whole ask `truncated`.
+bool keepText(SettingsAskKeys& store, const char* text, size_t bound, uint16_t& at) {
+  size_t len = std::strlen(text);
+  if (len > bound) len = bound;  // the server's own bound; a longer one is not stored
+  if (store.textLen + len + 1 > SettingsAskKeys::kTextCap) return false;
+  at = store.textLen;
+  std::memcpy(&store.text[store.textLen], text, len);
+  store.text[store.textLen + len] = '\0';
+  store.textLen = static_cast<uint16_t>(store.textLen + len + 1);
+  return true;
+}
+
 }  // namespace
+
+void SettingsAskKeys::wipe() {
+  // A write that is not optimised away: the values of an ask are a secret's as far as this
+  // library knows, and `memset` on a buffer nothing reads again is what a compiler may drop.
+  volatile char* at = text;
+  for (size_t i = 0; i < kTextCap; i++) at[i] = '\0';
+  count = 0;
+  textLen = 0;
+}
 
 bool parseHeartbeatReply(const char* json, size_t len, HeartbeatReply& out, char* err, size_t errCap) {
   JsonDocument doc;
@@ -91,6 +113,10 @@ bool parseHeartbeatReply(const char* json, size_t len, HeartbeatReply& out, char
   JsonObjectConst obj = doc.as<JsonObjectConst>();
 
   HeartbeatReply r;
+  // The one field of the reply the caller fills: where an ask's keys are to be copied. It is
+  // carried across the assignment at the end of this function, because the store is the caller's
+  // and this parser only writes into it.
+  r.settingsStore = out.settingsStore;
   if (!takeTime(obj, r.serverTime, sizeof r.serverTime, r.serverTimeUnix, err, errCap)) return false;
   if (!takeBudget(obj, r.budget, err, errCap)) return false;
   if (!takeInt(obj, "pollIntervalS", r.pollIntervalS, err, errCap)) return false;
@@ -126,6 +152,86 @@ bool parseHeartbeatReply(const char* json, size_t len, HeartbeatReply& out, char
       std::snprintf(ask.expectedSha256, sizeof ask.expectedSha256, "%s", sha);
       r.hasUpdate = true;
       r.update = ask;
+    }
+  }
+  // The settings, last (task p1.25-77; meshmaster.dk's task p4.52-271): *post me a report*, an
+  // ask, or both. As with the update above, an object that is not of the shape is **dropped with
+  // the reply still taken** - a member the server is free not to send must never be a heartbeat
+  // that failed - and the member comes again in the next reply.
+  JsonObjectConst s = obj["settings"];
+  if (!s.isNull()) {
+    JsonVariantConst wantsReport = s["report"];
+    JsonObjectConst a = s["ask"];
+    if (!wantsReport.is<bool>()) {
+      r.settingsRefused = true;
+    } else {
+      SettingsReply reply;
+      reply.report = wantsReport.as<bool>();
+      if (a.isNull()) {
+        r.hasSettings = true;
+        r.settings = reply;
+      } else if (r.settingsStore == nullptr) {
+        // Nowhere to put the keys: a caller that gave the loop no store takes no ask, and the
+        // member goes with it rather than arriving half read.
+        r.settingsRefused = true;
+      } else {
+        JsonVariantConst id = a["id"];
+        JsonArrayConst set = a["set"];
+        if (!id.is<long long>() || set.isNull()) {
+          r.settingsRefused = true;
+        } else {
+          SettingsAskKeys& store = *r.settingsStore;
+          store.wipe();
+          bool shape = true;
+          bool fits = true;
+          for (JsonObjectConst one : set) {
+            const char* key = one["key"];
+            if (key == nullptr) {
+              shape = false;
+              break;
+            }
+            if (store.count >= SettingsAskKeys::kMaxKeys) {
+              fits = false;
+              break;
+            }
+            uint16_t keyAt = 0;
+            if (!keepText(store, key, kMaxSettingKeyLen, keyAt)) {
+              fits = false;
+              break;
+            }
+            // An absent `value` is *unset it*: this serializer leaves a null member out, so
+            // absent is how a null reaches this end, and it is a key of the ask like any other.
+            uint16_t valueAt = SettingsAskKeys::kNoValue;
+            JsonVariantConst value = one["value"];
+            if (!value.isNull()) {
+              const char* text = value.as<const char*>();
+              if (text == nullptr) {
+                shape = false;
+                break;
+              }
+              if (!keepText(store, text, kMaxSettingValueLen, valueAt)) {
+                fits = false;
+                break;
+              }
+            }
+            store.keyAt[store.count] = keyAt;
+            store.valueAt[store.count] = valueAt;
+            store.count++;
+          }
+          if (!shape) {
+            store.wipe();
+            r.settingsRefused = true;
+          } else {
+            reply.hasAsk = true;
+            reply.ask.id = id.as<long long>();
+            reply.ask.keys = &store;
+            reply.ask.count = store.count;
+            reply.ask.truncated = !fits;
+            r.hasSettings = true;
+            r.settings = reply;
+          }
+        }
+      }
     }
   }
   out = r;

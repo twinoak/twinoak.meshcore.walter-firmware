@@ -27,6 +27,7 @@
 #include <agent/ConfigApply.h>
 #include <agent/ConfigRead.h>
 #include <agent/Credentials.h>
+#include <agent/FloodScope.h>
 #include <agent/ReplyCodec.h>
 
 namespace mm {
@@ -36,12 +37,16 @@ namespace mm {
 enum class Outcome : uint8_t { Ok, Failed, Unreachable, Unauthorized, Unsupported, Timeout };
 const char* outcomeName(Outcome o);
 
-// The thirteen types this firmware has a handler for - every type of API §3 - in the order
+// The fourteen types this firmware has a handler for - every type of API §3 - in the order
 // JobTypes.All lists them: the four reads of task 03, the three of task 04 that carry a password
-// (discover, acl.set, config.read), and since task 05 the six that change a repeater
-// (config.apply, cli, advert.request, clock.sync, password.set, reboot). The heartbeat sends
-// exactly this list, and routing sends nothing else (task p3-53).
-constexpr int kJobTypeCount = 13;
+// (discover, acl.set, config.read), since task 05 the six that change a repeater
+// (config.apply, cli, advert.request, clock.sync, password.set, reboot), and since task p1.29-86
+// `route.flood` - **one** flooded login and nothing else on the air, which is what a route survey
+// asks for and which no other type does (meshmaster.dk's task p4.58-282). The heartbeat sends
+// exactly this list, and routing sends nothing else (task p3-53): the server asks for a
+// `route.flood` only from an exit node that lists it, so a board on an older release is never
+// asked to do something it would do differently.
+constexpr int kJobTypeCount = 14;
 extern const char* const kJobTypes[kJobTypeCount];
 bool isKnownJobType(const char* type);
 
@@ -106,8 +111,8 @@ struct ClaimedJob {
 
   // The payload, for the types whose payload says something: a config.read's `keys` (none
   // means the default list), an acl.set's `publicKey` and `level`, a config.apply's plan, a
-  // cli's `command`, an advert.request's `flood`, a status's `version` and a password.set's
-  // `field`.
+  // cli's `command`, an advert.request's `flood`, a status's `version`, a password.set's
+  // `field` and a route.flood's `scope`.
   bool hasConfigKeys = false;
   int configKeyCount = 0;
   char configKeys[kMaxConfigKeys][kMaxConfigKeyLen + 1] = {};
@@ -132,6 +137,15 @@ struct ClaimedJob {
   // built before that task. The name is the history; the meaning is readsOwnerInfo().
   bool statusVersion = true;
   PasswordField passwordField = PasswordField::None;
+
+  // RouteFloodPayload.Scope (task p1.29-86): the region **this one flood** goes out in, or
+  // nothing at all for the exit node's own scope as it is set. A region's name as
+  // `flood.scope` may carry one; `*` is never one here, and neither is a name no region has -
+  // both arrive as a name all the same and both are `unsupported` at the mesh
+  // (IMesh::scopeTheNextFloodAs), with nothing sent, rather than quietly read as *absent* and
+  // flooded in this board's own scope. The name is kept as the claim wrote it.
+  bool hasFloodScope = false;
+  char floodScope[kFloodScopeNameCap + 1] = {0};
 
   // What reachability knows for this (agent, repeater): the hops to set as the contact's
   // out-path before sending. Absent while nothing has been learned, and then the mesh floods.
@@ -254,6 +268,28 @@ size_t writeClaimRequest(int max, char* out, size_t cap, int transactionsLeft = 
 // and `late` are the server's record of what it already has, and this firmware acts on none of
 // them.
 bool resultReplySaysJobsWaiting(const char* json, size_t len);
+
+// **Whether this status is the server's verdict on the body that was posted** (task p1.22-72):
+// the server answered, and its answer is about *this result* - the same bytes posted again at
+// every wake for ever would be refused again. A result refused this way is dropped rather than
+// kept (`JobRunner::flushResults`), which is what keeps the one result the server will not take
+// from holding every result behind it; 24 November 2026 cost a repeater three hours of readings
+// that way.
+//
+// The list, which is API §3's door as it answers a result: **400** (the envelope or the type's
+// own contract), **404** (no such job, or this exit node never attempted it), **409** (the
+// `clientId` belongs to another job), **410**, **413** (larger than the server will read) and
+// **422**. And the ones that are **not**, each for the same reason - they say something about the
+// caller, the clock or the server and nothing about the body: **401** (the token), **403** (an
+// exit node its owner paused, which is answered again the moment the owner unpauses), **408**,
+// **429** and every **5xx**. A status no server of ours has sent is not a verdict either: keeping
+// a result is what this firmware has always done and dropping one cannot be undone.
+//
+// It is **not** `actionFor`'s `ServerAction::Discard` (agent/ServerPolicy.h), which is the same
+// list **and 403**: that question is "retry this call now, or back off?", and a paused exit node
+// should do neither. This one is "is this body finished?", and a pause is not an answer about a
+// body. test_envelopes holds the two sets against each other so neither moves alone.
+bool resultIsTheServersVerdict(int httpStatus);
 
 // Reads the claim's answer. At most `max` jobs are kept - the server sends at most what was
 // asked for, and a reply that says otherwise is not a reason to overrun a buffer. `count` is how

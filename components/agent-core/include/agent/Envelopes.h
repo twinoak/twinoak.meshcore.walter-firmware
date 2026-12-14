@@ -4,7 +4,14 @@
 //                  string? CompanionFirmware, RadioParameters? Radio, IReadOnlyList<string>? JobTypes,
 //                  AgentBudget? Budget, bool CompanionConnected, int QueueDepth,
 //                  IReadOnlyDictionary<string, long>? Errors, string? Board, int? NextCheckInS,
-//                  int? MaxTransactionsThisWake, AgentObserver? Observer, AgentFlood? Flood)
+//                  int? MaxTransactionsThisWake, AgentObserver? Observer, AgentFlood? Flood,
+//                  HeartbeatUpdate? Update, HeartbeatSettings? Settings)
+//   HeartbeatSettings(string Revision, long? Id)
+//   SettingsReport(string Revision, IReadOnlyList<SettingDescription> Keys)
+//   SettingDescription(string Key, string Kind, string? Value, bool? Set, string? Fallback,
+//                      string? Help, double? Min, double? Max, int? MinLength, int? MaxLength,
+//                      IReadOnlyList<string>? Choices)
+//   SettingsResult(string Outcome, string? Revision, string? Key, string? Reason)
 //   AgentObserver(string? Iata, IReadOnlyList<AgentObserverSlot>? Slots)
 //   AgentObserverSlot(int Slot, string? Preset, string? Host, string State, DateTime? Since,
 //                     long Published, long Dropped, string? LastError)
@@ -122,6 +129,32 @@ struct HeartbeatUpdate {
   const char* step = nullptr; // nullptr with hasAsk writes an empty string
 };
 
+// What this board says about its settings, as the heartbeat reports it (HeartbeatSettings; task
+// p1.25-77 and meshmaster.dk's task p4.52-271). Like the observer, the flood scope and the update
+// above, **this library does not know what a setting is** - not a key, not a kind, not a value,
+// not a bound - and it is not going to: a consumer whose settings can be set from the server
+// gives the loop a provider (AgentLoop.h, `ISettingsProvider`) and the loop writes whatever it
+// says.
+//
+// **Writing the member at all is what says the board can be set from the server**, and its
+// absence says *this board's settings are its console's*: such an exit node is never asked, and
+// is asked for no report either. The server forgets the member - and the report it holds with it
+// - the moment a heartbeat comes without it.
+//
+// `revision` is a short opaque text the consumer changes **whenever what it would report
+// changes**, by whatever hand: a `set` on its console, an erase, an ask applied. The server
+// compares it as text against the report it holds and never for order, so a counter, a hash or a
+// time are all the same to it. At most 32 characters, and a longer one has the whole member
+// refused by name while the rest of the heartbeat is still taken; nothing is bounded here.
+//
+// `id` is written **only while an ask is in hand** - `hasAsk` - and is then that ask's own id,
+// which is all the server hears about it before the result.
+struct HeartbeatSettings {
+  const char* revision = "";
+  bool hasAsk = false;  // false: `id` is not written
+  long long id = 0;
+};
+
 struct Heartbeat {
   const char* agentVersion = "";
   const char* transport = "onboard";
@@ -178,12 +211,18 @@ struct Heartbeat {
   // the call that posts the heartbeat; nothing here is copied.
   const HeartbeatFlood* flood = nullptr;
 
-  // The update, **last**, as the record has it (task p1.15-61): nullptr for a consumer that
+  // The update, after the flood as the record has it (task p1.15-61): nullptr for a consumer that
   // cannot be updated from the server - which is every one that gives the loop no provider, and
   // this firmware when it was built with no release key - and then the heartbeat is byte for byte
   // what it was. The object and its two strings must outlive the call that posts the heartbeat;
   // nothing here is copied.
   const HeartbeatUpdate* update = nullptr;
+
+  // The settings, **last**, as the record has it (task p1.25-77): nullptr for a consumer whose
+  // settings cannot be set from the server - which is every one that gives the loop no
+  // `ISettingsProvider` - and then the heartbeat is byte for byte what it was. The object and its
+  // `revision` must outlive the call that posts the heartbeat; nothing here is copied.
+  const HeartbeatSettings* settings = nullptr;
 };
 
 struct ObservationFields {
@@ -251,6 +290,91 @@ struct UpdateResult {
   const UpdateJournal* journal = nullptr;  // nullptr: an empty array, which is not an absent one
 };
 
+// One key of a settings report, as the consumer describes it (SettingDescription; task p1.25-77).
+// Enough for the server to draw a form from and no more: **the board is what validates**, and the
+// bounds here are what a page may refuse before the board has to.
+//
+// The field names and their order are the record's, because the bytes are this library's to
+// write; every optional one has a way of saying *absent*, because a null member is left out
+// entirely. **No real key carries all of them** - the contract's kinds table says which carries
+// which - and this library checks none of that: the words of a kind are the two ends' vocabulary
+// (`text`, `secret`, `integer`, `decimal`, `onOff`, `choice`) and a copy of the list here would
+// be a third that could drift, as an update's outcome words would be.
+//
+// Every string is borrowed and nothing is copied: `writeSettingsReport` writes each key before it
+// asks for the next (SettingsKeys below), so an implementation may hand back pointers into one
+// buffer of its own and overwrite them at the next call.
+struct SettingDescription {
+  const char* key = "";             // the console's own name for it; 64 characters at the server
+  const char* kind = "";            // one of the six; the server refuses one it does not know
+  const char* value = nullptr;      // nullptr: the member is left out - unset, or a secret
+  bool hasSet = false;              // a `secret` alone: whether a value is stored
+  bool set = false;
+  const char* fallback = nullptr;   // nullptr: the member is left out
+  const char* help = nullptr;       // nullptr: the member is left out
+  bool hasMin = false;              // a number's two bounds; the record's are doubles
+  double min = 0;
+  bool hasMax = false;
+  double max = 0;
+  bool hasMinLength = false;        // text's and a secret's two
+  int minLength = 0;
+  bool hasMaxLength = false;
+  int maxLength = 0;
+  // A `choice`'s words, in the consumer's own order; nullptr or a count of 0 leaves the member
+  // out. The array and its strings are borrowed for the one `at()` call that handed them over.
+  const char* const* choices = nullptr;
+  int choiceCount = 0;
+};
+
+// Where the keys of a report come from (task p1.25-77). An interface and not an array, for
+// `UpdateJournal`'s own reason: 48 keys of a name, a kind, a value, a fallback, a help line and
+// twelve choices at the contract's bounds are tens of kilobytes of structs, and a consumer that
+// keeps its table as rows of its own - which is what a board with 320 kB of RAM does - should not
+// have to build them.
+//
+// **Every string an entry hands back is borrowed**: the writer writes each key before it asks for
+// the next, so one `SettingDescription` of your own, refilled, is enough.
+class SettingsKeys {
+ public:
+  virtual ~SettingsKeys() {}
+  virtual int count() const = 0;
+  // Key `i`, 0 being the first the server is to show. False past the end.
+  virtual bool at(int i, SettingDescription& out) const = 0;
+};
+
+// The consumer's own table of keys: the body of POST /agent/v1/settings/report (SettingsReport;
+// task p1.25-77). The server keeps **no table of keys of its own**, so a new firmware's new key
+// is on the page the day the board runs it - and a key that is not reported cannot be asked for,
+// which is the one rule that refuses WiFi, the server's address and the token.
+struct SettingsReport {
+  const char* revision = "";             // the revision this report is *of*
+  const SettingsKeys* keys = nullptr;    // nullptr: an empty array, which is not an absent one
+};
+
+// **The whole report as JSON**, which is the one number a consumer's buffer is sized from
+// (meshmaster.dk's `ExitNodeSettingsLimits.ReportJson`): a report longer than this is refused by
+// name, nothing of it is stored, and the one the server already holds stands. It is comfortably
+// over what a board's table of keys comes to and far under what the per-field bounds would allow
+// if every key used every one of them, so a provider that enumerates more than this is a provider
+// whose report no server will take - and `writeSettingsReport` is what says so, by writing
+// nothing rather than half a body.
+constexpr size_t kMaxSettingsReportLen = 16384;
+
+// What the consumer did with an ask: the body of POST /agent/v1/settings/{id}/result
+// (SettingsResult; task p1.25-77). The two words are meshmaster.dk's - `applied` and `refused` -
+// and this library writes them as they are given, as it writes an update's outcome.
+//
+// A real `applied` carries the revision the board is at now and neither the key nor the reason; a
+// real `refused` carries those two and no revision, because **nothing was stored** and the
+// revision did not move. The reason is the consumer's own short words for a person to read at the
+// key on the page, bounded by the server to 160 characters and bounded here by nothing.
+struct SettingsResult {
+  const char* outcome = "";
+  const char* revision = nullptr;  // nullptr: the member is left out
+  const char* key = nullptr;       // nullptr: the member is left out
+  const char* reason = nullptr;    // nullptr: the member is left out
+};
+
 // Write the JSON body of POST /agent/v1/heartbeat into `out` (cap bytes, NUL-terminated).
 // Returns the length written, or 0 when it did not fit.
 size_t writeHeartbeat(const Heartbeat& hb, char* out, size_t cap);
@@ -265,6 +389,16 @@ size_t writeObservationBatch(const char* clientId, const ObservationItem* items,
 // too long for its buffer drops the oldest entries and asks again, which is what this firmware
 // does (src/update/Ask.h).
 size_t writeUpdateResult(const UpdateResult& result, char* out, size_t cap);
+
+// Write the JSON body of POST /agent/v1/settings/report into `out` (cap bytes, NUL-terminated),
+// from what the report's `keys` enumerate. Returns the length written, or 0 when it did not fit -
+// a body the server would refuse by length is one this writer will not half-write either, so a
+// caller sizes `cap` from `kMaxSettingsReportLen` and a provider that overruns it hears so.
+size_t writeSettingsReport(const SettingsReport& report, char* out, size_t cap);
+
+// Write the JSON body of POST /agent/v1/settings/{id}/result into `out` (cap bytes,
+// NUL-terminated). Returns the length written, or 0 when it did not fit.
+size_t writeSettingsResult(const SettingsResult& result, char* out, size_t cap);
 
 // The length of the longest prefix of `text` that is well-formed UTF-8 with no control
 // characters, at most `max` bytes. A name in an advert is whatever a stranger put there, and a

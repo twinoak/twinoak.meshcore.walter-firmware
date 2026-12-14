@@ -235,6 +235,119 @@ size_t writeHeartbeat(const Heartbeat& hb, char* out, size_t cap) {
     }
     w.endObject();
   }
+  // The settings, last (task p1.25-77): nothing at all for a consumer that gave the loop no
+  // settings provider, and then the heartbeat is byte for byte what it was. `revision` is always
+  // written - it is the record's non-nullable string - and `id` only while an ask is in hand,
+  // which is all the server hears about one before the result.
+  if (hb.settings != nullptr) {
+    const HeartbeatSettings& s = *hb.settings;
+    w.key("settings");
+    w.beginObject();
+    w.key("revision");
+    w.string(s.revision == nullptr ? "" : s.revision);
+    if (s.hasAsk) {
+      w.key("id");
+      w.integer(s.id);
+    }
+    w.endObject();
+  }
+  w.endObject();
+  return w.overflowed() ? 0 : w.length();
+}
+
+size_t writeSettingsReport(const SettingsReport& report, char* out, size_t cap) {
+  JsonWriter w(out, cap);
+  w.beginObject();
+  w.key("revision");
+  w.string(report.revision == nullptr ? "" : report.revision);
+  // Every key the consumer lets the server see, in its own order, and always written: the
+  // record's list is not nullable, so a consumer with nothing to report carries an empty array
+  // and not an absent member. Each key is written before the next is asked for, which is what
+  // lets a provider hand back pointers into one buffer of its own.
+  w.key("keys");
+  w.beginArray();
+  const int count = report.keys != nullptr ? report.keys->count() : 0;
+  for (int i = 0; i < count; i++) {
+    SettingDescription d;
+    if (!report.keys->at(i, d)) break;
+    w.comma();
+    w.beginObject();
+    w.key("key");
+    w.string(d.key == nullptr ? "" : d.key);
+    w.key("kind");
+    w.string(d.kind == nullptr ? "" : d.kind);
+    // Every member from here is optional and a null is left out entirely, as every null of these
+    // records is. Which of them a kind carries is the contract's business and not this writer's:
+    // a `secret` whose provider sets no `value` writes none, and one that sets a value writes it
+    // and is refused by the server for it.
+    if (d.value != nullptr) {
+      w.key("value");
+      w.string(d.value);
+    }
+    if (d.hasSet) {
+      w.key("set");
+      w.boolean(d.set);
+    }
+    if (d.fallback != nullptr) {
+      w.key("fallback");
+      w.string(d.fallback);
+    }
+    if (d.help != nullptr) {
+      w.key("help");
+      w.string(d.help);
+    }
+    if (d.hasMin) {
+      w.key("min");
+      w.number(d.min);
+    }
+    if (d.hasMax) {
+      w.key("max");
+      w.number(d.max);
+    }
+    if (d.hasMinLength) {
+      w.key("minLength");
+      w.integer(d.minLength);
+    }
+    if (d.hasMaxLength) {
+      w.key("maxLength");
+      w.integer(d.maxLength);
+    }
+    if (d.choices != nullptr && d.choiceCount > 0) {
+      w.key("choices");
+      w.beginArray();
+      for (int c = 0; c < d.choiceCount; c++) {
+        w.comma();
+        w.string(d.choices[c] == nullptr ? "" : d.choices[c]);
+      }
+      w.endArray();
+    }
+    w.endObject();
+  }
+  w.endArray();
+  w.endObject();
+  return w.overflowed() ? 0 : w.length();
+}
+
+size_t writeSettingsResult(const SettingsResult& result, char* out, size_t cap) {
+  JsonWriter w(out, cap);
+  w.beginObject();
+  w.key("outcome");
+  w.string(result.outcome == nullptr ? "" : result.outcome);
+  // A real `applied` carries the revision and neither the key nor the reason, and a real
+  // `refused` carries those two and no revision - but which is which is the consumer's to say:
+  // this writer leaves out whatever is null, as every null of these records is left out.
+  if (result.revision != nullptr) {
+    w.key("revision");
+    w.string(result.revision);
+  }
+  if (result.key != nullptr) {
+    w.key("key");
+    w.string(result.key);
+  }
+  if (result.reason != nullptr) {
+    w.key("reason");
+    w.string(result.reason);
+  }
   w.endObject();
   return w.overflowed() ? 0 : w.length();
 }
