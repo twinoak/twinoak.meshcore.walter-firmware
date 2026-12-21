@@ -57,9 +57,6 @@
 #ifndef PROJECT_DIR
 #error "PROJECT_DIR must be defined; platformio.ini's [env:native] does it"
 #endif
-#ifndef AHEAD_FIXTURES_DIR
-#error "AHEAD_FIXTURES_DIR must be defined; platformio.ini's [env:native] does it"
-#endif
 
 namespace {
 
@@ -171,6 +168,33 @@ std::vector<uint8_t> versionOneImage(long long jobId, const std::string& body, c
   put32(img, 16, static_cast<uint32_t>(img.size()));
   put32(img, 4, mm::crc32Of(img.data() + 8, img.size() - 8));
   return img;
+}
+
+// **This board says `accessList` at every heartbeat** (task p1.33-97): its runner can run a job
+// the server marks `login: none`, so `fillHeartbeat` sets the member and every heartbeat below
+// carries it **last of all**, after the observer, the update, the settings and the console. No
+// fixture of the copied tree has that member yet - `AgentHeartbeatAccessList.json` waits in
+// `tests/fixtures/contracts-ahead/` and is `AgentHeartbeat.json` with the member appended, which
+// `test_contract_fixtures` holds to the byte. `followsShapeOf` reads member **names**, so the
+// shape to hold one of this board's heartbeats against is the fixture's with that name at the end.
+std::string withTheAccessList(std::string fixture) {
+  const std::size_t end = fixture.find_last_of('}');
+  EXPECT_NE(end, std::string::npos) << fixture;
+  if (end != std::string::npos) fixture.insert(end, ",\"accessList\":true");
+  return fixture;
+}
+
+// The same member, taken off a heartbeat's member list: the four tests that say *this provider's
+// member is the record's last* are about the member before it, and the access list is behind them
+// all. Taking it off both sides leaves each of those rules exactly the rule it was.
+std::vector<std::string> membersLessTheAccessList(const std::string& heartbeat) {
+  std::vector<std::string> members = fake::keysOf(heartbeat);
+  EXPECT_FALSE(members.empty()) << heartbeat;
+  if (!members.empty()) {
+    EXPECT_EQ(members.back(), "accessList") << "the access list is the heartbeat's last member: " << heartbeat;
+    members.pop_back();
+  }
+  return members;
 }
 
 std::string memberOf(const std::string& json, const std::string& key) {
@@ -470,7 +494,7 @@ TEST_F(LoopTest, TheHeartbeatsBodyIsTheContractsShapeAndThisBoardsIdentity) {
   ASSERT_EQ(server.heartbeats().size(), 1u);
   const std::string hb = server.heartbeats()[0];
 
-  EXPECT_TRUE(fake::followsShapeOf(hb, fake::contract("AgentHeartbeat"))) << hb;
+  EXPECT_TRUE(fake::followsShapeOf(hb, withTheAccessList(fake::contract("AgentHeartbeat")))) << hb;
   EXPECT_NE(hb.find("\"transport\":\"onboard\""), std::string::npos) << hb;
   EXPECT_NE(hb.find("\"agentVersion\":\"0.2.0\""), std::string::npos) << hb;
   EXPECT_NE(hb.find("\"board\":\"heltec_v3\""), std::string::npos) << hb;
@@ -484,7 +508,7 @@ TEST_F(LoopTest, TheHeartbeatsBodyIsTheContractsShapeAndThisBoardsIdentity) {
   mm::formatUtc(platform.clock().now(), at, sizeof at);
   EXPECT_NE(hb.find(std::string("\"at\":\"") + at + "\""), std::string::npos) << hb;
 
-  // The thirteen, in JobTypes.All's order, and nothing else: routing requires the type advertised.
+  // The fourteen, in JobTypes.All's order, and nothing else: routing requires the type advertised.
   std::string types = "[";
   for (int i = 0; i < mm::kJobTypeCount; i++) {
     types += std::string(i > 0 ? "," : "") + "\"" + mm::kJobTypes[i] + "\"";
@@ -500,7 +524,7 @@ TEST_F(LoopTest, TheHeartbeatsBodyIsTheContractsShapeAndThisBoardsIdentity) {
   }
 }
 
-TEST_F(LoopTest, AnExtensionsTypesFollowTheThirteenInTheHeartbeat) {
+TEST_F(LoopTest, AnExtensionsTypesFollowTheFourteenInTheHeartbeat) {
   FakeExtension extension;
   jobs.setExtension(&extension);
 
@@ -510,8 +534,8 @@ TEST_F(LoopTest, AnExtensionsTypesFollowTheThirteenInTheHeartbeat) {
   ASSERT_EQ(server.heartbeats().size(), 1u);
   const std::string types = memberOf(server.heartbeats()[0], "jobTypes");
 
-  EXPECT_NE(types.find("\"reboot\",\"walter.sleep\",\"walter.firmware\"]"), std::string::npos)
-      << "the thirteen first, then the extension's: " << types;
+  EXPECT_NE(types.find("\"reboot\",\"route.flood\",\"walter.sleep\",\"walter.firmware\"]"), std::string::npos)
+      << "the fourteen first, then the extension's: " << types;
 }
 
 // The interface says what it is (task p1.6-23). The test above holds the default - the fixture
@@ -527,13 +551,13 @@ TEST_F(LoopTest, AConsumerSaysWhatItsTransportIsAndTheHeartbeatCarriesIt) {
   ASSERT_EQ(server.heartbeats().size(), 1u);
   const std::string hb = server.heartbeats()[0];
 
-  EXPECT_TRUE(fake::followsShapeOf(hb, fake::contract("AgentHeartbeat"))) << hb;
+  EXPECT_TRUE(fake::followsShapeOf(hb, withTheAccessList(fake::contract("AgentHeartbeat")))) << hb;
   EXPECT_NE(hb.find("\"agentVersion\":\"0.2.0\",\"transport\":\"native\",\"at\":"), std::string::npos) << hb;
   EXPECT_EQ(hb.find("onboard"), std::string::npos) << hb;
 }
 
-// A mesh that cannot carry one of the thirteen (IMesh::supports). The heartbeat does not
-// advertise it - twelve types, the other twelve in the order of the thirteen, and the extension's
+// A mesh that cannot carry one of the fourteen (IMesh::supports). The heartbeat does not
+// advertise it - thirteen types, in the order of the fourteen, and the extension's
 // after them as before - so routing sends none here; and a job of it that arrives all the same
 // is answered `unsupported` at no transaction with **nothing sent**: no login, no packet, the
 // job never begun on the mesh. This is the Walter's local door (its p4-02): a trace its UART link
@@ -559,7 +583,7 @@ TEST_F(LoopTest, AMeshThatCannotTraceIsNotAdvertisedTraceAndATraceSentAnywayIsUn
   }
   expected += ",\"walter.sleep\",\"walter.firmware\"]";
   EXPECT_EQ(count, mm::kJobTypeCount - 1);
-  EXPECT_EQ(types, expected) << "the twelve the mesh carries, then the extension's";
+  EXPECT_EQ(types, expected) << "the thirteen the mesh carries, then the extension's";
   EXPECT_EQ(types.find("trace"), std::string::npos) << types;
 
   ASSERT_TRUE(untilACall());  // the claim, the job, and its result
@@ -575,7 +599,7 @@ TEST_F(LoopTest, AMeshThatCannotTraceIsNotAdvertisedTraceAndATraceSentAnywayIsUn
   EXPECT_EQ(mesh.logins(), 0);
   EXPECT_EQ(jobs.ran(), 1u);
   EXPECT_EQ(jobs.queueDepth(), 0) << "and the result was posted, so no job is left leased";
-  EXPECT_TRUE(fake::followsShapeOf(body, fake::contract("JobResultReport")));
+  EXPECT_TRUE(fake::followsShapeOf(body, fake::withTheLastMembers(fake::contract("JobResultReport"))));
 }
 
 TEST_F(LoopTest, TheObservationBatchIsTheContractsShapeAndKeepsItsClientIdAcrossARetry) {
@@ -849,7 +873,7 @@ TEST_F(LoopTest, TheWakesHeartbeatCarriesTheIntentAndTheReplysIntervalIsTheAccep
   const std::string hb = server.heartbeats()[0];
   EXPECT_NE(hb.find("\"nextCheckInS\":3600"), std::string::npos) << hb;
   EXPECT_NE(hb.find("\"maxTransactionsThisWake\":6"), std::string::npos) << hb;
-  EXPECT_TRUE(fake::followsShapeOf(hb, fake::contract("AgentHeartbeat"))) << hb;
+  EXPECT_TRUE(fake::followsShapeOf(hb, withTheAccessList(fake::contract("AgentHeartbeat")))) << hb;
   EXPECT_EQ(report.acceptedIntervalS, 900) << "the accepted proposal, and never 30 or 120";
 }
 
@@ -904,6 +928,85 @@ class FakeObserverProvider : public mm::IHeartbeatObserver {
   mm::HeartbeatObserverSlot slots[2];
 };
 
+// A consumer's own counters (task p1.32-94): this library knows neither name and writes both
+// after its own six, in the same `errors` object.
+struct FakeExtraCounters : public mm::IExtraCounters {
+  int asked = 0;
+  int count = 2;
+  long long gaveWay = 2;
+  long long errors = 11;
+
+  int fillCounters(mm::ExtraCounter* out, int cap) override {
+    asked++;
+    if (out == nullptr || cap < 2) return 0;
+    out[0].name = "observerGaveWay";
+    out[0].value = gaveWay;
+    out[0].note = "times a broker slot closed so the uplink could have the heap";
+    out[1].name = "observerErrors";
+    out[1].value = errors;
+    out[1].note = nullptr;
+    return count;
+  }
+};
+
+TEST_F(LoopTest, AConsumersOwnCountersGoAfterTheSixAndAreAskedAtEachHeartbeat) {
+  FakeExtraCounters counters;
+  loop.setExtraCounters(&counters);
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  ASSERT_TRUE(untilACall());  // heartbeat
+  ASSERT_EQ(server.heartbeats().size(), 1u);
+  EXPECT_EQ(counters.asked, 1) << "asked once per heartbeat";
+  const std::string errors = memberOf(server.heartbeats()[0], "errors");
+  EXPECT_NE(errors.find("\"reboots\":0,\"observerGaveWay\":2,\"observerErrors\":11}"), std::string::npos)
+      << "the two go after the six, in that order: " << errors;
+
+  // The next heartbeat asks again and takes the answer as it is then.
+  counters.gaveWay = 3;
+  while (server.heartbeats().size() < 2 && untilACall()) {
+  }
+  ASSERT_EQ(server.heartbeats().size(), 2u);
+  EXPECT_EQ(counters.asked, 2);
+  EXPECT_NE(memberOf(server.heartbeats()[1], "errors").find("\"observerGaveWay\":3"), std::string::npos);
+
+  // And `errors` at the console lists them, by the same names and with the note the provider
+  // gave - or "this board's own" for one that gave none.
+  class Out : public mm::TextOut {
+   public:
+    void write(const char* text, size_t len) override { out.append(text, len); }
+    std::string out;
+  };
+  Out report;
+  loop.reportErrors(report);
+  EXPECT_NE(report.out.find("observerGaveWay      3  (times a broker slot closed so the uplink could have the heap)"),
+            std::string::npos)
+      << report.out;
+  EXPECT_NE(report.out.find("observerErrors       11  (this board's own)"), std::string::npos) << report.out;
+}
+
+TEST_F(LoopTest, AConsumerThatGivesNoCountersSendsTheSixItAlwaysSent) {
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  ASSERT_TRUE(untilACall());  // heartbeat
+  ASSERT_EQ(server.heartbeats().size(), 1u);
+  const std::string errors = memberOf(server.heartbeats()[0], "errors");
+  EXPECT_EQ(errors.find("observer"), std::string::npos) << errors;
+  int members = 0;
+  for (size_t at = errors.find(':'); at != std::string::npos; at = errors.find(':', at + 1)) members++;
+  EXPECT_EQ(mm::kHeartbeatCounters, members) << errors;
+
+  // ...and a provider that answers none is the same body again.
+  FakeExtraCounters none;
+  none.count = 0;
+  loop.setExtraCounters(&none);
+  while (server.heartbeats().size() < 2 && untilACall()) {
+  }
+  ASSERT_EQ(server.heartbeats().size(), 2u);
+  EXPECT_EQ(memberOf(server.heartbeats()[1], "errors").find("observer"), std::string::npos);
+  EXPECT_EQ(none.asked, 1);
+}
+
 TEST_F(LoopTest, AHeartbeatWithNoObserverProviderIsTheHeartbeatItAlwaysWas) {
   linkUp();
   ASSERT_TRUE(untilACall());  // config
@@ -911,7 +1014,7 @@ TEST_F(LoopTest, AHeartbeatWithNoObserverProviderIsTheHeartbeatItAlwaysWas) {
   ASSERT_EQ(server.heartbeats().size(), 1u);
   const std::string hb = server.heartbeats()[0];
   EXPECT_EQ(hb.find("observer"), std::string::npos) << hb;
-  EXPECT_TRUE(fake::followsShapeOf(hb, fake::contract("AgentHeartbeatNoWake"))) << hb;
+  EXPECT_TRUE(fake::followsShapeOf(hb, withTheAccessList(fake::contract("AgentHeartbeatNoWake")))) << hb;
 }
 
 TEST_F(LoopTest, AProvidersObjectGoesIntoTheHeartbeatAndIsAskedAgainAtEachOne) {
@@ -927,7 +1030,7 @@ TEST_F(LoopTest, AProvidersObjectGoesIntoTheHeartbeatAndIsAskedAgainAtEachOne) {
   ASSERT_EQ(server.heartbeats().size(), 1u);
   const std::string hb = server.heartbeats()[0];
   EXPECT_EQ(provider.asked, 1) << "asked once per heartbeat, and only at a heartbeat";
-  EXPECT_TRUE(fake::followsShapeOf(hb, fake::contract("AgentHeartbeatObserver"))) << hb;
+  EXPECT_TRUE(fake::followsShapeOf(hb, withTheAccessList(fake::contract("AgentHeartbeatObserver")))) << hb;
   const std::string observer = memberOf(hb, "observer");
   EXPECT_NE(observer.find("\"iata\":\"AAR\""), std::string::npos) << observer;
   EXPECT_NE(observer.find("\"slot\":1"), std::string::npos) << observer;
@@ -970,11 +1073,11 @@ TEST_F(LoopTest, AProviderThatSaysNoLeavesTheMemberOutAndMovesNothingElse) {
   // And nothing else of the body moved: the same members in the same order, less the one. The
   // values cannot be compared - `at` is a later second and the counters are a later reading -
   // but a field that appeared or moved with the observer would show up here.
-  std::vector<std::string> members = fake::keysOf(with);
+  std::vector<std::string> members = membersLessTheAccessList(with);
   ASSERT_FALSE(members.empty());
   EXPECT_EQ(members.back(), "observer") << "the observer is the record's last member";
   members.pop_back();
-  EXPECT_EQ(members, fake::keysOf(without));
+  EXPECT_EQ(members, membersLessTheAccessList(without));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1054,7 +1157,7 @@ TEST_F(LoopTest, AHeartbeatWithNoUpdateProviderIsTheHeartbeatItAlwaysWas) {
   ASSERT_EQ(server.heartbeats().size(), 1u);
   const std::string hb = server.heartbeats()[0];
   EXPECT_EQ(hb.find("update"), std::string::npos) << hb;
-  EXPECT_TRUE(fake::followsShapeOf(hb, fake::contract("AgentHeartbeatNoWake"))) << hb;
+  EXPECT_TRUE(fake::followsShapeOf(hb, withTheAccessList(fake::contract("AgentHeartbeatNoWake")))) << hb;
 
   // And a reply that carries an ask is read by nobody and breaks nothing: a consumer that cannot
   // be updated takes the rest of the reply as it always did.
@@ -1132,11 +1235,11 @@ TEST_F(LoopTest, AnUpdateProviderThatSaysNoLeavesTheMemberOutAndMovesNothingElse
   EXPECT_EQ(without.find("update"), std::string::npos) << without;
   EXPECT_EQ(provider.answered, 1) << "a heartbeat that carried no member is not handed back";
 
-  std::vector<std::string> members = fake::keysOf(with);
+  std::vector<std::string> members = membersLessTheAccessList(with);
   ASSERT_FALSE(members.empty());
   EXPECT_EQ(members.back(), "update") << "the update is the record's last member";
   members.pop_back();
-  EXPECT_EQ(members, fake::keysOf(without));
+  EXPECT_EQ(members, membersLessTheAccessList(without));
 }
 
 // Deliverable 6: the result goes out at each heartbeat's turn until the server takes it.
@@ -1195,6 +1298,1230 @@ TEST_F(LoopTest, AResultAnsweredWithTheOneFourOhFourIsNotPostedAgain) {
   for (int i = 0; i < 20 && untilACall(); i++) {
   }
   EXPECT_EQ(server.updateResults().size(), 1u);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The settings in the heartbeat, the member of its reply, and the two posts (task p1.25-77)
+//
+// The same seam as the update's above, one deliverable wider: a consumer whose settings can be set
+// from the server hands the loop an `ISettingsProvider`, and the loop carries four things between
+// it and the server - the member it writes, the member of the reply it reads, the report it posts
+// and the result it posts - and decides none of them. These cases are the seam, not a table of
+// keys: the table is task p1.25-78's and the bytes are test/test_envelopes'.
+
+namespace {
+
+// A provider as thin as the interface allows: it answers what the test told it to and writes down
+// everything the loop handed it - **including every value of every ask**, which is what
+// deliverable 3's case then looks for everywhere else.
+class FakeSettingsProvider : public mm::ISettingsProvider {
+ public:
+  bool describeSettings(mm::HeartbeatSettings& out) override {
+    asked++;
+    if (!canBeSet) return false;
+    out.revision = revision;
+    out.hasAsk = hasAsk;
+    out.id = id;
+    return true;
+  }
+
+  void onSettingsReply(const mm::SettingsReply& reply) override {
+    Seen seen;
+    seen.report = reply.report;
+    seen.hasAsk = reply.hasAsk;
+    if (reply.hasAsk) {
+      seen.id = reply.ask.id;
+      seen.truncated = reply.ask.truncated;
+      for (int i = 0; i < reply.ask.count; i++) {
+        const char* value = reply.ask.keys->value(i);
+        seen.keys.emplace_back(reply.ask.keys->key(i), value == nullptr ? std::string("<unset>") : value);
+      }
+    }
+    replies.push_back(seen);
+    // What is new is the provider's to decide, and a real one decides this: a report the server
+    // named a field in will not do, and nothing of this board has changed since, so it is not
+    // offered again as it stands however often the server asks.
+    if (reply.report && !wasRefused) reportWaits = true;
+  }
+
+  bool reportToPost(mm::SettingsReport& out) override {
+    if (!reportWaits) return false;
+    out.revision = revision;
+    out.keys = &keys;
+    return true;
+  }
+
+  void onReportPosted(bool taken, bool refused) override {
+    reportsPosted.push_back({taken, refused});
+    if (taken || refused) reportWaits = false;
+    if (refused) wasRefused = true;
+  }
+
+  bool resultToPost(long long& outId, mm::SettingsResult& out) override {
+    if (!resultWaits) return false;
+    outId = id;
+    out.outcome = "applied";
+    out.revision = revision;
+    return true;
+  }
+
+  void onSettingsResultPosted(long long postedId, bool taken, bool notFound) override {
+    resultsPosted.push_back({postedId, taken, notFound});
+    if (taken || notFound) resultWaits = false;
+  }
+
+  // The table of keys this provider enumerates, which the loop writes the bytes of. One key, so
+  // that what a case measures is the seam and not the size of a table.
+  class OneKey : public mm::SettingsKeys {
+   public:
+    int count() const override { return many ? mm::kMaxSettingsKeys : 1; }
+    bool at(int i, mm::SettingDescription& out) const override {
+      if (i >= count()) return false;
+      out.key = "display.timeout";
+      out.kind = "integer";
+      out.value = "600";
+      out.fallback = "0";
+      out.help = "seconds the OLED stays lit after a button press, 0..86400; 0 never turns it off";
+      out.hasMin = true;
+      out.min = 0;
+      out.hasMax = true;
+      out.max = 86400;
+      return true;
+    }
+    bool many = false;
+  };
+
+  struct Seen {
+    bool report = false;
+    bool hasAsk = false;
+    long long id = 0;
+    bool truncated = false;
+    std::vector<std::pair<std::string, std::string>> keys;
+  };
+  struct Posted {
+    bool taken;
+    bool refused;
+  };
+  struct PostedResult {
+    long long id;
+    bool taken;
+    bool notFound;
+  };
+
+  bool canBeSet = true;
+  const char* revision = "7";
+  bool hasAsk = false;
+  long long id = 12;
+  bool reportWaits = false;
+  bool resultWaits = false;
+  bool wasRefused = false;
+  OneKey keys;
+
+  int asked = 0;
+  std::vector<Seen> replies;
+  std::vector<Posted> reportsPosted;
+  std::vector<PostedResult> resultsPosted;
+};
+
+// The `set` array of the contract fixture's own ask: three keys, the third with no value, which is
+// *unset it*.
+const char* const kThreeKeys =
+    R"([{"key":"display.timeout","value":"600"},{"key":"mqtt1.password","value":"mqtt-pw-sample"},)"
+    R"({"key":"log.frames"}])";
+
+}  // namespace
+
+// Every consumer whose settings are its console's: no member, nothing read, nothing posted - and
+// the body does not move by a byte. The server's own rule is what makes that safe, and this is the
+// half of it this end owes.
+TEST_F(LoopTest, AHeartbeatWithNoSettingsProviderIsTheHeartbeatItAlwaysWas) {
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  ASSERT_TRUE(untilACall());  // heartbeat
+  ASSERT_EQ(server.heartbeats().size(), 1u);
+  const std::string hb = server.heartbeats()[0];
+  EXPECT_EQ(hb.find("settings"), std::string::npos) << hb;
+  EXPECT_TRUE(fake::followsShapeOf(hb, withTheAccessList(fake::contract("AgentHeartbeatNoWake")))) << hb;
+
+  // And a reply that carries the member - which this server would never send such a board - is
+  // read by nobody and breaks nothing: the rest of the reply is taken as it always was.
+  server.answerSettings(true, 12, kThreeKeys, true);
+  while (server.heartbeats().size() < 2 && untilACall()) {
+  }
+  ASSERT_EQ(server.heartbeats().size(), 2u);
+  EXPECT_TRUE(server.settingsReports().empty());
+  EXPECT_TRUE(server.settingsResults().empty());
+  EXPECT_EQ(loop.counters().httpFailures, 0u);
+}
+
+// The member goes out, and the member of the reply comes back to the provider as it came - the
+// same ask again included, because what is new is the provider's to decide.
+TEST_F(LoopTest, AProvidersMemberGoesIntoTheHeartbeatAndTheReplysGoesToTheProvider) {
+  FakeSettingsProvider provider;
+  mm::SettingsAskKeys store;
+  char body[4096];
+  loop.setSettingsProvider(&provider, &store, body, sizeof body);
+  server.answerSettings(true, 12, kThreeKeys);
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  ASSERT_TRUE(untilACall());  // heartbeat
+  ASSERT_EQ(server.heartbeats().size(), 1u);
+  EXPECT_EQ(provider.asked, 1) << "asked once per heartbeat, and only at a heartbeat";
+  EXPECT_NE(server.heartbeats()[0].find("\"settings\":{\"revision\":\"7\"}"), std::string::npos)
+      << server.heartbeats()[0];
+
+  // The member arrived as it came, and the loop decided nothing about it.
+  ASSERT_EQ(provider.replies.size(), 1u);
+  EXPECT_TRUE(provider.replies[0].report);
+  ASSERT_TRUE(provider.replies[0].hasAsk);
+  EXPECT_EQ(provider.replies[0].id, 12);
+  EXPECT_FALSE(provider.replies[0].truncated);
+  ASSERT_EQ(provider.replies[0].keys.size(), 3u);
+  EXPECT_EQ(provider.replies[0].keys[0].first, "display.timeout");
+  EXPECT_EQ(provider.replies[0].keys[0].second, "600");
+  EXPECT_EQ(provider.replies[0].keys[2].first, "log.frames");
+  EXPECT_EQ(provider.replies[0].keys[2].second, "<unset>") << "an absent value is *unset it*";
+
+  // The store is wiped the moment the provider has had it: nothing of an ask outlives the call.
+  EXPECT_EQ(store.count, 0);
+  EXPECT_EQ(std::string(store.text, sizeof store.text).find("mqtt-pw-sample"), std::string::npos);
+
+  // The next heartbeat says the ask is in hand, and the same ask comes again and is handed over
+  // again.
+  provider.hasAsk = true;
+  provider.reportWaits = false;
+  while (server.heartbeats().size() < 2 && untilACall()) {
+  }
+  ASSERT_EQ(server.heartbeats().size(), 2u);
+  EXPECT_NE(server.heartbeats()[1].find("\"settings\":{\"revision\":\"7\",\"id\":12}"), std::string::npos)
+      << server.heartbeats()[1];
+  EXPECT_EQ(provider.replies.size(), 2u);
+  EXPECT_EQ(provider.replies[1].id, 12);
+}
+
+// A provider that answers false is a board whose settings are its console's after all: the member
+// is left out exactly as it is for a consumer that never had one, and nothing else of the body
+// moves with it.
+TEST_F(LoopTest, ASettingsProviderThatSaysNoLeavesTheMemberOutAndMovesNothingElse) {
+  FakeSettingsProvider provider;
+  mm::SettingsAskKeys store;
+  char body[4096];
+  loop.setSettingsProvider(&provider, &store, body, sizeof body);
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  ASSERT_TRUE(untilACall());  // heartbeat
+  ASSERT_EQ(server.heartbeats().size(), 1u);
+  const std::string with = server.heartbeats()[0];
+  EXPECT_NE(with.find("\"settings\""), std::string::npos) << with;
+
+  provider.canBeSet = false;
+  while (server.heartbeats().size() < 2 && untilACall()) {
+  }
+  ASSERT_EQ(server.heartbeats().size(), 2u);
+  const std::string without = server.heartbeats()[1];
+  EXPECT_EQ(without.find("settings"), std::string::npos) << without;
+
+  std::vector<std::string> members = membersLessTheAccessList(with);
+  ASSERT_FALSE(members.empty());
+  EXPECT_EQ(members.back(), "settings") << "the settings are the record's last member";
+  members.pop_back();
+  EXPECT_EQ(members, membersLessTheAccessList(without));
+}
+
+// Deliverable 6: the report goes out when the reply wants one, and not again once the server has
+// taken it - the provider stops offering it, which is the only thing that stops it.
+TEST_F(LoopTest, TheReportGoesOutWhenTheReplyWantsOneAndNotAgain) {
+  FakeSettingsProvider provider;
+  mm::SettingsAskKeys store;
+  char body[4096];
+  loop.setSettingsProvider(&provider, &store, body, sizeof body);
+  server.answerSettings(true, 0, "");
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  while (server.settingsReports().empty() && untilACall()) {
+  }
+  ASSERT_EQ(server.settingsReports().size(), 1u);
+  // The bytes the library wrote from what the provider enumerated: the provider owns no JSON.
+  EXPECT_EQ(server.settingsReports()[0].rfind("{\"revision\":\"7\",\"keys\":[{\"key\":\"display.timeout\"", 0),
+            0u)
+      << server.settingsReports()[0];
+  ASSERT_EQ(provider.reportsPosted.size(), 1u);
+  EXPECT_TRUE(provider.reportsPosted[0].taken);
+  EXPECT_FALSE(provider.reportsPosted[0].refused);
+
+  // The post goes **after** the heartbeat that armed it: nothing is said about settings that the
+  // heartbeat has not already asked for.
+  const std::vector<std::string>& calls = server.calls();
+  const auto heartbeat = std::find(calls.begin(), calls.end(), "heartbeat");
+  const auto report = std::find(calls.begin(), calls.end(), "settings-report");
+  ASSERT_NE(heartbeat, calls.end());
+  ASSERT_NE(report, calls.end());
+  EXPECT_LT(heartbeat - calls.begin(), report - calls.begin());
+
+  // And then no more. The server holds the report of the revision the heartbeat names now, so its
+  // member stops asking - and nothing of this board posts a report nobody asked for.
+  server.answerSettings(false, 0, "");
+  for (int i = 0; i < 20 && untilACall(); i++) {
+  }
+  EXPECT_EQ(server.settingsReports().size(), 1u);
+  // Every reply was handed over all the same, asking or not: the member said something each time.
+  EXPECT_GT(provider.replies.size(), 1u);
+}
+
+// A post that did not go through is tried again at the next heartbeat's turn, and not in a loop of
+// its own.
+TEST_F(LoopTest, AReportThatDidNotGoThroughIsPostedAgainAtTheNextHeartbeat) {
+  FakeSettingsProvider provider;
+  mm::SettingsAskKeys store;
+  char body[4096];
+  loop.setSettingsProvider(&provider, &store, body, sizeof body);
+  server.answerSettings(true, 0, "");
+  server.failSettingsReports(fake::FakeUplink::Fault::Unreachable, 2);
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  while (server.settingsReports().size() < 3 && untilACall()) {
+  }
+  ASSERT_EQ(server.settingsReports().size(), 3u);
+  EXPECT_EQ(server.settingsReports()[0], server.settingsReports()[2]) << "the same bytes each time";
+  ASSERT_EQ(provider.reportsPosted.size(), 3u);
+  EXPECT_FALSE(provider.reportsPosted[0].taken);
+  EXPECT_FALSE(provider.reportsPosted[0].refused);
+  EXPECT_TRUE(provider.reportsPosted[2].taken);
+
+  // One post per heartbeat's turn: every try is after a heartbeat of its own.
+  int heartbeats = 0;
+  int reports = 0;
+  for (const std::string& call : server.calls()) {
+    if (call == "heartbeat") heartbeats++;
+    if (call == "settings-report") {
+      reports++;
+      EXPECT_LE(reports, heartbeats) << "a report went out that no heartbeat had armed";
+    }
+  }
+}
+
+// The 400 is an answer and not a failure: the server named a field, stored nothing, and the same
+// bytes again would earn the same answer - so the provider hears it and the loop does not back
+// off.
+TEST_F(LoopTest, AReportTheServerWouldNotStoreIsAnAnswerAndNotAFailure) {
+  FakeSettingsProvider provider;
+  mm::SettingsAskKeys store;
+  char body[4096];
+  loop.setSettingsProvider(&provider, &store, body, sizeof body);
+  server.answerSettings(true, 0, "");
+  server.failSettingsReports(fake::FakeUplink::Fault::BadRequest, 1);
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  while (server.settingsReports().empty() && untilACall()) {
+  }
+  ASSERT_EQ(server.settingsReports().size(), 1u);
+  ASSERT_EQ(provider.reportsPosted.size(), 1u);
+  EXPECT_FALSE(provider.reportsPosted[0].taken);
+  EXPECT_TRUE(provider.reportsPosted[0].refused);
+  EXPECT_EQ(loop.counters().httpFailures, 0u) << "the 400 is an answer, not a failure to count";
+  EXPECT_EQ(loop.retrySeconds(), 0u) << "and it earns no backoff";
+
+  // The server goes on asking - it holds no report of this revision and never will of these bytes
+  // - and the board posts none: the provider heard the answer and decides, which is the whole
+  // reason it is told.
+  for (int i = 0; i < 20 && untilACall(); i++) {
+  }
+  EXPECT_EQ(server.settingsReports().size(), 1u) << "the provider stopped offering it";
+  EXPECT_GT(provider.replies.size(), 1u) << "and the server did keep asking";
+}
+
+// Deliverable 6: a result posted, taken - and it goes **before** the report, because the server
+// gives an ask an hour to be answered and asks for a report at every heartbeat until one comes.
+TEST_F(LoopTest, TheResultOfAnAskGoesBeforeTheReportAndIsPostedUntilItIsTaken) {
+  FakeSettingsProvider provider;
+  provider.resultWaits = true;
+  mm::SettingsAskKeys store;
+  char body[4096];
+  loop.setSettingsProvider(&provider, &store, body, sizeof body);
+  server.answerSettings(true, 0, "");
+  server.failSettingsResults(fake::FakeUplink::Fault::Unreachable, 1);
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  while (server.settingsResults().size() < 2 && untilACall()) {
+  }
+  ASSERT_EQ(server.settingsResults().size(), 2u);
+  EXPECT_EQ(server.settingsResults()[0].first, 12);
+  EXPECT_EQ(server.settingsResults()[0].second, "{\"outcome\":\"applied\",\"revision\":\"7\"}")
+      << "the bytes the library wrote from what the provider said";
+  ASSERT_EQ(provider.resultsPosted.size(), 2u);
+  EXPECT_FALSE(provider.resultsPosted[0].taken);
+  EXPECT_TRUE(provider.resultsPosted[1].taken);
+
+  // The report the same reply asked for waited its turn behind it, and went after.
+  while (server.settingsReports().empty() && untilACall()) {
+  }
+  ASSERT_EQ(server.settingsReports().size(), 1u);
+  const std::vector<std::string>& calls = server.calls();
+  const auto result = std::find(calls.begin(), calls.end(), "settings-result");
+  const auto report = std::find(calls.begin(), calls.end(), "settings-report");
+  ASSERT_NE(result, calls.end());
+  ASSERT_NE(report, calls.end());
+  EXPECT_LT(result - calls.begin(), report - calls.begin());
+}
+
+// The one 404 stops it, and it is not a failure: an id that is not this exit node's, or is no ask
+// at all, is something the server has told the board definitely.
+TEST_F(LoopTest, ASettingsResultAnsweredWithTheOneFourOhFourIsNotPostedAgain) {
+  FakeSettingsProvider provider;
+  provider.resultWaits = true;
+  mm::SettingsAskKeys store;
+  char body[4096];
+  loop.setSettingsProvider(&provider, &store, body, sizeof body);
+  server.failSettingsResults(fake::FakeUplink::Fault::NotFound, 1);
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  while (server.settingsResults().empty() && untilACall()) {
+  }
+  ASSERT_EQ(server.settingsResults().size(), 1u);
+  ASSERT_EQ(provider.resultsPosted.size(), 1u);
+  EXPECT_FALSE(provider.resultsPosted[0].taken);
+  EXPECT_TRUE(provider.resultsPosted[0].notFound);
+  EXPECT_EQ(loop.counters().httpFailures, 0u) << "the one 404 is an answer, not a failure to count";
+  EXPECT_EQ(loop.retrySeconds(), 0u) << "and it earns no backoff";
+
+  for (int i = 0; i < 20 && untilACall(); i++) {
+  }
+  EXPECT_EQ(server.settingsResults().size(), 1u);
+}
+
+// Deliverable 3: a secret's value passes through and stays nowhere. A marked value goes through an
+// ask, and then the log, every result this board kept, and the image a sleep keeps are read for
+// it. The provider has it - it was handed over - and nothing else does.
+TEST_F(LoopTest, ASecretsValueIsInNoLogLineNoKeptResultAndNoKeptImage) {
+  static const char* const kMarked = "s3cr3t-mark-7f2a";
+  FakeSettingsProvider provider;
+  mm::SettingsAskKeys store;
+  char body[4096];
+  fake::FakeRetained kept;
+
+  Boot b = boot(kept);
+  b.loop->setSettingsProvider(&provider, &store, body, sizeof body);
+  std::string set = R"([{"key":"mqtt1.password","value":")";
+  set += kMarked;
+  set += R"("}])";
+  server.answerSettings(false, 12, set, true);
+  // A job whose result cannot be posted, so that something of this board's is kept in the offline
+  // buffer and goes into the image a sleep keeps.
+  server.failResults(fake::FakeUplink::Fault::Unreachable, 1);
+  server.queue(trace(14990));
+
+  const mm::WakeReport report = b.loop->wake(hourly(), mm::Budget());
+  ASSERT_EQ(report.jobsRun, 1);
+  ASSERT_GT(kept.image().size(), 0u) << "nothing was kept, so this case is checking nothing";
+
+  // The provider was handed it, once.
+  ASSERT_EQ(provider.replies.size(), 1u);
+  ASSERT_EQ(provider.replies[0].keys.size(), 1u);
+  EXPECT_EQ(provider.replies[0].keys[0].second, kMarked);
+
+  // And nowhere else. The log first: not a line of it, at Debug, where the reply's own members are
+  // printed.
+  EXPECT_EQ(fake::LogCapture::the().text().find(kMarked), std::string::npos)
+      << "a secret's value reached the log";
+  // Every body that went to the server, and every result this board kept.
+  for (const std::string& hb : server.heartbeats()) {
+    EXPECT_EQ(hb.find(kMarked), std::string::npos) << "a secret's value went back in a heartbeat";
+  }
+  for (const fake::PostedResult& posted : server.results()) {
+    EXPECT_EQ(posted.body.find(kMarked), std::string::npos) << "a secret's value reached a result";
+  }
+  for (const std::string& batch : server.observations()) {
+    EXPECT_EQ(batch.find(kMarked), std::string::npos);
+  }
+  // The image a sleep keeps: the kept results and the waiting adverts, as bytes.
+  EXPECT_EQ(kept.text().find(kMarked), std::string::npos) << "a secret's value reached the kept image";
+  // And the store it came in, which the loop wiped the moment the provider had it.
+  EXPECT_EQ(store.count, 0);
+  EXPECT_EQ(std::string(store.text, sizeof store.text).find(kMarked), std::string::npos)
+      << "a secret's value is still in the ask's store";
+}
+
+// An ask larger than this library can read is handed over **saying so**, and the loop says so in
+// the log: *all of it or none* is the contract's rule, so such an ask is one to refuse whole.
+TEST_F(LoopTest, AnAskLargerThanTheLibraryCanReadIsHandedOverSayingSo) {
+  FakeSettingsProvider provider;
+  mm::SettingsAskKeys store;
+  char body[4096];
+  loop.setSettingsProvider(&provider, &store, body, sizeof body);
+  std::string set = "[";
+  for (int i = 0; i < mm::kMaxSettingsKeys + 2; i++) {
+    if (i > 0) set += ",";
+    set += "{\"key\":\"k" + std::to_string(i) + "\"}";
+  }
+  set += "]";
+  server.answerSettings(false, 12, set);
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  ASSERT_TRUE(untilACall());  // heartbeat
+  ASSERT_EQ(provider.replies.size(), 1u);
+  EXPECT_TRUE(provider.replies[0].truncated);
+  EXPECT_TRUE(fake::LogCapture::the().holds("more than this agent can read"));
+}
+
+// A `settings` member a newer server sends in a shape this end cannot read is dropped and the rest
+// of the reply is still taken: a member the server is free not to send must never be a heartbeat
+// that failed.
+TEST_F(LoopTest, ASettingsMemberThatCouldNotBeReadIsDroppedAndTheReplyIsStillTaken) {
+  FakeSettingsProvider provider;
+  mm::SettingsAskKeys store;
+  char body[4096];
+  loop.setSettingsProvider(&provider, &store, body, sizeof body);
+  char json[320];
+  char iso[32];
+  mm::formatUtc(kNow, iso, sizeof iso);
+  std::snprintf(json, sizeof json,
+                "{\"serverTime\":\"%s\",\"budget\":{\"maxTransactionsPerMinute\":60,\"minGapSeconds\":1},"
+                "\"pollIntervalS\":45,\"jobsWaiting\":false,\"settings\":{\"report\":\"yes\"}}",
+                iso);
+  server.setHeartbeatReplyJson(json);
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  ASSERT_TRUE(untilACall());  // heartbeat
+  EXPECT_TRUE(provider.replies.empty()) << "nothing was handed over";
+  EXPECT_EQ(loop.counters().httpFailures, 0u) << "the heartbeat was answered";
+  EXPECT_TRUE(fake::LogCapture::the().holds("a `settings` this agent could not read"));
+  EXPECT_TRUE(server.settingsReports().empty());
+}
+
+// Deliverable 6: a wake's byte cap and its uplink seconds stop the settings step where they stop
+// every other - and a report that will not fit is **kept** for the next wake, because a bound of
+// ours is not a failure of the server's.
+TEST_F(LoopTest, TheSettingsStepOfAWakeIsBoundedByItsBytesAndItsSeconds) {
+  FakeSettingsProvider provider;
+  mm::SettingsAskKeys store;
+  char body[32768];
+  loop.setSettingsProvider(&provider, &store, body, sizeof body);
+  server.answerSettings(true, 0, "");
+
+  // First, with room: what the report weighs, exactly.
+  mm::WakeReport first = loop.wake(hourly(), mm::Budget());
+  EXPECT_EQ(first.settings, mm::StepOutcome::Done);
+  ASSERT_EQ(server.settingsReports().size(), 1u);
+  const size_t weight = server.settingsReports()[0].size();
+  ASSERT_GT(weight, 0u);
+  EXPECT_GE(first.bytesPosted, weight) << "the report's bytes are in the wake's ledger";
+
+  // Then with one byte less than it needs: nothing goes out, nothing fails, and the step says so.
+  provider.reportWaits = true;
+  server.forgetCalls();
+  mm::Budget tight;
+  tight.postBytes = weight - 1;
+  const mm::WakeReport capped = loop.wake(hourly(), tight);
+  EXPECT_EQ(capped.settings, mm::StepOutcome::NoBudget);
+  EXPECT_EQ(server.settingsReports().size(), 1u) << "the report did not go out";
+  EXPECT_LE(capped.bytesPosted, tight.postBytes);
+  EXPECT_EQ(capped.counters.consecutiveFailures, 0u) << "a cap of ours is not a failure";
+  EXPECT_TRUE(fake::LogCapture::the().holds("kept for the next wake"));
+
+  // And with no uplink seconds left at all: the step is NoTime and the post is not attempted.
+  provider.reportWaits = true;
+  mm::Budget noTime;
+  noTime.uplinkSeconds = 1;  // the fake charges 120 ms a call, and the heartbeat spends it
+  server.setCallMs(1200);
+  const mm::WakeReport outOfTime = loop.wake(hourly(), noTime);
+  EXPECT_EQ(outOfTime.settings, mm::StepOutcome::NoTime);
+  EXPECT_EQ(server.settingsReports().size(), 1u);
+
+  // The wake with room again posts it, and the step is Done.
+  server.setCallMs(120);
+  const mm::WakeReport room = loop.wake(hourly(), mm::Budget());
+  EXPECT_EQ(room.settings, mm::StepOutcome::Done);
+  EXPECT_EQ(server.settingsReports().size(), 2u);
+}
+
+// And a wake of a consumer with no provider says `Skipped`, which is what every wake before this
+// task reported: the step costs nothing and is in nobody's way.
+TEST_F(LoopTest, AWakeWithNoSettingsProviderSkipsTheStep) {
+  const mm::WakeReport report = loop.wake(hourly(), mm::Budget());
+  EXPECT_EQ(report.settings, mm::StepOutcome::Skipped);
+  EXPECT_TRUE(server.settingsReports().empty());
+  EXPECT_TRUE(server.settingsResults().empty());
+}
+
+// A report a provider enumerates more of than its own buffer can hold is **not posted**, and the
+// provider hears so: the contract's own bound is 16 384 characters of JSON and the provider is the
+// only thing that can shorten a table.
+TEST_F(LoopTest, AReportTooLongForTheBufferIsNotPostedAndTheProviderHearsSo) {
+  FakeSettingsProvider provider;
+  provider.keys.many = true;  // 48 keys, which is thousands of characters
+  mm::SettingsAskKeys store;
+  char body[256];              // and a buffer no such report fits
+  loop.setSettingsProvider(&provider, &store, body, sizeof body);
+  server.answerSettings(true, 0, "");
+
+  const mm::WakeReport report = loop.wake(hourly(), mm::Budget());
+  EXPECT_EQ(report.settings, mm::StepOutcome::Failed);
+  EXPECT_TRUE(server.settingsReports().empty()) << "no half a body went out";
+  ASSERT_EQ(provider.reportsPosted.size(), 1u);
+  EXPECT_FALSE(provider.reportsPosted[0].taken);
+  EXPECT_FALSE(provider.reportsPosted[0].refused);
+  EXPECT_TRUE(fake::LogCapture::the().holds("did not fit"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// The console, task p1.31-88. The loop carries three things between an `IConsoleProvider` and the
+// server - the list of commands it writes, the ask of the reply it reads and the result it posts -
+// and decides none of them. What a command prints is src/console/Asked.cpp's and its own suite's;
+// the bytes of the member and of the result are test/test_envelopes'. These cases are the seam.
+// ---------------------------------------------------------------------------------------------
+
+namespace {
+
+// The commands this fake says it answers: two, so that what a case measures is the seam and not
+// the length of a list.
+const char* const kTwoCommands[] = {"status", "mesh"};
+
+class FakeConsoleProvider : public mm::IConsoleProvider {
+ public:
+  bool describeConsole(mm::HeartbeatConsole& out) override {
+    asked++;
+    if (!hasConsole) return false;
+    out.commands = kTwoCommands;
+    out.commandCount = commandCount;
+    return true;
+  }
+
+  void onConsoleAsk(const mm::ConsoleAsk& ask) override {
+    asks.emplace_back(ask.id, std::string(ask.command));
+    if (!answers) return;
+    // The server carries the ask in every reply until it has a result, so this is handed the same
+    // one again and again - and a real provider does what this does with it: the same id is never
+    // run a second time, and the result already written is what goes out.
+    if (ranId == ask.id) return;
+    ranId = ask.id;
+    resultId = ask.id;
+    resultWaits = true;
+  }
+
+  bool resultToPost(long long& id, const char*& body, size_t& len) override {
+    offered++;
+    if (!resultWaits) return false;
+    id = resultId;
+    body = body_.c_str();
+    len = body_.size();
+    return true;
+  }
+
+  void onConsoleResultPosted(long long id, bool taken, bool notFound, bool refused) override {
+    resultsPosted.push_back({id, taken, notFound, refused});
+    // The provider decides what an answer means, and a real one decides this: taken, unknown or
+    // refused, the result is gone - only a call that did not go through is posted again.
+    if (taken || notFound || refused) resultWaits = false;
+  }
+
+  struct Posted {
+    long long id;
+    bool taken;
+    bool notFound;
+    bool refused;
+  };
+
+  bool hasConsole = true;
+  int commandCount = 2;
+  bool answers = true;
+  long long ranId = 0;
+  long long resultId = 0;
+  bool resultWaits = false;
+  std::string body_ = "{\"at\":\"2026-09-23T14:00:01Z\",\"output\":\"ok\",\"cut\":false}";
+
+  int asked = 0;
+  int offered = 0;
+  std::vector<std::pair<long long, std::string>> asks;
+  std::vector<Posted> resultsPosted;
+};
+
+}  // namespace
+
+// Every consumer that gives no console provider: no member, nothing read, nothing posted - and the
+// body does not move by a byte. The server's own rule is what makes that safe (it never asks a
+// board that writes no list), and this is the half of it this end owes.
+TEST_F(LoopTest, AHeartbeatWithNoConsoleProviderIsTheHeartbeatItAlwaysWas) {
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  ASSERT_TRUE(untilACall());  // heartbeat
+  ASSERT_EQ(server.heartbeats().size(), 1u);
+  const std::string hb = server.heartbeats()[0];
+  EXPECT_EQ(hb.find("console"), std::string::npos) << hb;
+  EXPECT_TRUE(fake::followsShapeOf(hb, withTheAccessList(fake::contract("AgentHeartbeatNoWake")))) << hb;
+
+  // And a reply that carries an ask - which this server would never send such a board - is read by
+  // nobody and breaks nothing: the rest of the reply is taken as it always was.
+  server.answerConsole(31, "status", true);
+  while (server.heartbeats().size() < 2 && untilACall()) {
+  }
+  ASSERT_EQ(server.heartbeats().size(), 2u);
+  EXPECT_TRUE(server.consoleResults().empty());
+  EXPECT_EQ(loop.counters().httpFailures, 0u);
+}
+
+// The list goes out, the ask comes back to the provider as it came, and the result of it is posted.
+TEST_F(LoopTest, TheListGoesIntoTheHeartbeatAndTheAskComesBackToTheProvider) {
+  FakeConsoleProvider provider;
+  loop.setConsoleProvider(&provider);
+  server.answerConsole(31, "status");
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  ASSERT_TRUE(untilACall());  // heartbeat
+  ASSERT_EQ(server.heartbeats().size(), 1u);
+  EXPECT_EQ(provider.asked, 1) << "asked once per heartbeat, and only at a heartbeat";
+  EXPECT_NE(server.heartbeats()[0].find("\"console\":{\"commands\":[\"status\",\"mesh\"]}"), std::string::npos)
+      << server.heartbeats()[0];
+
+  // The ask arrived as it came, and the loop decided nothing about it.
+  ASSERT_EQ(provider.asks.size(), 1u);
+  EXPECT_EQ(provider.asks[0].first, 31);
+  EXPECT_EQ(provider.asks[0].second, "status");
+
+  // And its result went to the server, under the ask's own id, as the bytes the provider wrote.
+  while (server.consoleResults().empty() && untilACall()) {
+  }
+  ASSERT_EQ(server.consoleResults().size(), 1u);
+  EXPECT_EQ(server.consoleResults()[0].first, 31);
+  EXPECT_EQ(server.consoleResults()[0].second, provider.body_);
+  ASSERT_EQ(provider.resultsPosted.size(), 1u);
+  EXPECT_TRUE(provider.resultsPosted[0].taken);
+}
+
+// A member with no ask in it is what most heartbeats get back: nothing is handed over and nothing
+// is posted, and the reply is taken as it always was.
+TEST_F(LoopTest, AConsoleMemberWithNoAskHandsOverNothing) {
+  FakeConsoleProvider provider;
+  loop.setConsoleProvider(&provider);
+  server.answerConsole(0, "");
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  ASSERT_TRUE(untilACall());  // heartbeat
+  EXPECT_TRUE(provider.asks.empty());
+  for (int i = 0; i < 10 && untilACall(); i++) {
+  }
+  EXPECT_TRUE(server.consoleResults().empty());
+  EXPECT_EQ(loop.counters().httpFailures, 0u);
+}
+
+// A provider that answers false is a board with no console after all: the member is left out
+// exactly as it is for a consumer that never had one, and nothing else of the body moves with it.
+TEST_F(LoopTest, AConsoleProviderThatSaysNoLeavesTheMemberOutAndMovesNothingElse) {
+  FakeConsoleProvider provider;
+  loop.setConsoleProvider(&provider);
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  ASSERT_TRUE(untilACall());  // heartbeat
+  ASSERT_EQ(server.heartbeats().size(), 1u);
+  const std::string with = server.heartbeats()[0];
+  EXPECT_NE(with.find("\"console\""), std::string::npos) << with;
+
+  provider.hasConsole = false;
+  while (server.heartbeats().size() < 2 && untilACall()) {
+  }
+  ASSERT_EQ(server.heartbeats().size(), 2u);
+  const std::string without = server.heartbeats()[1];
+  EXPECT_EQ(without.find("console"), std::string::npos) << without;
+
+  std::vector<std::string> members = membersLessTheAccessList(with);
+  ASSERT_FALSE(members.empty());
+  EXPECT_EQ(members.back(), "console") << "the console is the record's last member";
+  members.pop_back();
+  EXPECT_EQ(members, membersLessTheAccessList(without));
+}
+
+// A provider that answers with no commands writes the member all the same: an empty list is a
+// board saying *I have a console and it answers nothing*, which the server reads as it reads a
+// board with no member at all - it asks for nothing.
+TEST_F(LoopTest, AProviderWithNoCommandsStillWritesTheMember) {
+  FakeConsoleProvider provider;
+  provider.commandCount = 0;
+  loop.setConsoleProvider(&provider);
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  ASSERT_TRUE(untilACall());  // heartbeat
+  ASSERT_EQ(server.heartbeats().size(), 1u);
+  EXPECT_NE(server.heartbeats()[0].find("\"console\":{\"commands\":[]}"), std::string::npos)
+      << server.heartbeats()[0];
+}
+
+// The result is posted until it is taken: a call that did not go through is a call to make again,
+// and the command is not run a second time for it (the provider kept the bytes).
+TEST_F(LoopTest, TheResultOfAnAskIsPostedUntilItIsTaken) {
+  FakeConsoleProvider provider;
+  loop.setConsoleProvider(&provider);
+  server.answerConsole(31, "status");
+  server.failConsoleResults(fake::FakeUplink::Fault::Unreachable, 1);
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  while (server.consoleResults().size() < 2 && untilACall()) {
+  }
+  ASSERT_EQ(server.consoleResults().size(), 2u);
+  EXPECT_EQ(server.consoleResults()[0].first, 31);
+  EXPECT_EQ(server.consoleResults()[1].second, provider.body_) << "the same bytes, not a second run";
+  ASSERT_EQ(provider.resultsPosted.size(), 2u);
+  EXPECT_FALSE(provider.resultsPosted[0].taken);
+  EXPECT_TRUE(provider.resultsPosted[1].taken);
+  EXPECT_TRUE(fake::LogCapture::the().holds("posted again at the next heartbeat"));
+}
+
+// The one 404 stops it, and it is not a failure: an ask the server no longer knows is something it
+// has told the board definitely.
+TEST_F(LoopTest, AConsoleResultAnsweredWithTheOneFourOhFourIsNotPostedAgain) {
+  FakeConsoleProvider provider;
+  loop.setConsoleProvider(&provider);
+  server.answerConsole(31, "status");
+  server.failConsoleResults(fake::FakeUplink::Fault::NotFound, 1);
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  while (server.consoleResults().empty() && untilACall()) {
+  }
+  ASSERT_EQ(server.consoleResults().size(), 1u);
+  ASSERT_EQ(provider.resultsPosted.size(), 1u);
+  EXPECT_FALSE(provider.resultsPosted[0].taken);
+  EXPECT_TRUE(provider.resultsPosted[0].notFound);
+  EXPECT_FALSE(provider.resultsPosted[0].refused);
+  EXPECT_EQ(loop.counters().httpFailures, 0u) << "the one 404 is an answer, not a failure to count";
+  EXPECT_EQ(loop.retrySeconds(), 0u) << "and it earns no backoff";
+
+  for (int i = 0; i < 20 && untilACall(); i++) {
+  }
+  EXPECT_EQ(server.consoleResults().size(), 1u);
+  EXPECT_GT(provider.asks.size(), 1u) << "and the server did keep carrying the ask";
+}
+
+// And the 400 the same way: the same bytes again would earn the same answer, so the provider hears
+// it and stops.
+TEST_F(LoopTest, AConsoleResultTheServerWillNotStoreIsNotPostedAgain) {
+  FakeConsoleProvider provider;
+  loop.setConsoleProvider(&provider);
+  server.answerConsole(31, "status");
+  server.failConsoleResults(fake::FakeUplink::Fault::BadRequest, 1);
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  while (server.consoleResults().empty() && untilACall()) {
+  }
+  ASSERT_EQ(provider.resultsPosted.size(), 1u);
+  EXPECT_FALSE(provider.resultsPosted[0].taken);
+  EXPECT_FALSE(provider.resultsPosted[0].notFound);
+  EXPECT_TRUE(provider.resultsPosted[0].refused);
+  EXPECT_EQ(loop.counters().httpFailures, 0u) << "a 400 is an answer, not a failure to count";
+
+  for (int i = 0; i < 20 && untilACall(); i++) {
+  }
+  EXPECT_EQ(server.consoleResults().size(), 1u);
+  EXPECT_GT(provider.asks.size(), 1u) << "and the server did keep carrying the ask";
+  EXPECT_TRUE(fake::LogCapture::the().holds("would not store the result"));
+}
+
+// A `console` member a newer server sends in a shape this end cannot read is dropped and the rest
+// of the reply is still taken: a member the server is free not to send must never be a heartbeat
+// that failed.
+TEST_F(LoopTest, AConsoleMemberThatCouldNotBeReadIsDroppedAndTheReplyIsStillTaken) {
+  FakeConsoleProvider provider;
+  loop.setConsoleProvider(&provider);
+  server.answerConsoleRaw(R"({"ask":{"id":31}})");
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  ASSERT_TRUE(untilACall());  // heartbeat
+  EXPECT_TRUE(provider.asks.empty()) << "nothing was handed over";
+  EXPECT_EQ(loop.counters().httpFailures, 0u) << "the heartbeat was answered";
+  EXPECT_TRUE(fake::LogCapture::the().holds("a `console` this agent could not read"));
+  EXPECT_TRUE(server.consoleResults().empty());
+}
+
+// What a command printed goes to the one place it is meant for. A marked line goes through a
+// result, and then the log, every heartbeat and every job result are read for it.
+TEST_F(LoopTest, WhatACommandPrintedIsInNoLogLineAndNoOtherBody) {
+  static const char* const kMarked = "console-mark-7f2a";
+  FakeConsoleProvider provider;
+  provider.body_ = std::string("{\"at\":\"2026-09-23T14:00:01Z\",\"output\":\"") + kMarked + "\",\"cut\":false}";
+  loop.setConsoleProvider(&provider);
+  server.answerConsole(31, "status", true);
+  server.queue(trace(14991));
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  while (server.consoleResults().empty() && untilACall()) {
+  }
+  ASSERT_EQ(server.consoleResults().size(), 1u);
+  EXPECT_NE(server.consoleResults()[0].second.find(kMarked), std::string::npos);
+
+  for (int i = 0; i < 20 && untilACall(); i++) {
+  }
+  EXPECT_EQ(fake::LogCapture::the().text().find(kMarked), std::string::npos)
+      << "what a command printed reached the log";
+  for (const std::string& hb : server.heartbeats()) {
+    EXPECT_EQ(hb.find(kMarked), std::string::npos) << "what a command printed went out in a heartbeat";
+  }
+  for (const fake::PostedResult& posted : server.results()) {
+    EXPECT_EQ(posted.body.find(kMarked), std::string::npos) << "what a command printed reached a job result";
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The log, followed from MeshMaster (task p1.31-89)
+//
+// The loop's half of it: one field more of the console's member, the follow heard from every
+// reply, and the posts - after the claim's work, at most four after one heartbeat. What a line
+// *is* belongs to the follower (src/console/Followed.h, held in test/test_log_follow), and this
+// fake stands in for one: it hands out bytes it was given and remembers what it was told.
+
+namespace {
+
+class FakeLogFollower : public mm::ILogFollower {
+ public:
+  bool canFollowLog() override {
+    asked++;
+    return canFollow;
+  }
+
+  void onFollowLog(bool following) override {
+    told.push_back(following);
+    following_ = following;
+  }
+
+  bool logToPost(const char*& body, size_t& len) override {
+    offered++;
+    if (!following_ || left == 0) return false;
+    if (left > 0) left--;
+    body = body_.c_str();
+    len = body_.size();
+    return true;
+  }
+
+  void onLogPosted(bool taken, bool notFollowing, bool refused) override {
+    posted.push_back({taken, notFollowing, refused});
+    // What a real follower decides, and this one with it: a 409 is the end of the follow.
+    if (notFollowing) following_ = false;
+  }
+
+  struct Answer {
+    bool taken;
+    bool notFollowing;
+    bool refused;
+  };
+
+  bool canFollow = true;
+  int left = -1;  // how many posts this follower has lines for; -1 is "for ever"
+  std::string body_ = "{\"at\":\"2026-12-16T17:40:12Z\",\"run\":7,\"first\":1,\"lost\":0,\"text\":\"a line\\r\\n\"}";
+
+  int asked = 0;
+  int offered = 0;
+  bool following_ = false;
+  std::vector<bool> told;
+  std::vector<Answer> posted;
+};
+
+// Where a word first stands in the order of the calls one pass made, or -1.
+int firstAt(const std::vector<std::string>& calls, const char* what) {
+  for (size_t i = 0; i < calls.size(); i++) {
+    if (calls[i] == what) return static_cast<int>(i);
+  }
+  return -1;
+}
+
+}  // namespace
+
+// Deliverable 6: the heartbeat says whether this build can follow its log at all, and says it
+// only where there is something to say. No follower is the heartbeat as it was; a follower that
+// answers no is the same bytes again.
+TEST_F(LoopTest, TheConsoleMemberCarriesLogOnlyForABuildThatCanFollowItsLog) {
+  FakeConsoleProvider provider;
+  loop.setConsoleProvider(&provider);
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  ASSERT_TRUE(untilACall());  // heartbeat
+  ASSERT_EQ(server.heartbeats().size(), 1u);
+  EXPECT_NE(server.heartbeats()[0].find("\"console\":{\"commands\":[\"status\",\"mesh\"]}"), std::string::npos)
+      << "a consumer with no follower writes the member it always wrote";
+
+  FakeLogFollower follower;
+  loop.setLogFollower(&follower);
+  while (server.heartbeats().size() < 2 && untilACall()) {
+  }
+  ASSERT_EQ(server.heartbeats().size(), 2u);
+  EXPECT_NE(server.heartbeats()[1].find("\"console\":{\"commands\":[\"status\",\"mesh\"],\"log\":true}"),
+            std::string::npos)
+      << server.heartbeats()[1];
+  EXPECT_GE(follower.asked, 1) << "the follower is asked, and the loop decides nothing";
+
+  follower.canFollow = false;
+  while (server.heartbeats().size() < 3 && untilACall()) {
+  }
+  ASSERT_EQ(server.heartbeats().size(), 3u);
+  EXPECT_NE(server.heartbeats()[2].find("\"console\":{\"commands\":[\"status\",\"mesh\"]}"), std::string::npos)
+      << "a follower that says no leaves the field out, down to the byte: " << server.heartbeats()[2];
+}
+
+// And a follower with no console provider beside it is never seen at all: the field lives inside
+// the console's own member, which such a board does not write.
+TEST_F(LoopTest, AFollowerWithNoConsoleProviderWritesNothingAndIsNeverFollowed) {
+  FakeLogFollower follower;
+  loop.setLogFollower(&follower);
+  server.answerConsoleFollow(true);
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  ASSERT_TRUE(untilACall());  // heartbeat
+  ASSERT_EQ(server.heartbeats().size(), 1u);
+  EXPECT_EQ(server.heartbeats()[0].find("console"), std::string::npos) << server.heartbeats()[0];
+  for (int i = 0; i < 20 && untilACall(); i++) {
+  }
+  EXPECT_TRUE(server.consoleLogs().empty()) << "a board that writes no console member posts no log";
+}
+
+// What every answered heartbeat said about a person following goes to the follower as it came -
+// and a member this end could not read says nothing at all, rather than *nobody is following*.
+TEST_F(LoopTest, EveryAnsweredHeartbeatTellsTheFollowerWhatTheReplySaidAndARefusedMemberSaysNothing) {
+  FakeConsoleProvider provider;
+  FakeLogFollower follower;
+  loop.setConsoleProvider(&provider);
+  loop.setLogFollower(&follower);
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  ASSERT_TRUE(untilACall());  // heartbeat: the plain reply, with no console member in it
+  ASSERT_EQ(follower.told.size(), 1u);
+  EXPECT_FALSE(follower.told[0]) << "no member is nobody following";
+
+  server.answerConsoleFollow(true);
+  while (follower.told.size() < 2 && untilACall()) {
+  }
+  ASSERT_EQ(follower.told.size(), 2u);
+  EXPECT_TRUE(follower.told[1]);
+
+  // A member in a shape this end cannot read: the follower hears nothing, so a follow that had
+  // begun is not ended by a reply nobody could read.
+  server.answerConsoleRaw(R"({"ask":{"id":31}})");
+  const size_t heard = follower.told.size();
+  const size_t beats = server.heartbeats().size();
+  while (server.heartbeats().size() < beats + 2 && untilACall()) {
+  }
+  EXPECT_EQ(follower.told.size(), heard) << "a member that could not be read told the follower something";
+
+  // And a reply that carries the member without `follow` is the end of it.
+  server.answerConsoleFollow(false);
+  while (follower.told.size() < heard + 1 && untilACall()) {
+  }
+  ASSERT_GE(follower.told.size(), heard + 1);
+  EXPECT_FALSE(follower.told[heard]);
+}
+
+// Deliverable 4: the posts take their turn after the claim's work, and at most four follow one
+// heartbeat however many lines the follower has.
+TEST_F(LoopTest, AtMostFourPostsFollowOneHeartbeatAndTheClaimsWorkGoesFirst) {
+  FakeConsoleProvider provider;
+  FakeLogFollower follower;
+  loop.setConsoleProvider(&provider);
+  loop.setLogFollower(&follower);
+  server.answerConsoleFollow(true, /*jobsWaiting=*/true);
+  server.queue(trace(15101));
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  for (int i = 0; i < 30 && untilACall(); i++) {
+  }
+  ASSERT_GE(server.consoleLogs().size(), 1u) << "nothing was posted at all";
+
+  // The claim came first: a person watching a log can wait a pass and a job cannot.
+  const int claim = firstAt(server.calls(), "claim");
+  const int log = firstAt(server.calls(), "console-log");
+  ASSERT_GE(claim, 0);
+  ASSERT_GE(log, 0);
+  EXPECT_LT(claim, log) << "a log post went out before the claim the heartbeat asked for";
+
+  // Four after the first heartbeat, and no fifth: the next four wait for the next heartbeat.
+  const int secondBeat = [&] {
+    int seen = 0;
+    for (size_t i = 0; i < server.calls().size(); i++) {
+      if (server.calls()[i] == "heartbeat" && ++seen == 2) return static_cast<int>(i);
+    }
+    return static_cast<int>(server.calls().size());
+  }();
+  int before = 0;
+  for (int i = 0; i < secondBeat; i++) {
+    if (server.calls()[static_cast<size_t>(i)] == "console-log") before++;
+  }
+  EXPECT_EQ(before, mm::kLogPostsPerHeartbeat) << "four posts follow one heartbeat, and no more";
+  EXPECT_EQ(mm::kLogPostsPerHeartbeat, 4);
+
+  // One post a pass, never two: a single turn of the Arduino loop makes at most one call, which
+  // is what makes every step of it a step and not a loop of its own.
+  for (int turn = 0; turn < 40; turn++) {
+    const size_t before = server.calls().size();
+    loop.loop();
+    EXPECT_LE(server.calls().size(), before + 1) << "one turn of the loop made two calls";
+    platform.advance(250);
+  }
+}
+
+// A board nobody follows posts nothing, however long it runs - and that costs it one call on the
+// follower per pass and nothing on the air.
+TEST_F(LoopTest, ABoardWhoseRepliesNeverSayFollowPostsNothing) {
+  FakeConsoleProvider provider;
+  FakeLogFollower follower;
+  loop.setConsoleProvider(&provider);
+  loop.setLogFollower(&follower);
+  server.answerConsoleFollow(false);
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  for (int i = 0; i < 40 && untilACall(); i++) {
+  }
+  EXPECT_GE(server.heartbeats().size(), 3u);
+  EXPECT_TRUE(server.consoleLogs().empty());
+  for (const std::string& call : server.calls()) {
+    EXPECT_NE(call, "console-log");
+  }
+}
+
+// The three answers that are answers and not failures reach the follower as they came: the loop
+// reads none of them and decides nothing about the lines.
+TEST_F(LoopTest, TheAnswersOfALogPostReachTheFollowerAsTheyCame) {
+  FakeConsoleProvider provider;
+  FakeLogFollower follower;
+  loop.setConsoleProvider(&provider);
+  loop.setLogFollower(&follower);
+  server.answerConsoleFollow(true);
+  server.failConsoleLogs(fake::FakeUplink::Fault::Conflict, 1);
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  while (follower.posted.empty() && untilACall()) {
+  }
+  ASSERT_EQ(follower.posted.size(), 1u);
+  EXPECT_FALSE(follower.posted[0].taken);
+  EXPECT_TRUE(follower.posted[0].notFollowing) << "the 409 of nobody following any more";
+  EXPECT_FALSE(follower.posted[0].refused);
+
+  // And the 409 ended the posting for this heartbeat: no second post followed it.
+  const size_t after = server.consoleLogs().size();
+  for (int i = 0; i < 4; i++) loop.loop();
+  EXPECT_EQ(server.consoleLogs().size(), after);
+
+  // The 400 of a body over a bound, at the next heartbeat's turn.
+  follower.following_ = true;
+  server.failConsoleLogs(fake::FakeUplink::Fault::BadRequest, 1);
+  while (follower.posted.size() < 2 && untilACall()) {
+  }
+  ASSERT_EQ(follower.posted.size(), 2u);
+  EXPECT_FALSE(follower.posted[1].taken);
+  EXPECT_FALSE(follower.posted[1].notFollowing);
+  EXPECT_TRUE(follower.posted[1].refused);
+}
+
+// A post that did not go through is not an answer: the same lines are offered again at the next
+// heartbeat's turn, and no further post is made before it.
+TEST_F(LoopTest, APostThatDidNotGoThroughWaitsForTheNextHeartbeat) {
+  FakeConsoleProvider provider;
+  FakeLogFollower follower;
+  loop.setConsoleProvider(&provider);
+  loop.setLogFollower(&follower);
+  server.answerConsoleFollow(true);
+  server.failConsoleLogs(fake::FakeUplink::Fault::Unreachable, 1);
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  while (server.consoleLogs().size() < 2 && untilACall()) {
+  }
+  ASSERT_GE(server.consoleLogs().size(), 2u);
+  EXPECT_EQ(server.consoleLogs()[0], server.consoleLogs()[1]) << "the same lines, not the next ones";
+
+  // A heartbeat stands between the two: the failed post did not earn another in its own pass.
+  int logs = 0;
+  bool beatBetween = false;
+  for (const std::string& call : server.calls()) {
+    if (call == "console-log") {
+      logs++;
+      if (logs == 2) break;
+    }
+    if (logs == 1 && call == "heartbeat") beatBetween = true;
+  }
+  EXPECT_TRUE(beatBetween) << "the post that did not go through was made again inside the same heartbeat's turn";
+}
+
+// Deliverable 5, as the loop sees it: a board at `debug` that is followed for a hundred passes
+// writes no line of its own for any of it. The loop's text says so too - `doConsoleLog` holds no
+// LOG_ of any level - and the capture holds the proof at runtime.
+TEST_F(LoopTest, AHundredTurnsOfBeingFollowedAtDebugWriteNoLineOfTheirOwn) {
+  FakeConsoleProvider provider;
+  FakeLogFollower follower;
+  loop.setConsoleProvider(&provider);
+  loop.setLogFollower(&follower);
+  server.answerConsoleFollow(true);
+  fake::LogCapture::the().begin(mm::LogLevel::Debug);
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  while (server.consoleLogs().empty() && untilACall()) {
+  }
+  fake::LogCapture::the().clear();
+
+  const size_t postsBefore = server.consoleLogs().size();
+  size_t beats = server.heartbeats().size();
+  size_t linesOfTheHeartbeats = 0;
+  for (int turn = 0; turn < 100; turn++) {
+    const size_t logsBefore = server.consoleLogs().size();
+    const size_t linesBefore = fake::LogCapture::the().lines().size();
+    while (server.consoleLogs().size() == logsBefore && untilACall()) {
+    }
+    if (server.heartbeats().size() != beats) {
+      // A heartbeat happened on the way to this post, and that writes its own one debug line.
+      linesOfTheHeartbeats += fake::LogCapture::the().lines().size() - linesBefore;
+      beats = server.heartbeats().size();
+    }
+  }
+  EXPECT_GE(server.consoleLogs().size() - postsBefore, 100u) << "a hundred posts were not made";
+  EXPECT_EQ(fake::LogCapture::the().lines().size(), linesOfTheHeartbeats)
+      << "being followed wrote lines of its own at debug:\n"
+      << fake::LogCapture::the().text();
+
+  const std::string text = readFile(fs::path(PROJECT_DIR) / "lib/agent-core/src/AgentLoop.cpp");
+  const size_t at = text.find("bool AgentLoop::doConsoleLog() {");
+  ASSERT_NE(at, std::string::npos);
+  const size_t end = text.find("\n}", at);
+  ASSERT_NE(end, std::string::npos);
+  const std::string body = text.substr(at, end - at);
+  for (const char* level : {"LOG_D(", "LOG_I(", "LOG_W(", "LOG_E("}) {
+    EXPECT_EQ(body.find(level), std::string::npos)
+        << "doConsoleLog writes " << level << ": a line per post is a line to post";
+  }
+}
+
+// And the heartbeat's own debug line is written once, not twice, however many times a reply says
+// somebody is following: the follow added no second place a reply is reported from.
+TEST_F(LoopTest, TheHeartbeatsOwnLineIsWrittenOncePerReply) {
+  FakeConsoleProvider provider;
+  FakeLogFollower follower;
+  loop.setConsoleProvider(&provider);
+  loop.setLogFollower(&follower);
+  server.answerConsoleFollow(true);
+  fake::LogCapture::the().begin(mm::LogLevel::Debug);
+
+  linkUp();
+  ASSERT_TRUE(untilACall());  // config
+  while (server.heartbeats().size() < 3 && untilACall()) {
+  }
+  size_t lines = 0;
+  for (const std::string& line : fake::LogCapture::the().lines()) {
+    if (line.find("heartbeat reply: serverTime") != std::string::npos) lines++;
+  }
+  EXPECT_EQ(lines, server.heartbeats().size()) << "one line per reply, and one only";
 }
 
 // Deliverable 7: no claim while the provider holds the jobs, and the claim the server asked for is
@@ -1450,9 +2777,9 @@ TEST_F(LoopTest, TheFirstClaimOfAWakeIsMaxAloneAndTheSecondSaysWhatIsLeft) {
   ASSERT_EQ(server.claimRequests().size(), 2u);
   EXPECT_EQ(server.claimRequests()[0], "{\"max\":2,\"holding\":[]}") << "never in the first claim of a wake";
   EXPECT_EQ(server.claimRequests()[1], "{\"max\":2,\"transactionsLeft\":17,\"holding\":[]}");
-  // The waiting fixture of task p1.20-69 is `max` and `transactionsLeft`; this claim is that with
+  // The fixture of task p1.20-69 is `max` and `transactionsLeft`; this claim is that with
   // task p1.20-70's `holding` appended, so the fixture is the claim's opening bytes to the byte.
-  std::string fixture = readFile(fs::path(AHEAD_FIXTURES_DIR) / "ClaimRequestLeft.json");
+  std::string fixture = readFile(fs::path(FIXTURES_DIR) / "ClaimRequestLeft.json");
   while (!fixture.empty() && (fixture.back() == '\n' || fixture.back() == '\r')) fixture.pop_back();
   ASSERT_GT(fixture.size(), 1u);
   EXPECT_EQ(server.claimRequests()[1].rfind(fixture.substr(0, fixture.size() - 1), 0), 0u)
@@ -1533,7 +2860,7 @@ TEST_F(LoopTest, TheHeltecsLoopClaimsMaxAndWhatItHoldsHoweverOftenTheServerSaysM
   ASSERT_FALSE(server.claimHoldings().empty());
   EXPECT_TRUE(server.claimHoldings()[0].empty()) << "nothing is kept, so the list is empty and is still written";
   ASSERT_FALSE(server.results().empty());
-  EXPECT_TRUE(fake::followsShapeOf(server.results()[0].body, fake::contract("JobResultReport")))
+  EXPECT_TRUE(fake::followsShapeOf(server.results()[0].body, fake::withTheLastMembers(fake::contract("JobResultReport"))))
       << server.results()[0].body;
   EXPECT_EQ(std::count(server.calls().begin(), server.calls().end(), std::string("claim")), 1)
       << "one claim a pass, whatever the result's answer said";
@@ -1551,11 +2878,11 @@ TEST_F(LoopTest, TheHeltecsLoopClaimsMaxAndWhatItHoldsHoweverOftenTheServerSaysM
 // p4.47-254: it leases the jobs of a lost claim and hands them back to the next claim that says
 // it does not hold them.
 
-TEST_F(LoopTest, EveryClaimOfAWakeSaysWhatThisEndHoldsAndNothingHeldIsTheWaitingFixture) {
+TEST_F(LoopTest, EveryClaimOfAWakeSaysWhatThisEndHoldsAndNothingHeldIsTheFixture) {
   // Nothing is kept, so the member is an **empty list** and not a member left out: `[]` tells the
   // server this exit node holds no job, where saying nothing would tell it this agent does not
-  // say - and only on the first does it hand a lease back. The bytes are the waiting fixture.
-  std::string fixture = readFile(fs::path(AHEAD_FIXTURES_DIR) / "ClaimRequestHoldingNothing.json");
+  // say - and only on the first does it hand a lease back. The bytes are the contract fixture's.
+  std::string fixture = readFile(fs::path(FIXTURES_DIR) / "ClaimRequestHoldingNothing.json");
   while (!fixture.empty() && (fixture.back() == '\n' || fixture.back() == '\r')) fixture.pop_back();
   server.answerHeartbeat(60, 1, 3600, true, platform.clock().now());
   server.sayMoreWaitsAfterEveryResult();
@@ -1741,7 +3068,7 @@ TEST_F(LoopTest, AJobTheWakeHasNoTimeForIsFailedWithWakeBudgetAndItsResultIsPost
   EXPECT_EQ(memberOf(body, "outcome"), "failed") << body;
   EXPECT_EQ(memberOf(body, "transactions"), "0") << body;
   EXPECT_NE(body.find("wake budget"), std::string::npos) << body;
-  EXPECT_TRUE(fake::followsShapeOf(body, fake::contract("JobResultReport"))) << body;
+  EXPECT_TRUE(fake::followsShapeOf(body, fake::withTheLastMembers(fake::contract("JobResultReport")))) << body;
   EXPECT_EQ(loop.counters().consecutiveFailures, 0u) << "the budget is not a failure of the server's";
 }
 
@@ -1872,7 +3199,7 @@ TEST_F(LoopTest, AJobTheMeshCannotCarryIsDeclinedBeforeItIsPricedAgainstTheWake)
   EXPECT_EQ(memberOf(body, "transactions"), "0") << body;
   EXPECT_NE(body.find("this mesh cannot carry a "), std::string::npos) << body;
   EXPECT_EQ(body.find("wake budget"), std::string::npos) << "the reason is the mesh's, not the budget's: " << body;
-  EXPECT_TRUE(fake::followsShapeOf(body, fake::contract("JobResultReport"))) << body;
+  EXPECT_TRUE(fake::followsShapeOf(body, fake::withTheLastMembers(fake::contract("JobResultReport")))) << body;
   EXPECT_EQ(loop.counters().consecutiveFailures, 0u) << "neither answer is a failure of the server's";
 }
 
@@ -1950,7 +3277,7 @@ TEST_F(LoopTest, ALocalJobIsPricedAtItsRepliesAndTheSameJobOnTheAirIsStillRefuse
   EXPECT_EQ(memberOf(refused, "transactions"), "0") << refused;
   EXPECT_NE(refused.find("needs about 952 s"), std::string::npos) << "the air's price, unmoved: " << refused;
   EXPECT_EQ(refused.find("answered without the air"), std::string::npos) << refused;
-  EXPECT_TRUE(fake::followsShapeOf(refused, fake::contract("JobResultReport"))) << refused;
+  EXPECT_TRUE(fake::followsShapeOf(refused, fake::withTheLastMembers(fake::contract("JobResultReport")))) << refused;
   EXPECT_EQ(loop.counters().consecutiveFailures, 0u) << "neither answer is a failure of the server's";
 }
 
@@ -1984,7 +3311,7 @@ TEST_F(LoopTest, ALocalJobTooLargeForItsWakeIsRefusedAtTheLocalPriceAndSaysSo) {
   EXPECT_NE(body.find("needs about 272 s"), std::string::npos) << "the replies, not the gaps: " << body;
   EXPECT_NE(body.find("answered without the air"), std::string::npos) << body;
   EXPECT_EQ(body.find("needs about 952 s"), std::string::npos) << body;
-  EXPECT_TRUE(fake::followsShapeOf(body, fake::contract("JobResultReport"))) << body;
+  EXPECT_TRUE(fake::followsShapeOf(body, fake::withTheLastMembers(fake::contract("JobResultReport")))) << body;
 }
 
 // The wake's **transaction** cap is the other half of the price, and a local job is not under it
@@ -2387,6 +3714,56 @@ TEST_F(LoopTest, AWakeWhoseCapNoPostCanFitPostsNothingAndKeepsEverything) {
   EXPECT_EQ(server.results()[1].jobId, 14131);
   EXPECT_EQ(after.batchesPosted, 1);
   EXPECT_EQ(loop.ring().size(), 0u);
+}
+
+// A wake whose oldest kept result the server refuses (task p1.22-72)
+//
+// The whole of 24 November 2026 in one wake: two results waiting, the server turns the older one
+// away for what it said, and the newer one is posted in the same flush. The step is **Done** and
+// not Failed - the server is answering, the link is well, and nothing backs off - the buffer is
+// empty afterwards, and the claim that follows says this end holds nothing.
+TEST_F(LoopTest, AKeptResultTheServerRefusesIsDroppedAndTheOneBehindItGoesInTheSameWake) {
+  server.answerHeartbeat(60, 1, 3600, true, platform.clock().now());
+  server.failResults(fake::FakeUplink::Fault::Unreachable, 1);
+  server.queue(fake::Job(14140, "trace").leasedUntil(kLease).json());
+  ASSERT_EQ(loop.wake(hourly(), mm::Budget()).jobsRun, 1);
+  ASSERT_EQ(jobs.queueDepth(), 1);
+
+  // The second, kept by a byte cap of nothing rather than by a failure, so the link is proven
+  // well all the way to the wake that matters.
+  server.answerHeartbeat(60, 1, 3600, true, platform.clock().now());
+  server.queue(fake::Job(14141, "trace").leasedUntil(platform.clock().now() + 1800).json());
+  mm::Budget tight;
+  tight.postBytes = 1;
+  ASSERT_EQ(loop.wake(hourly(), tight).jobsRun, 1);
+  ASSERT_EQ(jobs.queueDepth(), 2) << "two results waiting, in the order they were made";
+
+  // The wake of the fix: the server reads the older result and will not have it.
+  server.answerHeartbeat(60, 1, 3600, false, platform.clock().now());
+  server.forgetCalls();
+  server.failResultsInTurn({fake::FakeUplink::Fault::BadRequest});
+
+  const mm::WakeReport report = loop.wake(hourly(), mm::Budget());
+
+  EXPECT_EQ(report.results, mm::StepOutcome::Done) << "the server answered, and the buffer is empty";
+  EXPECT_EQ(report.resultsFlushed, 1) << "one went through; the other was refused, not posted";
+  EXPECT_EQ(jobs.queueDepth(), 0) << "and neither is waiting any more";
+  EXPECT_EQ(jobs.resultsRefused(), 1u);
+  EXPECT_EQ(jobs.lastRefusedWith(), 400);
+  EXPECT_EQ(jobs.resultsDropped(), 0u) << "the heartbeat's figure is the buffer running out of room, and it did not";
+  EXPECT_EQ(report.counters.consecutiveFailures, 0u) << "nothing backs off for a server that answered";
+  EXPECT_EQ(loop.retrySeconds(), 0u);
+  ASSERT_EQ(server.results().size(), 1u);
+  EXPECT_EQ(server.results()[0].jobId, 14141) << "the one behind the refused result";
+  EXPECT_TRUE(fake::LogCapture::the().holds("the result of job 14140 was refused by the server: http 400"));
+
+  // And the next claim says this end holds nothing: the refused result is out of `holding` too,
+  // so the server does not hand job 14140 back expecting a result that will never come.
+  server.answerHeartbeat(60, 1, 3600, true, platform.clock().now());
+  server.queue(fake::Job(14142, "trace").leasedUntil(platform.clock().now() + 1800).json());
+  ASSERT_EQ(loop.wake(hourly(), mm::Budget()).jobsClaimed, 1);
+  ASSERT_FALSE(server.claimHoldings().empty());
+  EXPECT_TRUE(server.claimHoldings().back().empty()) << "nothing is held: the refusal settled job 14140";
 }
 
 TEST_F(LoopTest, AServerThatIsAwayIsABackoffTheCallerSleepsThroughAndTheNextWakeHonoursIt) {

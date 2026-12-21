@@ -40,6 +40,20 @@ const char* loginMaterialFor(const ClaimedJob& job, bool answeredLocally, char* 
   switch (job.credentialClass) {
     case CredentialClass::Admin:
       if (!job.credential.hasAdminPassword) {
+        // **The blank login at admin** (task p1.33-97): a pair the repeater's access list already
+        // holds at admin needs no password, because `handleLoginReq`'s first branch answers a
+        // blank password out of the access list alone and at the entry's own level - so the login
+        // the server leaves this job is the blank one, answered at admin and raising nothing
+        // (meshmaster.dk's task p4.64-296, its `AccessListJobs.NoPassword`). It is the day's
+        // login: the one a day this server keeps for the repeater's clock and the level the entry
+        // is actually at. Answered below admin it is `unauthorized` with the tier, which is the
+        // evidence that the grant is gone or demoted.
+        if (blankLoginAtAdmin(job)) {
+          note(out, cap,
+               "no admin password in the claim and the access list grants this key admin: the blank login, which a "
+               "repeater answers at the level of the entry it holds (task p1.33-97)");
+          return "";
+        }
         note(out, cap, "the claim carried no admin material; nothing to log in with");
         return nullptr;
       }
@@ -59,6 +73,11 @@ const char* loginMaterialFor(const ClaimedJob& job, bool answeredLocally, char* 
       // which offers the repeater our own key and nothing else.
       return "";
   }
+}
+
+bool blankLoginAtAdmin(const ClaimedJob& job) {
+  return job.credentialClass == CredentialClass::Admin && !job.credential.hasAdminPassword && job.hasAclLevel &&
+         job.aclLevel >= static_cast<int>(kPermAdmin);
 }
 
 bool probesBetweenTries(const char* credentialCandidate, const char* material) {

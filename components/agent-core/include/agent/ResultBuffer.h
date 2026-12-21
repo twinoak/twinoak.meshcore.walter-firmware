@@ -27,12 +27,28 @@ namespace mm {
 
 class ResultBuffer {
  public:
-  // Twelve kilobytes and eight results. A claim hands over at most two jobs (kClaimMax) and a
-  // claim only happens after a heartbeat the server answered, so results pile up only for the
-  // jobs that were already running when it went away: two, plus whatever an earlier outage
-  // left. Eight is room over; twelve kilobytes holds two of the largest results this firmware
-  // writes (a config.read of the default list) or a dozen small ones.
-  static constexpr size_t kCapacityBytes = 12288;
+  // **Eleven kilobytes and eight results**, and the eleven is not a round number: it is
+  // `JobRunner::kBodyCap`, the largest body the runner can write, so that **every result this
+  // firmware can make fits the arena whole**. A result longer than the arena is refused and
+  // counted as a drop, and an arena that could not hold the largest result would turn the worst
+  // outage - the one where a long `config.read` is the result that has to wait - into the one
+  // where that result is never kept at all. A JobRunner's own static_assert holds the two
+  // together, and test/test_buffers holds it without one.
+  //
+  // It was 12 288 until task p1.32-93, which is a V3's static RAM twice over what the invariant
+  // needs: the 2 048 the arena had above the largest body could only ever be the tail of a
+  // *second* result, and the cost of the change is that an outage long enough to make two
+  // results of several kilobytes keeps the newer of them and counts the older dropped, where it
+  // kept both. A claim hands over at most two jobs (kClaimMax) and a claim only happens after a
+  // heartbeat the server answered, so results pile up only for the jobs that were already
+  // running when it went away: two, plus whatever an earlier outage left. Eight results is room
+  // over, and eleven kilobytes is one result of any size or a dozen small ones.
+  //
+  // It followed `kBodyCap` up to **11 264** in task p1.34-99, because the invariant above is the
+  // whole reason for the number: that task took the job's log from one kilobyte to two, the body
+  // grew by the same kilobyte to carry it, and an arena left at 10 240 would then have refused the
+  // largest result this firmware can make - which is the one an outage most needs kept.
+  static constexpr size_t kCapacityBytes = 11264;
   static constexpr size_t kMaxResults = 8;
 
   // Keep one result. `len` is the body's length without its NUL. Returns false only when the

@@ -182,7 +182,8 @@ size_t writeLoginSilentResult(const char* probeAnsweredAs, char* out, size_t cap
 const char kPathSourceLogin[] = "login";
 const char kPathSourceDiscovery[] = "discovery";
 
-size_t writeDiscoverResult(bool hasPath, const char* const* hops, int hopCount, const char* source, uint32_t learnedAt,
+size_t writeDiscoverResult(bool hasPath, const char* const* hops, int hopCount, bool hasHome,
+                           const char* const* home, int homeCount, const char* source, uint32_t learnedAt,
                            const char* loggedInAs, char* out, size_t cap) {
   JsonWriter w(out, cap);
   char when[24];
@@ -205,6 +206,17 @@ size_t writeDiscoverResult(bool hasPath, const char* const* hops, int hopCount, 
       w.key("learnedAt");
       formatUtc(learnedAt, when, sizeof when);
       w.string(when);
+    }
+    // The way home a flood proved (task p1.34-98), last of the record and absent from a reply
+    // that did not come flooded. An empty array is a reply heard with no hop between.
+    if (hasHome) {
+      w.key("home");
+      w.beginArray();
+      for (int i = 0; i < homeCount; i++) {
+        w.comma();
+        w.string(home[i]);
+      }
+      w.endArray();
     }
     w.endObject();
   }

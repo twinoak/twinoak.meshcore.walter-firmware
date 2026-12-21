@@ -5,7 +5,7 @@
 // `JobRunner::ensureSession` is the .NET agent's `EnsureSessionAsync`: the material of the job's
 // class once, and once more when the first try got no reply. Refused is `unauthorized`, silence
 // twice is `unreachable` - and on stock firmware a password the repeater does not know is silence
-// (`handleLoginReq`, examples/simple_repeater/MyMesh.cpp:89-141 at 81dbae59, is `return 0` to a
+// (`handleLoginReq`, examples/simple_repeater/MyMesh.cpp:102-161 at a2921870, is `return 0` to a
 // non-blank password that is neither of its two), so a wrong password and a dead repeater look the
 // same from here. That matters in exactly one place: a job handed the **new** candidate of an
 // `unverified` credential rotation, where the server's fallback to the old candidate is keyed to
@@ -91,6 +91,20 @@ namespace mm {
 // password. Here rather than in `JobRunner` so that every branch is walked on a host.
 constexpr size_t kLoginNoteCap = 160;
 const char* loginMaterialFor(const ClaimedJob& job, bool answeredLocally, char* note, size_t noteCap);
+
+// **Whether this claim's login is the blank one at admin** (task p1.33-97; meshmaster.dk's task
+// p4.64-296): class `admin`, **no** admin password, and an `acl` level of admin. The server
+// leaves such a claim no password on purpose - the repeater's access list already holds this key
+// at admin, `handleLoginReq`'s first branch answers a blank password out of that list alone and
+// at the entry's own level, and nothing is raised by it - so the material is `""` where it was
+// `nullptr` before this task, and a job that would have been refused without sending anything now
+// makes the one login a day the server keeps for the repeater's clock and the entry's level.
+//
+// Answered at admin the job runs and no restore follows (`restoreAcl`'s level gate); answered
+// below admin it is `unauthorized` with the tier on `loggedInAs`, which is the evidence that the
+// grant is gone or demoted. Here rather than in `loginMaterialFor` alone so that the runner can
+// ask the same question about the reply it got.
+bool blankLoginAtAdmin(const ClaimedJob& job);
 
 // What one login came to - the runner's own reading of a reply. `Refused` is a login the repeater
 // **answered below the class it was for** (task p3.5-41) and, since task p1.10-47, nothing else:

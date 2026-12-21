@@ -34,60 +34,67 @@
 //
 // ---- answers (the manifest) ------------------------------------------------------------------
 //
-// answer: login-ok              cite: fw repeater-v1.18.0 81dbae59 examples/simple_repeater/MyMesh.cpp:135-144 MyMesh::handleLoginReq -- the reply is timestamp(4), RESP_SERVER_LOGIN_OK, 0, is_admin, permissions, a random blob(4), FIRMWARE_VER_LEVEL
+// answer: login-ok              cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:155-164 MyMesh::handleLoginReq -- the reply is timestamp(4), RESP_SERVER_LOGIN_OK, 0, is_admin, permissions, a random blob(4), FIRMWARE_VER_LEVEL
 // answer: login-ok              cite: fixture login-success.hex
 // answer: login-ok              cite: fixture login-success-readonly.hex
-// answer: login-acl-entry       cite: fw repeater-v1.18.0 81dbae59 examples/simple_repeater/MyMesh.cpp:91-99 MyMesh::handleLoginReq -- a blank password is the ACL alone: the entry's own level, and no password check at all
-// answer: login-password        cite: fw repeater-v1.18.0 81dbae59 examples/simple_repeater/MyMesh.cpp:100-128 MyMesh::handleLoginReq -- the admin password is admin, the guest password is guest, and the password rewrites the entry's role
-// answer: login-silent-password cite: fw repeater-v1.18.0 81dbae59 examples/simple_repeater/MyMesh.cpp:106-111 MyMesh::handleLoginReq -- a password that is neither is `return 0`, which is silence and not a refusal
-// answer: login-silent-replay   cite: fw repeater-v1.18.0 81dbae59 examples/simple_repeater/MyMesh.cpp:113-117 MyMesh::handleLoginReq -- a sender timestamp at or below the last one is silence
-// answer: login-another-reply   cite: fw companion-v1.18.0 81dbae59 examples/companion_radio/MyMesh.cpp:716-721 MyMesh::onContactResponse -- a response that is neither "OK" nor RESP_SERVER_LOGIN_OK is what the companion turns into PUSH_CODE_LOGIN_FAIL: no firmware at the pin sends a refusal to a login, so this is a reply to something else and the agent must not read it as one (task p1.10-47)
+// answer: login-ok-legacy       cite: fixture login-success-legacy.hex
+// answer: login-acl-entry       cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:104-112 MyMesh::handleLoginReq -- a blank password is the ACL alone: the entry's own level, and no password check at all
+// answer: login-password        cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:113-147 MyMesh::handleLoginReq -- the admin password is admin, the guest password is guest, and the password rewrites the entry's role. Since 1.19 there is a read-only password beside the guest one, a guest or read-only password does **not** rewrite a role the ACL already holds (`shared_login`, and `permissions == 0` for an entry nobody put there), and a table of nothing but saved entries answers such a login with silence (`putClient` returns NULL). This fake holds one guest password and rewrites as 1.18 did, which is what its tests ask of it; the three new refusals are a repeater's and not this agent's to provoke
+// answer: login-silent-password cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:121-126 MyMesh::handleLoginReq -- a password that is neither is `return 0`, which is silence and not a refusal
+// answer: login-silent-replay   cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:131-134 MyMesh::handleLoginReq -- a sender timestamp at or below the last one is silence
+// answer: login-another-reply   cite: fw companion-v1.19.0 a2921870 examples/companion_radio/MyMesh.cpp:703-708 MyMesh::onContactResponse -- a response that is neither "OK" nor RESP_SERVER_LOGIN_OK is what the companion turns into PUSH_CODE_LOGIN_FAIL: no firmware at the pin sends a refusal to a login, so this is a reply to something else and the agent must not read it as one (task p1.10-47)
 // answer: status                cite: fixture status-response.hex
-// answer: status                cite: fw repeater-v1.18.0 81dbae59 examples/simple_repeater/MyMesh.cpp:216-240 MyMesh::handleRequest -- REQ_TYPE_GET_STATUS answers every login, guests included
+// answer: status                cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:297-321 MyMesh::handleRequest -- REQ_TYPE_GET_STATUS answers every login, guests included
 // answer: telemetry             cite: fixture telemetry-response.hex
-// answer: telemetry             cite: fw repeater-v1.18.0 81dbae59 examples/simple_repeater/MyMesh.cpp:241-263 MyMesh::handleRequest -- REQ_TYPE_GET_TELEMETRY_DATA answers Cayenne LPP after the tag
+// answer: telemetry             cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:322-344 MyMesh::handleRequest -- REQ_TYPE_GET_TELEMETRY_DATA answers Cayenne LPP after the tag
 // answer: neighbours            cite: fixture binary-response-neighbours.hex
-// answer: neighbours            cite: fw repeater-v1.18.0 81dbae59 examples/simple_repeater/MyMesh.cpp:277-371 MyMesh::handleRequest -- REQ_TYPE_GET_NEIGHBOURS pages by the count asked for: total(i16), returned(i16), then prefix, heard_seconds_ago(u32), snr(i8)
+// answer: neighbours            cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:358-452 MyMesh::handleRequest -- REQ_TYPE_GET_NEIGHBOURS pages by the count asked for: total(i16), returned(i16), then prefix, heard_seconds_ago(u32), snr(i8)
 // answer: owner-info            cite: fixture binary-response-owner-info.hex
-// answer: owner-info            cite: fw repeater-v1.18.0 81dbae59 examples/simple_repeater/MyMesh.cpp:372-375 MyMesh::handleRequest -- REQ_TYPE_GET_OWNER_INFO is "FIRMWARE_VERSION\nnode_name\nowner_info"
+// answer: owner-info            cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:453-456 MyMesh::handleRequest -- REQ_TYPE_GET_OWNER_INFO is "FIRMWARE_VERSION\nnode_name\nowner_info"
 // answer: access-list           cite: fixture access-list-response.hex
-// answer: access-list           cite: fw repeater-v1.18.0 81dbae59 examples/simple_repeater/MyMesh.cpp:264-276 MyMesh::handleRequest -- REQ_TYPE_GET_ACCESS_LIST is {pub_key[6], permissions} per entry, entries at permissions 0 skipped, admin only
-// answer: request-silent        cite: fw repeater-v1.18.0 81dbae59 examples/simple_repeater/MyMesh.cpp:376-377 MyMesh::handleRequest -- an unknown request type is `return 0`, which is silence
-// answer: forgotten-session     cite: fw repeater-v1.18.0 81dbae59 examples/simple_repeater/MyMesh.cpp:663-671 MyMesh::onPeerDataRecv -- a sender the login table does not hold is answered nothing at all
-// answer: request-silent-replay cite: fw repeater-v1.18.0 81dbae59 examples/simple_repeater/MyMesh.cpp:676-700 MyMesh::onPeerDataRecv -- a REQ whose timestamp is not above the client's last is silence
-// answer: datagram-too-long     cite: fw companion-v1.18.0 81dbae59 src/Mesh.cpp:488-493 Mesh::createDatagram -- a plaintext past MAX_PACKET_PAYLOAD - CIPHER_MAC_SIZE - (CIPHER_BLOCK_SIZE - 1) = 167 bytes is never sent at all
-// answer: reply-padding         cite: fw companion-v1.18.0 81dbae59 src/Utils.cpp:85-126 Utils::encrypt -- the plaintext is zero-padded to the cipher block, so a reply arrives a multiple of sixteen long
+// answer: access-list           cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:345-357 MyMesh::handleRequest -- REQ_TYPE_GET_ACCESS_LIST is {pub_key[6], permissions} per entry, entries at permissions 0 skipped, admin only
+// answer: request-silent        cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:504-505 MyMesh::handleRequest -- an unknown request type is `return 0`, which is silence; since 1.19 it falls through a second overload first, which answers the sensor subscription types 0x08 and 0x09 for a read-only session or better and returns 0 for everything else
+// answer: forgotten-session     cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:791-799 MyMesh::onPeerDataRecv -- a sender the login table does not hold is answered nothing at all
+// answer: request-silent-replay cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:804-829 MyMesh::onPeerDataRecv -- a REQ whose timestamp is not above the client's last is silence. Since 1.19 a request counts against `last_req_timestamp` and a console line against `last_timestamp`, two counters where 1.18 had one; this fake keeps the single counter, which refuses everything the firmware refuses and more, and the agent's timestamps are strictly increasing across both kinds either way
+// answer: datagram-too-long     cite: fw companion-v1.19.0 a2921870 src/Mesh.cpp:488-493 Mesh::createDatagram -- a plaintext past MAX_PACKET_PAYLOAD - CIPHER_MAC_SIZE - (CIPHER_BLOCK_SIZE - 1) = 167 bytes is never sent at all
+// answer: reply-padding         cite: fw companion-v1.19.0 a2921870 src/Utils.cpp:85-126 Utils::encrypt -- the plaintext is zero-padded to the cipher block, so a reply arrives a multiple of sixteen long
 // answer: reply-padding         cite: fixture binary-response-telemetry-padded.hex
-// answer: path-return           cite: fw repeater-v1.18.0 81dbae59 examples/simple_repeater/MyMesh.cpp:596-608 MyMesh::onAnonDataRecv -- a flooded request is answered with a path return, which is how a login teaches the way home
-// answer: way-back-stored        cite: fw repeater-v1.18.0 81dbae59 examples/simple_repeater/MyMesh.cpp:766-782 MyMesh::onPeerPathRecv -- a PATH packet from a client in the access list is stored as that client's out_path by Packet::copyPath, and nothing else ever writes one
-// answer: way-back-dropped       cite: fw repeater-v1.18.0 81dbae59 examples/simple_repeater/MyMesh.cpp:626-634 MyMesh::searchPeersByHash -- a packet whose sender is not in the access list matches no peer, so a way back from a key this repeater does not hold is dropped before it is decrypted and no out_path is written
-// answer: way-back-forgotten     cite: fw repeater-v1.18.0 81dbae59 examples/simple_repeater/MyMesh.cpp:131-133 MyMesh::handleLoginReq -- a login that arrived as a flood sets out_path_len to OUT_PATH_UNKNOWN, so the way back is forgotten and the next reply is flooded
-// answer: reply-direct           cite: fw repeater-v1.18.0 81dbae59 examples/simple_repeater/MyMesh.cpp:596-619 MyMesh::onAnonDataRecv -- a DIRECT login is answered along the stored out_path through mesh::chooseReplyRoute, and flooded when there is none
-// answer: reply-direct           cite: fw repeater-v1.18.0 81dbae59 examples/simple_repeater/MyMesh.cpp:684-697 MyMesh::onPeerDataRecv -- a DIRECT request is answered along the stored out_path, and flooded when out_path_len is OUT_PATH_UNKNOWN
-// answer: reply-direct           cite: fw repeater-v1.18.0 81dbae59 examples/simple_repeater/MyMesh.cpp:744-756 MyMesh::onPeerDataRecv -- a console reply takes the same two routes as a request's
-// answer: cli-not-admin         cite: fw repeater-v1.18.0 81dbae59 examples/simple_repeater/MyMesh.cpp:701-702 MyMesh::onPeerDataRecv -- a text message from a sender below admin is dropped without a word
-// answer: cli-retry             cite: fw repeater-v1.18.0 81dbae59 examples/simple_repeater/MyMesh.cpp:709-740 MyMesh::onPeerDataRecv -- a sender timestamp equal to the last is a retry: nothing is run and the empty reply is not sent, and one below it is a replay
-// answer: cli-reply             cite: fw repeater-v1.18.0 81dbae59 examples/simple_repeater/MyMesh.cpp:741-758 MyMesh::onPeerDataRecv -- a non-empty reply is a TXT_MSG of the repeater's own clock, TXT_TYPE_CLI_DATA in the flags byte, then the text
-// answer: cli-setperm           cite: fw repeater-v1.18.0 81dbae59 examples/simple_repeater/MyMesh.cpp:1241-1262 MyMesh::handleCommand -- `setperm <pubkey-hex> <level>` answers OK, or Err - bad params / Err - bad pubkey / Err - invalid params
-// answer: cli-setperm-zero      cite: fw companion-v1.18.0 81dbae59 src/helpers/ClientACL.cpp:122-134 ClientACL::applyPermissions -- a setperm at the guest role **deletes** the entry and moves the later ones down; it is not an entry held at guest, and a second setperm for the same key is then `Err - invalid params`
-// answer: cli-setperm-zero      cite: fw repeater-v1.18.0 81dbae59 examples/simple_repeater/MyMesh.cpp:670-751 MyMesh::onPeerDataRecv -- the reply is addressed to `client`, a pointer into the slot the sender held **before** handleCommand ran, so a deletion at or below that slot sends the "OK" to whichever client now sits in it and it never reaches us (task p1.10-48)
-// answer: cli-region-load       cite: fw repeater-v1.18.0 81dbae59 examples/simple_repeater/MyMesh.cpp:1199-1231 MyMesh::handleCommand -- in load mode a region line is answered with nothing and the blank line ends the load with `OK - loaded N regions`
-// answer: cli-reboot            cite: fw companion-v1.18.0 81dbae59 src/helpers/CommonCLI.cpp:196-197 CommonCLI::handleCommand -- `reboot` is _board->reboot(), which does not return: the silence is the answer
-// answer: cli-advert            cite: fw companion-v1.18.0 81dbae59 src/helpers/CommonCLI.cpp:202-209 CommonCLI::handleCommand -- `advert` answers `OK - Advert sent` and `advert.zerohop` answers `OK - zerohop advert sent`
-// answer: cli-time              cite: fw companion-v1.18.0 81dbae59 src/helpers/CommonCLI.cpp:228-239 CommonCLI::handleCommand -- `time <unix>` above the clock answers `OK - clock set: ...` and at or below it `(ERR: clock cannot go backwards)`
-// answer: cli-password          cite: fw companion-v1.18.0 81dbae59 src/helpers/CommonCLI.cpp:267-272 CommonCLI::handleCommand -- `password <new>` stores at most fifteen bytes and echoes `password now: <what it stored>`
-// answer: cli-ver               cite: fw companion-v1.18.0 81dbae59 src/helpers/CommonCLI.cpp:283-284 CommonCLI::handleCommand -- `ver` is the firmware version and the build date
-// answer: cli-board             cite: fw companion-v1.18.0 81dbae59 src/helpers/CommonCLI.cpp:285-286 CommonCLI::handleCommand -- `board` is the board's manufacturer name
-// answer: cli-unknown           cite: fw companion-v1.18.0 81dbae59 src/helpers/CommonCLI.cpp:481-482 CommonCLI::handleCommand -- a command it does not know is `Unknown command`
-// answer: cli-get               cite: fw companion-v1.18.0 81dbae59 src/helpers/CommonCLI.cpp:701-834 CommonCLI::handleGetCmd -- a key it knows is `> <value>` and one it does not is `??: <key>`
-// answer: cli-set               cite: fw companion-v1.18.0 81dbae59 src/helpers/CommonCLI.cpp:486-699 CommonCLI::handleSetCmd -- a value it took is `OK` (`OK - repeat is now ON`/`OFF` for repeat), a key it does not know is `unknown config: <rest>`
-// answer: cli-guest-password    cite: fw companion-v1.18.0 81dbae59 src/helpers/CommonCLI.cpp:513-516 CommonCLI::handleSetCmd -- `set guest.password <new>` answers OK
-// answer: cli-prefix            cite: fw repeater-v1.18.0 81dbae59 examples/simple_repeater/MyMesh.cpp:1233-1239 MyMesh::handleCommand -- a line longer than four characters whose third character is `|` has its first three characters reflected at the head of the reply and the rest is run; the region-load branch returns before this, so a line sent in load mode keeps its prefix (task p1.10-49)
-// answer: cli-region            cite: fw companion-v1.18.0 81dbae59 src/helpers/CommonCLI.cpp:889-988 CommonCLI::handleRegionCmd -- `region` exports the map into 160 characters, `region default` answers ` default scope is <name>`, `region load` answers nothing and `region save` answers OK
+// answer: path-return           cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:724-736 MyMesh::onAnonDataRecv -- a flooded request is answered with a path return, which is how a login teaches the way home
+// answer: path-return-home      cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:724-747 MyMesh::onAnonDataRecv -- the path return's **payload** is `packet->path`, the hops the request went out by, and the packet itself is flooded back at **the request's own hash width** (`sendFloodReply(path, SERVER_RESPONSE_DELAY, packet->getPathHashSize())`) and not at the repeater's `path.hash.mode`, which governs only the floods it originates (task p1.34-98)
+// answer: path-return-home      cite: fw companion-v1.19.0 a2921870 src/Mesh.cpp:344-356 Mesh::routeRecvPacket -- every repeater that forwards a flood appends its own hash at the **end** of the path, in the order travelled, so the path return arrives carrying the hops it came **home** by. Those are the hops the way out reversed only where the link is symmetric, which is what this firmware assumed until task p1.34-98
+// answer: way-back-stored        cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:901-917 MyMesh::onPeerPathRecv -- a PATH packet from a client in the access list is stored as that client's out_path by Packet::copyPath, and nothing else ever writes one
+// answer: way-back-dropped       cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:754-762 MyMesh::searchPeersByHash -- a packet whose sender is not in the access list matches no peer, so a way back from a key this repeater does not hold is dropped before it is decrypted and no out_path is written
+// answer: way-back-forgotten     cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:151-153 MyMesh::handleLoginReq -- a login that arrived as a flood sets out_path_len to OUT_PATH_UNKNOWN, so the way back is forgotten and the next reply is flooded
+// answer: reply-direct           cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:724-747 MyMesh::onAnonDataRecv -- a DIRECT login is answered along the stored out_path through mesh::chooseReplyRoute, and flooded when there is none
+// answer: reply-direct           cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:812-825 MyMesh::onPeerDataRecv -- a DIRECT request is answered along the stored out_path, and flooded when out_path_len is OUT_PATH_UNKNOWN
+// answer: reply-direct           cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:878-891 MyMesh::onPeerDataRecv -- a console reply takes the same two routes as a request's
+// answer: cli-not-admin         cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:830-831 MyMesh::onPeerDataRecv -- a text message from a sender below admin is dropped without a word
+// answer: cli-retry             cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:842-874 MyMesh::onPeerDataRecv -- a sender timestamp equal to the last is a retry: nothing is run and the empty reply is not sent, and one below it is a replay. Since 1.19 two tests come first: a text payload that is not valid UTF-8 followed by zero padding is dropped and counted in `ERR_EVENT_DIAG1` (`mesh::isValidUtf8TextAndPadding`, src/helpers/UTF8Helpers.h), and a text that matches the reply the repeater last sent is ignored. Every console line this agent sends is printable ASCII and zero-padded by the cipher, so both let it through
+// answer: cli-reply             cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:875-893 MyMesh::onPeerDataRecv -- a non-empty reply is a TXT_MSG of the repeater's own clock, TXT_TYPE_CLI_DATA in the flags byte, then the text. Since 1.19 the repeater's own buffer for it is 169 bytes rather than 166 (five of header, three of reflected prefix, 160 of text and a NUL) and it remembers the reply it just sent, so a text of ours that echoed one back would be ignored rather than run
+// answer: cli-clock             cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:877-882 MyMesh::onPeerDataRecv -- those four bytes are `getRTCClock()->getCurrentTimeUnique()` on the repeater, which is the same clock a login reply begins with: a job that makes no login reads the repeater's clock off its first console reply and off nothing else (task p1.36-102). The one case they are not that clock exactly is the workaround two lines down - a value equal to the sender's timestamp is bumped by one second, so the reading can be one second high on a repeater whose clock is already ours
+// answer: cli-setperm           cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:1377-1398 MyMesh::handleCommand -- `setperm <pubkey-hex> <level>` answers OK, or Err - bad params / Err - bad pubkey / Err - invalid params
+// answer: cli-setperm-zero      cite: fw companion-v1.19.0 a2921870 src/helpers/ClientACL.cpp:130-142 ClientACL::applyPermissions -- a setperm at the guest role **deletes** the entry and moves the later ones down; it is not an entry held at guest, and a second setperm for the same key is then `Err - invalid params`
+// answer: cli-setperm-zero      cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:798-886 MyMesh::onPeerDataRecv -- the reply is addressed to `client`, a pointer into the slot the sender held **before** handleCommand ran, so a deletion at or below that slot sends the "OK" to whichever client now sits in it and it never reaches us (task p1.10-48)
+// answer: cli-region-load       cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:1335-1367 MyMesh::handleCommand -- in load mode **every** line is answered with nothing, whatever it says, and only the blank one ends the load with `OK - loaded N regions`. A line is stored as a region only where it is indented by 1 to 7 spaces and carries a name, so the count the blank line answers is the map's and not the lines swallowed (task p1.33-96)
+// answer: cli-region-load       cite: fw companion-v1.19.0 a2921870 src/helpers/CommonCLI.cpp:444-445 CommonCLI::handleCommand -- **outside** the mode that same blank line is answered `Unknown command`: handleCommand skips its leading spaces, nothing matches an empty command, and the last branch answers. That is what makes the line safe to send at any time, and its answer is what says which it was (task p1.33-96)
+// answer: cli-reboot            cite: fw companion-v1.19.0 a2921870 src/helpers/CommonCLI.cpp:196-197 CommonCLI::handleCommand -- `reboot` is _board->reboot(), which does not return: the silence is the answer
+// answer: cli-advert            cite: fw companion-v1.19.0 a2921870 src/helpers/CommonCLI.cpp:202-209 CommonCLI::handleCommand -- `advert` answers `OK - Advert sent` and `advert.zerohop` answers `OK - zerohop advert sent`
+// answer: cli-time              cite: fw companion-v1.19.0 a2921870 src/helpers/CommonCLI.cpp:229-241 CommonCLI::handleCommand -- `time <unix>` above the clock answers `OK - clock set: ...` and at or below it `(ERR: clock cannot go backwards)`
+// answer: cli-password          cite: fw companion-v1.19.0 a2921870 src/helpers/CommonCLI.cpp:269-280 CommonCLI::handleCommand -- `password <new>` stores at most fifteen bytes and echoes `password now: <what it stored>`; since 1.19 a value equal to the guest or read-only password is refused with `Error, must differ from guest and ro passwords` instead, which the runner reports as the repeater's own words
+// answer: cli-ver               cite: fw companion-v1.19.0 a2921870 src/helpers/CommonCLI.cpp:291-292 CommonCLI::handleCommand -- `ver` is the firmware version and the build date
+// answer: cli-board             cite: fw companion-v1.19.0 a2921870 src/helpers/CommonCLI.cpp:293-294 CommonCLI::handleCommand -- `board` is the board's manufacturer name
+// answer: cli-unknown           cite: fw companion-v1.19.0 a2921870 src/helpers/CommonCLI.cpp:444-445 CommonCLI::handleCommand -- a command it does not know is `Unknown command`
+// answer: cli-get               cite: fw companion-v1.19.0 a2921870 src/helpers/CommonCLI.cpp:698-847 CommonCLI::handleGetCmd -- a key it knows is `> <value>` and one it does not is `??: <key>`
+// answer: cli-set               cite: fw companion-v1.19.0 a2921870 src/helpers/CommonCLI.cpp:449-696 CommonCLI::handleSetCmd -- a value it took is `OK` (`OK - repeat is now ON`/`OFF` for repeat), a key it does not know is `unknown config: <rest>`
+// answer: cli-guest-password    cite: fw companion-v1.19.0 a2921870 src/helpers/CommonCLI.cpp:492-501 CommonCLI::handleSetCmd -- `set guest.password <new>` answers OK; since 1.19 a non-empty value equal to the admin or read-only password is refused with `Error, must differ from admin and ro passwords`
+// answer: cli-prefix            cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:1369-1375 MyMesh::handleCommand -- a line longer than four characters whose third character is `|` has its first three characters reflected at the head of the reply and the rest is run; the region-load branch returns before this, so a line sent in load mode keeps its prefix (task p1.10-49)
+// answer: cli-region            cite: fw companion-v1.19.0 a2921870 src/helpers/CommonCLI.cpp:902-1001 CommonCLI::handleRegionCmd -- `region` exports the map into 160 characters, `region default` answers ` default scope is <name>`, `region load` answers nothing and `region save` answers OK
 // answer: trace                 cite: fixture trace-data.hex
-// answer: trace                 cite: fw companion-v1.18.0 81dbae59 src/Mesh.cpp:42-67 Mesh::onRecvPacket -- a TRACE states its hash size as an exponent in the flags byte and carries one SNR a hop, the final one measured on the packet home
-// answer: discovery             cite: fw companion-v1.18.0 81dbae59 examples/companion_radio/MyMesh.cpp:1651-1679 MyMesh::handleCmdFrame -- path discovery is a flooded base-telemetry request, so what answers it is the telemetry reply and a path return
-// answer: flood-scope           cite: fw repeater-v1.18.0 81dbae59 examples/simple_repeater/MyMesh.cpp:556-567 MyMesh::onRecvPacket -- a scoped flood is matched against the region map and an unscoped one against the wildcard, and a flood with no region behind it is forwarded by nobody (allowPacketForward, same file 434-443)
+// answer: trace                 cite: fw companion-v1.19.0 a2921870 src/Mesh.cpp:42-67 Mesh::onRecvPacket -- a TRACE states its hash size as an exponent in the flags byte and carries one SNR a hop, the final one measured on the packet home
+// answer: discovery             cite: fw companion-v1.19.0 a2921870 examples/companion_radio/MyMesh.cpp:1642-1670 MyMesh::handleCmdFrame -- path discovery is a flooded base-telemetry request, so what answers it is the telemetry reply and a path return
+// answer: relay-heard           cite: fw companion-v1.19.0 a2921870 src/Packet.cpp:41-50 Packet::calculatePacketHash -- the hash is SHA-256 over the payload type and the payload and nothing else: the header, the path byte and the hops are all outside it, so the copy a hop forwards hashes the same as the packet we sent it. That is the whole of why a relay can be heard at all - the exit node keeps the hash of what it sent direct and listens for a frame that hashes to it (task p1.34-99)
+// answer: relay-heard           cite: fw companion-v1.19.0 a2921870 src/Dispatcher.cpp:219-240 Dispatcher::checkRecv -- every frame the radio takes reaches onRecvPacket, forwarded copies included: a direct packet's hop pops itself off the front of the path and sends the rest on, and a node in earshot of that hop takes the frame like any other. Nothing upstream filters it out, so the listening is a reading of what already arrives and costs no extra receive
+// answer: flood-scope           cite: fw repeater-v1.19.0 a2921870 examples/simple_repeater/MyMesh.cpp:684-695 MyMesh::onRecvPacket -- a scoped flood is matched against the region map and an unscoped one against the wildcard, and a flood with no region behind it is forwarded by nobody (allowPacketForward, same file 434-443)
 //
 // ---- end of the manifest ---------------------------------------------------------------------
 
@@ -110,6 +117,11 @@
 
 #include <support/FakePlatform.h>
 #include <support/Fixtures.h>
+
+// The region names this firmware takes, read off `RegionMap::is_name_char` at the pin. The
+// **names** only: nothing here hashes anything, and the transport code a flood carries is a
+// test's own to compute from `Send::scope` with the same file (test/test_flood_scope).
+#include "mesh/TransportScope.h"
 
 namespace fake {
 
@@ -150,8 +162,11 @@ struct NeighbourEntry {
 // records merged, in order, for a test that wants every packet that went on the air.
 struct WayBackTold {
   uint32_t atMs = 0;
-  std::vector<uint8_t> path;   // the hops as they went out, which is the way out reversed
+  std::vector<uint8_t> path;   // the hops as they went out, in the order they went out in
   uint8_t hashSize = 1;
+  // **Which of the three ways home this telling named** (task p1.34-98): the way out reversed,
+  // the own path of a flooded reply of this job, or the claim's `path.home`.
+  mm::WayHome from = mm::WayHome::Reversed;
   size_t beforeSend = 0;       // the index in `sends()` of the command whose slot this shared
   bool reached = false;        // the packet got to the repeater
   bool stored = false;         // and the repeater held this key, so it is the way home now
@@ -179,6 +194,11 @@ struct Send {
   // Which shape a flood went out in (IMesh::setFloodMode, task p1.8-32); false for a direct send
   // and for a mesh whose scope is `*`.
   bool scoped = false;
+  // **Which region it carried** (task p1.29-86): the name a job gave this one flood
+  // (IMesh::scopeTheNextFloodAs) or this mesh's own `flood.scope`, and empty for a direct send
+  // and for one that went out with no transport code at all. A test reads the transport code
+  // from it with `mesh/TransportScope.h`'s own arithmetic, which is what the two ends agree on.
+  std::string scope;
 
   const char* kindName() const {
     switch (kind) {
@@ -279,6 +299,23 @@ class FakeMesh : public mm::IMesh {
     scopedReaches_ = scoped;
     unscopedReaches_ = unscoped;
   }
+  // Whether this mesh takes a scope for one flood at all (IMesh::scopeTheNextFloodAs, task
+  // p1.29-86). True by default, as this board's mesh is; `false` is the seam's own default - the
+  // mesh a firmware built on the library has until it implements it - and a `route.flood` that
+  // names a scope on such a mesh is `unsupported` with nothing sent.
+  void setTakesANamedFloodScope(bool takes) { takesANamedFloodScope_ = takes; }
+  // **A repeater already in region-load mode** (task p1.33-96), which is what Ebeltoft was for
+  // eighteen days: the mode is the repeater's own and nothing of an exit node's says how it got
+  // there - an apply whose blank line was lost, or a person who typed `region load` in the app and
+  // walked away. `loaded` is how many regions the temporary map holds already, which is what the
+  // blank line that ends the mode will answer with.
+  void putInRegionLoad(int loaded = 0) {
+    regionLoadActive_ = true;
+    loadedRegions_ = loaded;
+  }
+  // Whether it is in that mode now: `region load` put it there, or `putInRegionLoad` did, and the
+  // blank line took it out again.
+  bool inRegionLoad() const { return regionLoadActive_; }
   void setRegionDefault(const std::string& scope) { regionDefault_ = scope; }
   void setNeighbours(std::vector<NeighbourEntry> list) { neighbours_ = std::move(list); }
   void setRepeaterClock(uint32_t epoch) { repeaterNow_ = epoch; }
@@ -291,6 +328,14 @@ class FakeMesh : public mm::IMesh {
   // `handleRequest`'s `return 0` is - which is what makes a test of the skip worth writing: the
   // library must not spend a timeout finding out.
   void setFirmwareVerLevel(uint8_t level) { firmwareVerLevel_ = level; }
+  // **A legacy repeater, whose login reply is the two letters "OK"** (task p1.37-104): no
+  // permission byte, no random blob and **no FIRMWARE_VER_LEVEL** - `mm::parseLoginReply` reads
+  // `legacy` off those two bytes and nothing else out of the reply, so `role()` is guest whatever
+  // the repeater granted. `login-success-legacy.hex` is the frame and test_reply_codec holds the
+  // reading; this is the same answer coming off the air. It is the **one** shape a login's answer
+  // carries no level in: a reply is zero-padded to the cipher block, so a repeater that sent the
+  // nine bytes less the last one would be read as a level of 0 and not as no level at all.
+  void setLoginReplyIsTheLegacyOk() { legacyLoginReply_ = true; }
   // The owner-info reply, for a repeater whose three lines are not this fixture's three: an
   // owner info of two lines, an empty one, a reply with the version alone.
   void setOwnerInfoReply(const std::string& text) { ownerInfo_.assign(text.begin(), text.end()); }
@@ -304,6 +349,26 @@ class FakeMesh : public mm::IMesh {
   void setReturnPath(const std::vector<uint8_t>& hashes, uint8_t hashSize) {
     returnPath_ = hashes;
     returnPathSize_ = hashSize;
+  }
+
+  // **The hops a flooded reply's own packet comes home by** (task p1.34-98, the manifest's
+  // path-return-home). `setReturnPath` above is the path return's **payload** - the hops
+  // the request went **out** by, which the repeater copied out of our flood - and this is the
+  // packet itself, appended to one hop at a time in the order travelled. Unset, this fake is a
+  // **symmetric** repeater: the reply comes home by the way out reversed, which is exactly what
+  // this firmware assumed before this task. Set, it is the asymmetric one Thomas was told of on
+  // 17 December - a reply that came home by other hops than the request went out by.
+  void setFloodReplyCameHomeBy(const std::vector<uint8_t>& hashes, uint8_t hashSize) {
+    floodHome_ = hashes;
+    floodHomeSize_ = hashSize;
+    floodHomeSet_ = true;
+  }
+  // The same, for a reply heard with **no hop between**: a way home of no hops, which is not the
+  // absence of one.
+  void theFloodReplyComesHomeWithNoHopBetween() {
+    floodHome_.clear();
+    floodHomeSize_ = mm::kFloodPathHashSize;
+    floodHomeSet_ = true;
   }
 
   // A line the test answers itself, whatever the firmware would have said; and a line the
@@ -385,6 +450,34 @@ class FakeMesh : public mm::IMesh {
   // and the longest a hop may hold it before it retransmits it); this fake has no radio, so it is
   // a figure like its latencies above.
   void setWayBackClearMs(uint32_t perHopMs) { wayBackClearMs_ = perHopMs; }
+  // **What the first hop is heard doing with each packet this mesh sends direct through it**
+  // (task p1.34-99). An exit node hears its own first hop relay a packet on, because that hop's
+  // radio is the one it is in earshot of; this fake has no radio, so a test says what the hop did.
+  //
+  // **Off until a test turns it on**: a mesh that does not listen answers `listened` false and its
+  // jobs carry no `air` at all, which is what a host's mesh and the repeater-v2 unit's Walter are,
+  // and what every test written before this task still sees - the same result bytes and the same
+  // log.
+  //
+  // The answers are read **one per such send**, the ways back among them and in the order they
+  // went out, and the **last** one stands for every send after it: so "every one of them was
+  // relayed" is one call and "the first six of seven" is one list. `afterMs` is how long after the
+  // send the relay was heard, which the library holds against its own window - the wait for the
+  // send's answer, or five seconds for a way back.
+  struct Relay {
+    bool heard = true;
+    uint32_t afterMs = 0;
+  };
+  void theFirstHopRelays(std::vector<Relay> answers) {
+    listensForRelay_ = true;
+    relayAnswers_ = std::move(answers);
+    relayNext_ = 0;
+  }
+  // Every packet through a hop relayed, heard `afterMs` after it went.
+  void theFirstHopRelaysEverything(uint32_t afterMs = 0) { theFirstHopRelays({Relay{true, afterMs}}); }
+  // This mesh listens and hears nothing at all: the hop is deaf, or the packet never reached it.
+  void theFirstHopIsNeverHeard() { theFirstHopRelays({Relay{false, 0}}); }
+
   // **This mesh tells no way back at all**: `tellTheWayBack` answers exactly what the default on
   // `mm::IMesh` answers, which is what a host's mesh and the repeater-v2 unit's Walter are. The
   // mesh every test but one runs against *does* tell one, because the board does.
@@ -519,6 +612,20 @@ class FakeMesh : public mm::IMesh {
 
   const char* floodScope() const override { return floodScope_.empty() ? nullptr : floodScope_.c_str(); }
   void setFloodMode(mm::FloodMode mode) override { nextMode_ = mode; }
+  // answer: flood-scope - the region **one** flood is given for itself
+  // (IMesh::scopeTheNextFloodAs, task p1.29-86), and the names this mesh will take, which are
+  // the key table's: a public region's name, never `*` (that is *no transport code at all* and
+  // not a region), never a private `$name`, never empty. What a repeater does with such a flood
+  // is the citation above: it forwards one whose scope its region map holds and no other.
+  // `nullptr` drops a name already given, which is what the end of such a job does.
+  bool scopeTheNextFloodAs(const char* region) override {
+    namedScope_.clear();
+    if (!takesANamedFloodScope_) return false;
+    if (region == nullptr) return true;
+    if (!mm::isFloodScopeValue(region) || mm::floodScopeIsUnscoped(region)) return false;
+    namedScope_ = mm::floodScopeBareName(region);
+    return true;
+  }
   // The width this mesh's floods originate at (IMesh::floodPathHashSize, task p1.10-39): two
   // bytes, as the Heltec's `AgentMesh::kFloodPathHashSize` is and as the rail asks. A test that
   // wants to see the library *ask* rather than assume says `setFloodPathHashSize(4)`.
@@ -578,6 +685,13 @@ class FakeMesh : public mm::IMesh {
     havePath_ = false;
     outPathLen_ = 0;
     outPath_.clear();
+    // The way home is one job's (task p1.34-98), as the way out is.
+    homePath_.clear();
+    homePathLen_ = 0;
+    homeFrom_ = mm::WayHome::Reversed;
+    // The relay listener is one job's too (task p1.34-99): a frame carrying a packet of the job
+    // that has ended says nothing about the next one.
+    for (RelayWatch& watch : relayWatch_) watch = RelayWatch();
     pending_ = Pending();
     // No job in flight: a reply still on its way home belongs to a job that is over, and this
     // mesh releases a response from anybody between jobs (IMesh::endJob).
@@ -609,6 +723,39 @@ class FakeMesh : public mm::IMesh {
     return n;
   }
 
+  // **The way home** (task p1.34-98), as the board keeps it: the own path of a flooded path
+  // return, or the one a claim named, in the order travelled and never reversed.
+  mm::WayHome wayHome() const override { return homeFrom_; }
+  int describeWayHome(char hops[][8], int max) const override {
+    if (homeFrom_ == mm::WayHome::Reversed) return 0;
+    const int size = (homePathLen_ >> 6) + 1;
+    int n = homePathLen_ & 63;
+    if (n > max) n = max;
+    for (int i = 0; i < n; i++) {
+      mm::toHexLower(&homePath_[static_cast<size_t>(i) * size], static_cast<size_t>(size), hops[i]);
+    }
+    return n;
+  }
+  // **What the first hop was heard doing with one send** (task p1.34-99), as `AgentMesh` answers
+  // it from the hashes it keeps: whether this mesh watched that send at all, whether a frame
+  // carrying its own packet came back, and how long after. The window is the library's.
+  RelayHeard relayHeard(AirSend which) const override {
+    const RelayWatch& watch = relayWatch_[static_cast<int>(which)];
+    RelayHeard out;
+    out.listened = watch.armed;
+    out.heard = watch.heard;
+    out.afterMs = watch.afterMs;
+    return out;
+  }
+
+  void setClaimWayHome(const uint8_t* hashes, uint8_t hopCount, uint8_t hashSize) override {
+    if (hashes == nullptr || hashSize < 1 || hashSize > 3 || hopCount > 63) return;
+    if (static_cast<size_t>(hopCount) * hashSize > mm::kWayBackPathBytes) return;
+    homePath_.assign(hashes, hashes + static_cast<size_t>(hopCount) * hashSize);
+    homePathLen_ = static_cast<uint8_t>(((hashSize - 1) << 6) | hopCount);
+    homeFrom_ = mm::WayHome::Claim;
+  }
+
   // **The way back** (task p1.21-71), both halves of it: what this mesh sends, and what the
   // repeater behind it does with the packet.
   //
@@ -628,18 +775,43 @@ class FakeMesh : public mm::IMesh {
     const uint8_t hops = static_cast<uint8_t>(outPathLen_ & 63);
     WayBackTold told;
     told.atMs = platform_.millis();
-    told.hashSize = size;
     told.beforeSend = sends_.size();
-    for (uint8_t i = 0; i < hops; i++) {
-      for (uint8_t b = 0; b < size; b++) {
-        told.path.push_back(outPath_[static_cast<size_t>(hops - 1 - i) * size + b]);
+    // **Which of the three it names** (task p1.34-98), exactly as `AgentMesh::tellTheWayBack`
+    // chooses: a way home a flood proved or a claim named is told **as it is**, because it is
+    // already in the order a repeater sends along; a way home of one-byte hashes is kept as
+    // evidence and told by nothing (D-33); and with none of either the way out is read backwards,
+    // which is what this told before that task.
+    uint8_t toldLen = 0;
+    if (homeFrom_ != mm::WayHome::Reversed) {
+      const uint8_t homeSize = static_cast<uint8_t>((homePathLen_ >> 6) + 1);
+      if (homeSize < mm::kFloodPathHashSize) {
+        out.narrowHomeIgnored = true;
+      } else {
+        told.path = homePath_;
+        told.hashSize = homeSize;
+        toldLen = homePathLen_;
+        out.from = homeFrom_;
       }
     }
-    out.hops = hops;
+    if (out.from == mm::WayHome::Reversed) {
+      told.hashSize = size;
+      for (uint8_t i = 0; i < hops; i++) {
+        for (uint8_t b = 0; b < size; b++) {
+          told.path.push_back(outPath_[static_cast<size_t>(hops - 1 - i) * size + b]);
+        }
+      }
+      toldLen = outPathLen_;
+    }
+    told.from = out.from;
+    out.hops = static_cast<uint8_t>(toldLen & 63);
+    out.pathLen = toldLen;
+    for (size_t i = 0; i < told.path.size() && i < sizeof out.path; i++) out.path[i] = told.path[i];
+    // The hops to clear are the frame's own - this job's path - and not the ones it names.
     out.clearMs = static_cast<uint32_t>(hops) * wayBackClearMs_;
     out.how = WayBack::How::Told;
     counters_.tx++;
     frames_.push_back("wayback");
+    armRelay(mm::IMesh::AirSend::WayBack);
     if (lostWaysBack_ > 0) {
       lostWaysBack_--;  // the packet lost on the air: no out_path is written
     } else if (addressed()) {
@@ -650,7 +822,7 @@ class FakeMesh : public mm::IMesh {
         told.stored = true;
         client->hasOutPath = true;
         client->outPath = told.path;
-        client->outPathLen = outPathLen_;
+        client->outPathLen = out.pathLen;
       }
       // answer: way-back-dropped - no entry for this key, so nothing was decrypted
     }
@@ -721,8 +893,15 @@ class FakeMesh : public mm::IMesh {
     }
     forgotten_ = false;
 
-    // answer: login-ok
     std::vector<uint8_t> body;
+    if (legacyLoginReply_) {
+      // answer: login-ok-legacy
+      body.push_back('O');
+      body.push_back('K');
+      arm(response(body, senderTimestamp, /*repeaterStamps=*/true));
+      return how;
+    }
+    // answer: login-ok
     body.push_back(kRespServerLoginOk);
     body.push_back(0);  // the legacy keep-alive field
     body.push_back((client->permissions & mm::kPermRoleMask) == mm::kPermAdmin ? 1 : 0);
@@ -897,7 +1076,7 @@ class FakeMesh : public mm::IMesh {
 
   // getCurrentTimeUnique(): the time, or one above the last one handed out, so the series a
   // repeater sees from this key is strictly increasing across REQs and CLI lines alike
-  // (src/MeshCore.h:119-125 at 81dbae59). This is the **exit node's** series.
+  // (src/MeshCore.h:119-125 at a2921870). This is the **exit node's** series.
   uint32_t unique() {
     const uint32_t now = platform_.clock().hasTime() ? platform_.clock().now() : platform_.millis() / 1000u;
     if (now <= lastUnique_) return ++lastUnique_;
@@ -909,18 +1088,52 @@ class FakeMesh : public mm::IMesh {
     return lastRepeaterUnique_ = repeaterNow_;
   }
 
+  // The next answer of `theFirstHopRelays`, the last one repeating for ever (task p1.34-99).
+  Relay nextRelayAnswer() {
+    if (relayAnswers_.empty()) return Relay{false, 0};
+    const size_t i = relayNext_ < relayAnswers_.size() ? relayNext_ : relayAnswers_.size() - 1;
+    relayNext_++;
+    return relayAnswers_[i];
+  }
+
+  // Arm one slot for the packet about to go out. A send that floods or goes to a pair of no hops
+  // arms nothing: there is no hop to hear it.
+  //
+  // answer: relay-heard - on a board this is the hash of the packet being kept and a frame later
+  // hashing to it; here it is the test's own word for what the hop did, because this fake has no
+  // radio and hashes nothing. What makes the board's half sound is that the hash covers the
+  // payload and not the path, so the forwarded copy matches - and that is the citation above.
+  void armRelay(mm::IMesh::AirSend which) {
+    if (!listensForRelay_ || !havePath_ || (outPathLen_ & 63) == 0) return;
+    RelayWatch& watch = relayWatch_[static_cast<int>(which)];
+    watch = RelayWatch();
+    const Relay answer = nextRelayAnswer();
+    watch.armed = true;
+    watch.heard = answer.heard;
+    watch.afterMs = answer.afterMs;
+  }
+
   bool note(Send::Kind kind, uint32_t tag, bool alwaysFlood = false, bool alwaysDirect = false) {
     Send s;
     s.kind = kind;
     s.atMs = platform_.millis();
     s.direct = alwaysDirect || (!alwaysFlood && havePath_);
-    // What the mesh was last told, as this mesh's own scope allows it: `*` and "nothing at all"
-    // have no scope to carry, so every flood of theirs is unscoped.
-    s.scoped = !s.direct && floodScope_ != "*" && !floodScope_.empty() && nextMode_ == mm::FloodMode::Scoped;
+    // What the mesh was last told, as the scope of this send allows it: `*` and "nothing at all"
+    // have no scope to carry, so every flood of theirs is unscoped. The scope of **this** send is
+    // the region a job named for its one flood, when one did, and this mesh's own otherwise
+    // (task p1.29-86) - and the name is forgotten here, by the send that took it, sent or not,
+    // exactly as the board's mesh forgets it in `floodOut`.
+    const std::string scope = namedScope_.empty() ? floodScope_ : namedScope_;
+    namedScope_.clear();
+    s.scoped = !s.direct && scope != "*" && !scope.empty() && nextMode_ == mm::FloodMode::Scoped;
+    if (s.scoped) s.scope = scope;
     s.tag = tag;
     sends_.push_back(s);
     frames_.push_back(s.kindName());
     counters_.tx++;
+    // **What the air hears of this one** (task p1.34-99): the command's slot, which is the second
+    // of the two a job may hold - the way back before it took the first.
+    if (s.direct) armRelay(mm::IMesh::AirSend::Command);
     return s.direct;
   }
 
@@ -1019,8 +1232,13 @@ class FakeMesh : public mm::IMesh {
     if (plaintext.size() > kDatagramPlaintextMax) return p;
     pad(plaintext);
     char parsed[mm::kMaxCliReplyLen + 1] = {0};
-    if (!mm::parseCliReply(plaintext.data(), plaintext.size(), parsed, sizeof parsed)) return p;
+    uint32_t repeaterClock = 0;
+    if (!mm::parseCliReply(plaintext.data(), plaintext.size(), parsed, sizeof parsed, &repeaterClock)) return p;
     p.reply.kind = mm::MeshReply::Kind::Text;
+    // answer: cli-clock - a console reply's own four bytes are this repeater's clock, exactly as a
+    // login reply's are, and `AgentMesh::takeText` hands them through on `tag` (task p1.36-102).
+    // Nothing matches a text reply on them: the prefix the firmware reflects is what does that.
+    p.reply.tag = repeaterClock;
     std::memcpy(p.reply.text, parsed, std::strlen(parsed) + 1);
     p.has = true;
     return p;
@@ -1044,12 +1262,44 @@ class FakeMesh : public mm::IMesh {
     return client != nullptr && client->hasOutPath ? mm::ReplyRoute::Direct : mm::ReplyRoute::Flood;
   }
 
+  // **The hops a flooded reply came home by**, on the reply itself (task p1.34-99,
+  // `MeshReply::home`): a flooded packet arrives carrying its own path, appended one hop at a time
+  // in the order travelled. A direct reply has had each hop take itself off the front and names
+  // none, which is `homeLen` 0.
+  //
+  // Which hops: the ones a test named with `setFloodReplyCameHomeBy`, and otherwise this is the
+  // **symmetric** repeater and they are the way out reversed - the way out being the path this job
+  // holds, or the one a flooded reply is about to teach.
+  void noteReplyHome(mm::MeshReply& reply) const {
+    if (reply.route != mm::ReplyRoute::Flood) return;
+    std::vector<uint8_t> home;
+    uint8_t size = 0;
+    if (floodHomeSet_) {
+      home = floodHome_;
+      size = floodHomeSize_;
+    } else if (havePath_ && (outPathLen_ & 63) > 0) {
+      size = static_cast<uint8_t>((outPathLen_ >> 6) + 1);
+      for (size_t i = outPath_.size(); i >= size; i -= size) {
+        for (size_t b = 0; b < size; b++) home.push_back(outPath_[i - size + b]);
+      }
+    } else if (!returnPath_.empty() && returnPathSize_ > 0) {
+      size = returnPathSize_;
+      for (size_t i = returnPath_.size(); i >= size; i -= size) {
+        for (size_t b = 0; b < size; b++) home.push_back(returnPath_[i - size + b]);
+      }
+    }
+    if (home.empty() || size == 0 || home.size() > sizeof reply.home) return;
+    std::memcpy(reply.home, home.data(), home.size());
+    reply.homeLen = static_cast<uint8_t>(((size - 1) << 6) | (home.size() / size));
+  }
+
   void arm(Pending p) {
     if (!p.has) {
       pending_ = Pending();
       return;
     }
     p.reply.route = replyRouteNow(p.reply);
+    noteReplyHome(p.reply);
     // A way back the test has declared dead: the repeater sends the reply along it and it never
     // arrives, which from here is the same silence being off the air is.
     if (wayBackDead_ && p.reply.route == mm::ReplyRoute::Direct && p.reply.kind != mm::MeshReply::Kind::Trace) {
@@ -1169,7 +1419,17 @@ class FakeMesh : public mm::IMesh {
         std::snprintf(reply, sizeof reply, "OK - loaded %d regions", loadedRegions_);
         return reply;
       }
-      loadedRegions_++;
+      // Every other line is swallowed, whatever it says - which is the whole of the fault this
+      // mode is: `ver` sent to a repeater in it is read as a region name and answered with
+      // nothing. It is **stored** as a region only where `handleCommand` would store one: indented
+      // by 1 to 7 spaces, with a name after the indent. So the count the blank line answers is the
+      // map's and not every line that went into the silence (task p1.33-96).
+      const size_t indent = command.find_first_not_of(' ');
+      const unsigned char first = indent == std::string::npos ? 0u : static_cast<unsigned char>(command[indent]);
+      // `RegionMap::is_name_char` (src/helpers/RegionMap.cpp:52-55 at a2921870): a `-`, a `$`, a
+      // `#`, a digit, or any byte from `A` upwards.
+      const bool named = first == '-' || first == '$' || first == '#' || (first >= '0' && first <= '9') || first >= 'A';
+      if (indent >= 1 && indent < 8 && named) loadedRegions_++;
       return "";
     }
 
@@ -1371,6 +1631,21 @@ class FakeMesh : public mm::IMesh {
       outPathLen_ =
           static_cast<uint8_t>(((returnPathSize_ - 1) << 6) | (returnPath_.size() / returnPathSize_));
       havePath_ = true;
+      // answer: path-return-home - and the packet the path return arrived in carries the hops it
+      // came **home** by, which are the way out reversed only where the link is symmetric. Unset,
+      // this is that symmetric repeater; `setFloodReplyCameHomeBy` makes it the asymmetric one.
+      if (floodHomeSet_) {
+        homePath_ = floodHome_;
+        const size_t homeHops = floodHomeSize_ > 0 ? floodHome_.size() / floodHomeSize_ : 0;
+        homePathLen_ = static_cast<uint8_t>(((floodHomeSize_ > 0 ? floodHomeSize_ - 1 : 0) << 6) | homeHops);
+      } else {
+        homePath_.clear();
+        for (size_t i = returnPath_.size(); i >= returnPathSize_; i -= returnPathSize_) {
+          for (size_t b = 0; b < returnPathSize_; b++) homePath_.push_back(returnPath_[i - returnPathSize_ + b]);
+        }
+        homePathLen_ = outPathLen_;
+      }
+      homeFrom_ = mm::WayHome::Flood;
     }
     return true;
   }
@@ -1439,10 +1714,14 @@ class FakeMesh : public mm::IMesh {
   std::vector<uint8_t> telemetry_;
   std::vector<uint8_t> ownerInfo_;
   uint8_t firmwareVerLevel_ = kFirmwareVerLevel;
+  bool legacyLoginReply_ = false;
   std::string firmware_ = "v1.17.1 (Build: 27 Sep 2025)";
   std::string board_ = "Heltec";
   std::string regionListing_ = "* F\n dk F\n";
   std::string floodScope_;
+  // The region one flood was given (scopeTheNextFloodAs), until the send that takes it.
+  std::string namedScope_;
+  bool takesANamedFloodScope_ = true;
   uint8_t floodPathHashSize_ = 2;
   bool answersLocally_ = false;
   std::string doorKey_;  // the one repeater this mesh reaches without the air, if any
@@ -1504,6 +1783,29 @@ class FakeMesh : public mm::IMesh {
   bool havePath_ = false;
   std::vector<uint8_t> returnPath_;
   uint8_t returnPathSize_ = 2;
+  // **The way home** (task p1.34-98): what a flooded path return's own packet came home by, or
+  // what a claim named, in the order travelled. `floodHome_` is the test's own answer for the
+  // first of those, and unset the fake is a symmetric repeater.
+  std::vector<uint8_t> floodHome_;
+  uint8_t floodHomeSize_ = mm::kFloodPathHashSize;
+  bool floodHomeSet_ = false;
+  std::vector<uint8_t> homePath_;
+  uint8_t homePathLen_ = 0;
+  mm::WayHome homeFrom_ = mm::WayHome::Reversed;
+
+  // **The relay listener** (task p1.34-99): one slot per `IMesh::AirSend`, armed by a send that
+  // went out direct through a hop and cleared by `endJob`, exactly as `AgentMesh`'s are. `armed`
+  // false is a send nothing was watched for - a flood, a pair of no hops, and every send at all
+  // while `listensForRelay_` is off, which is the default.
+  struct RelayWatch {
+    bool armed = false;
+    bool heard = false;
+    uint32_t afterMs = 0;
+  };
+  RelayWatch relayWatch_[2];
+  bool listensForRelay_ = false;
+  std::vector<Relay> relayAnswers_;
+  size_t relayNext_ = 0;
   mm::MeshReply reply_;
   Pending pending_;
   // The replies that missed their own request's wait and are still on their way home.

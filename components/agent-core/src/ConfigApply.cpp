@@ -10,8 +10,38 @@
 namespace mm {
 
 const char kRegionLoadTerminator[] = " ";
+const char kRegionLoadLoadedPrefix[] = "OK - loaded ";
 const char kApplyDefaultExpect[] = "OK";
 const char kApplyReplySeparator[] = " | ";
+
+const char* regionLoadStateName(RegionLoadState s) {
+  switch (s) {
+    case RegionLoadState::Closed: return "closed";
+    case RegionLoadState::Unanswered: return "unanswered";
+    case RegionLoadState::None:
+    default: return "none";
+  }
+}
+
+// `OK - loaded 7 regions`: the prefix, then the count the repeater named. The count is read as far
+// as the digits go, so a firmware that words the rest of the line differently still says how many.
+bool regionLoadClosedBy(const char* reply, bool& hasCount, int& count) {
+  hasCount = false;
+  count = 0;
+  if (reply == nullptr) return false;
+  const size_t prefix = std::strlen(kRegionLoadLoadedPrefix);
+  if (std::strncmp(reply, kRegionLoadLoadedPrefix, prefix) != 0) return false;
+  const char* at = reply + prefix;
+  while (*at == ' ') at++;
+  int value = 0;
+  int digits = 0;
+  for (; *at >= '0' && *at <= '9' && digits < 6; at++, digits++) value = value * 10 + (*at - '0');
+  if (digits > 0) {
+    hasCount = true;
+    count = value;
+  }
+  return true;
+}
 
 namespace {
 
@@ -146,6 +176,7 @@ void ConfigApplyOutcome::clear() {
   commandCount = 0;
   for (int i = 0; i < kMaxApplyCommands; i++) commands[i] = ApplyCommandResult();
   reReadStopped = false;
+  regionLoad.clear();
 }
 
 int ConfigApplyOutcome::sent() const {
@@ -207,6 +238,58 @@ void appendReply(char* joined, size_t cap, const char* reply, bool& first) {
   first = false;
 }
 
+// **The line that ends a region load, until it is answered** (task p1.33-96): three tries at most,
+// each one a transaction with a sender timestamp of its own and each one past the lease, because
+// until the line arrives every console line that repeater hears is read as a region name. A try
+// that was not answered at all - and one this board could not build a packet for, which teaches
+// nothing either - is followed by the next; the first try that comes back ends it, and whether the
+// reply begins `OK - loaded` is the whole of the answer. What it came to is `said`, and the last
+// try's reply is left in `reply` for the caller to judge the entry by.
+//
+// **One line in the log**, whatever happened, because a job's log is 2 048 bytes and the evidence
+// of the rest of the apply is worth more than three sentences about one blank line. The reply's
+// own bytes are **not** in it: a console reply can be the echo of a `password` line, and no
+// reply's bytes are ever a log line's argument here (JobRunner's awaitCliReply holds the same
+// rule); the count the reply named is parsed and that is what the log says.
+ApplyExchange::Sent closeRegionLoad(ApplyExchange& x, const char* what, const char* line, RegionLoadReport& said,
+                                    char* reply, size_t cap) {
+  ApplyExchange::Sent sent = ApplyExchange::Sent::NoReply;
+  for (int attempt = 1; attempt <= kRegionLoadMaxTries; attempt++) {
+    ApplySend s;
+    s.what = what;
+    s.line = line;
+    s.timestamp = x.nextTimestamp();
+    s.awaitReply = true;
+    s.retry = false;
+    s.escape = true;
+    reply[0] = '\0';
+    sent = x.send(s, reply, cap);
+    if (sent != ApplyExchange::Sent::Answered) continue;
+    trimmed(reply);
+    bool hasCount = false;
+    int count = 0;
+    if (regionLoadClosedBy(reply, hasCount, count)) {
+      said.closed(attempt, hasCount, count);
+      if (hasCount) {
+        say(x, "a region load was open here and is now closed: answered at try %d, %d region(s) loaded "
+               "(task p1.33-96)",
+            attempt, count);
+      } else {
+        say(x, "a region load was open here and is now closed: answered at try %d (task p1.33-96)", attempt);
+      }
+      return sent;
+    }
+    said.none(attempt);
+    say(x, "no region load is open here: the line that ends one was answered at try %d (task p1.33-96)", attempt);
+    return sent;
+  }
+  said.unanswered();
+  say(x, "the line that ends a region load was sent %d times and answered none of them: this repeater reads every "
+         "console line as a region name, so nothing more is sent to its console (task p1.33-96)",
+      kRegionLoadMaxTries);
+  return sent;
+}
+
 }  // namespace
 
 ApplyRun runConfigApply(const ConfigApplyPlan& plan, ApplyExchange& x, ConfigApplyOutcome& out, ConfigSnapshot& reRead) {
@@ -215,6 +298,9 @@ ApplyRun runConfigApply(const ConfigApplyPlan& plan, ApplyExchange& x, ConfigApp
   out.commandCount = plan.commandCount;
   bool stopped = false;
   bool timedOut = false;
+  // Three tries of the closing line went unanswered: nothing more of this plan goes to that
+  // console, the re-read included, and the job ends `unreachable` (task p1.33-96).
+  bool consoleGone = false;
   char reply[kMaxCliReplyLen + 1];
   char joined[kMaxApplyReplyLen + 1];
   char what[kMaxApplyLineLen + kMaxConfigKeyLen + 48];
@@ -240,23 +326,30 @@ ApplyRun runConfigApply(const ConfigApplyPlan& plan, ApplyExchange& x, ConfigApp
       const char* line = lines.text(n);
       const char* expect = lines.expect(n);
       if (outcome != CommandOutcome::Ok) {
-        // The sequence has failed. Nothing more of it is sent - except a line that gets the
-        // repeater out of a mode an earlier one put it into, which is sent exactly once and
-        // whose answer changes nothing about the outcome.
+        // The sequence has failed. Nothing more of it is sent - except the line that gets the
+        // repeater out of a mode an earlier one put it into, which goes out until it is answered,
+        // three times at most (task p1.33-96), and whose answer changes nothing about the outcome
+        // of the entry but is what the result's `regionLoad` says.
         if (!lines.escape(n)) continue;
         std::snprintf(what, sizeof what, "leave the mode '%s' left open", entry.key);
-        ApplySend s;
-        s.what = what;
-        s.line = line;
-        s.timestamp = x.nextTimestamp();
-        s.awaitReply = expect != nullptr;
-        s.retry = false;
-        s.escape = true;
-        const ApplyExchange::Sent esc = x.send(s, reply, sizeof reply);
-        say(x, "%s: the sequence failed part-way; sent the line that ends it so the repeater takes commands again: %s", entry.key,
-            esc == ApplyExchange::Sent::Answered ? "sent" : esc == ApplyExchange::Sent::NoReply ? "no reply"
-                                                   : esc == ApplyExchange::Sent::NotSent   ? "not sent"
-                                                                                           : "the lease ran out");
+        if (expect == nullptr) {
+          // A mode-ending line the plan says the firmware answers with nothing: there is no reply
+          // to read, so it goes out once as it always did and says nothing about a region load.
+          ApplySend s;
+          s.what = what;
+          s.line = line;
+          s.timestamp = x.nextTimestamp();
+          s.awaitReply = false;
+          s.retry = false;
+          s.escape = true;
+          x.send(s, reply, sizeof reply);
+          break;
+        }
+        // **Here the member is news**, whatever it says, and there is no first-try exception: the
+        // load this closes is one this very job opened and the apply has already failed. One line
+        // in the log and not two: `what` is already in the line the send itself writes.
+        closeRegionLoad(x, what, line, out.regionLoad, reply, sizeof reply);
+        if (out.regionLoad.consoleIsGone()) consoleGone = true;
         break;
       }
 
@@ -288,10 +381,21 @@ ApplyRun runConfigApply(const ConfigApplyPlan& plan, ApplyExchange& x, ConfigApp
       }
 
       std::snprintf(what, sizeof what, "'%s'", line);
-      s.what = what;
-      s.timestamp = x.nextTimestamp();
-      s.awaitReply = true;
-      const ApplyExchange::Sent sent = x.send(s, reply, sizeof reply);
+      ApplyExchange::Sent sent;
+      if (lines.escape(n)) {
+        // The line that ends the load, sent until it is answered (task p1.33-96). An apply whose
+        // load ended `OK - loaded` at the **first** try says nothing about a region load: that is
+        // the sequence working, and nothing about it is news (the contract).
+        RegionLoadReport said;
+        sent = closeRegionLoad(x, what, line, said, reply, sizeof reply);
+        if (!(said.state == RegionLoadState::Closed && said.tries == 1)) out.regionLoad = said;
+        if (said.consoleIsGone()) consoleGone = true;
+      } else {
+        s.what = what;
+        s.timestamp = x.nextTimestamp();
+        s.awaitReply = true;
+        sent = x.send(s, reply, sizeof reply);
+      }
       switch (sent) {
         case ApplyExchange::Sent::Answered:
           trimmed(reply);
@@ -348,6 +452,13 @@ ApplyRun runConfigApply(const ConfigApplyPlan& plan, ApplyExchange& x, ConfigApp
   // would fail the same way and cost two transactions each doing so.
   int touched = 0;
   int read = 0;
+  if (consoleGone) {
+    // Not one `get` more: every line this repeater hears is read as a region name, and the server
+    // confirms nothing this read did not read (task p1.33-96).
+    say(x, "the re-read is not made at all: this repeater answered no line that ends a region load, so nothing more "
+           "is sent to its console");
+    out.reReadStopped = true;
+  }
   char command[kMaxConfigKeyLen + 8];
   char rawLine[kMaxConfigRawLen + 1];
   for (int i = 0; i < plan.commandCount && !out.reReadStopped; i++) {
@@ -425,6 +536,9 @@ ApplyRun runConfigApply(const ConfigApplyPlan& plan, ApplyExchange& x, ConfigApp
   // evidence, not this job's outcome); `failed` when any was refused, unanswered or never sent;
   // `timeout` when the lease ran out under it. A failed apply is never retried: the job has one
   // attempt, and a partial apply re-sent would be sets made twice.
+  // `unreachable` before anything else: a console that reads every line as a region name is the
+  // one thing that says what became of the rest of the plan (task p1.33-96).
+  if (consoleGone) return ApplyRun::Unreachable;
   if (timedOut) return ApplyRun::Timeout;
   return out.allOk() ? ApplyRun::Ok : ApplyRun::Failed;
 }

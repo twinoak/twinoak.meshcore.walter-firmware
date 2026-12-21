@@ -235,6 +235,190 @@ size_t writeHeartbeat(const Heartbeat& hb, char* out, size_t cap) {
     }
     w.endObject();
   }
+  // The settings, last (task p1.25-77): nothing at all for a consumer that gave the loop no
+  // settings provider, and then the heartbeat is byte for byte what it was. `revision` is always
+  // written - it is the record's non-nullable string - and `id` only while an ask is in hand,
+  // which is all the server hears about one before the result.
+  if (hb.settings != nullptr) {
+    const HeartbeatSettings& s = *hb.settings;
+    w.key("settings");
+    w.beginObject();
+    w.key("revision");
+    w.string(s.revision == nullptr ? "" : s.revision);
+    if (s.hasAsk) {
+      w.key("id");
+      w.integer(s.id);
+    }
+    w.endObject();
+  }
+  // The console, last of all (task p1.31-88): nothing at all for a consumer that gave the loop no
+  // console provider, and then the heartbeat is byte for byte what it was. `commands` is always
+  // written - it is the record's non-nullable list - so a provider with nothing to offer carries
+  // an empty array and not an absent member, which is what an empty `jobTypes` is too.
+  if (hb.console != nullptr) {
+    const HeartbeatConsole& c = *hb.console;
+    w.key("console");
+    w.beginObject();
+    w.key("commands");
+    w.beginArray();
+    for (int i = 0; i < c.commandCount && c.commands != nullptr; i++) {
+      w.comma();
+      w.string(c.commands[i] == nullptr ? "" : c.commands[i]);
+    }
+    w.endArray();
+    // And whether this build can have its log followed (task p1.31-89): written only when it
+    // can, because the contract's `log` is absent from any other board and a `false` would be
+    // a byte every board that cannot sends for ever.
+    if (c.log) {
+      w.key("log");
+      w.boolean(true);
+    }
+    w.endObject();
+  }
+  // **A job on the access list**, last of all (task p1.33-97): `true` or nothing at all, never
+  // `false` - one shape on the wire, and a heartbeat that says nothing is every heartbeat before
+  // this member existed. The server writes `login: none` in a claim to an exit node that says it
+  // and to no other.
+  if (hb.accessList) {
+    w.key("accessList");
+    w.boolean(true);
+  }
+  w.endObject();
+  return w.overflowed() ? 0 : w.length();
+}
+
+size_t writeSettingsReport(const SettingsReport& report, char* out, size_t cap) {
+  JsonWriter w(out, cap);
+  w.beginObject();
+  w.key("revision");
+  w.string(report.revision == nullptr ? "" : report.revision);
+  // Every key the consumer lets the server see, in its own order, and always written: the
+  // record's list is not nullable, so a consumer with nothing to report carries an empty array
+  // and not an absent member. Each key is written before the next is asked for, which is what
+  // lets a provider hand back pointers into one buffer of its own.
+  w.key("keys");
+  w.beginArray();
+  const int count = report.keys != nullptr ? report.keys->count() : 0;
+  for (int i = 0; i < count; i++) {
+    SettingDescription d;
+    if (!report.keys->at(i, d)) break;
+    w.comma();
+    w.beginObject();
+    w.key("key");
+    w.string(d.key == nullptr ? "" : d.key);
+    w.key("kind");
+    w.string(d.kind == nullptr ? "" : d.kind);
+    // Every member from here is optional and a null is left out entirely, as every null of these
+    // records is. Which of them a kind carries is the contract's business and not this writer's:
+    // a `secret` whose provider sets no `value` writes none, and one that sets a value writes it
+    // and is refused by the server for it.
+    if (d.value != nullptr) {
+      w.key("value");
+      w.string(d.value);
+    }
+    if (d.hasSet) {
+      w.key("set");
+      w.boolean(d.set);
+    }
+    if (d.fallback != nullptr) {
+      w.key("fallback");
+      w.string(d.fallback);
+    }
+    if (d.help != nullptr) {
+      w.key("help");
+      w.string(d.help);
+    }
+    if (d.hasMin) {
+      w.key("min");
+      w.number(d.min);
+    }
+    if (d.hasMax) {
+      w.key("max");
+      w.number(d.max);
+    }
+    if (d.hasMinLength) {
+      w.key("minLength");
+      w.integer(d.minLength);
+    }
+    if (d.hasMaxLength) {
+      w.key("maxLength");
+      w.integer(d.maxLength);
+    }
+    if (d.choices != nullptr && d.choiceCount > 0) {
+      w.key("choices");
+      w.beginArray();
+      for (int c = 0; c < d.choiceCount; c++) {
+        w.comma();
+        w.string(d.choices[c] == nullptr ? "" : d.choices[c]);
+      }
+      w.endArray();
+    }
+    w.endObject();
+  }
+  w.endArray();
+  w.endObject();
+  return w.overflowed() ? 0 : w.length();
+}
+
+size_t writeSettingsResult(const SettingsResult& result, char* out, size_t cap) {
+  JsonWriter w(out, cap);
+  w.beginObject();
+  w.key("outcome");
+  w.string(result.outcome == nullptr ? "" : result.outcome);
+  // A real `applied` carries the revision and neither the key nor the reason, and a real
+  // `refused` carries those two and no revision - but which is which is the consumer's to say:
+  // this writer leaves out whatever is null, as every null of these records is left out.
+  if (result.revision != nullptr) {
+    w.key("revision");
+    w.string(result.revision);
+  }
+  if (result.key != nullptr) {
+    w.key("key");
+    w.string(result.key);
+  }
+  if (result.reason != nullptr) {
+    w.key("reason");
+    w.string(result.reason);
+  }
+  w.endObject();
+  return w.overflowed() ? 0 : w.length();
+}
+
+size_t writeConsoleResult(const ConsoleResult& result, char* out, size_t cap) {
+  JsonWriter w(out, cap);
+  w.beginObject();
+  w.key("at");
+  writeTime(w, result.at);
+  // The output as the port would have printed it, through the one escaping rule this writer has:
+  // console output is lines, so `\r` and `\n` are the bytes that are escaped most, and anything a
+  // report could carry that is not well-formed UTF-8 becomes U+FFFD here rather than reaching a
+  // document System.Text.Json would refuse. Written by length, because output is not a C string.
+  w.key("output");
+  w.string(result.output, result.outputLen);
+  w.key("cut");
+  w.boolean(result.cut);
+  w.endObject();
+  return w.overflowed() ? 0 : w.length();
+}
+
+size_t writeConsoleLog(const ConsoleLog& log, char* out, size_t cap) {
+  JsonWriter w(out, cap);
+  w.beginObject();
+  w.key("at");
+  writeTime(w, log.at);
+  // The three numbers of the contract, every one of them written: a page reads a restart off
+  // `run`, puts the lines in order by `first` and draws the gap `lost` names.
+  w.key("run");
+  w.integer(static_cast<long long>(log.run));
+  w.key("first");
+  w.integer(static_cast<long long>(log.first));
+  w.key("lost");
+  w.integer(static_cast<long long>(log.lost));
+  // The lines as the port printed them, through the one escaping rule this writer has - a log
+  // line ends in CR LF, so `\r` and `\n` are the bytes it escapes most - and written by
+  // length, because a log is lines and not a C string.
+  w.key("text");
+  w.string(log.text, log.textLen);
   w.endObject();
   return w.overflowed() ? 0 : w.length();
 }

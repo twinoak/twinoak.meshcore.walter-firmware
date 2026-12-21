@@ -13,7 +13,7 @@
 //     and a reply the mesh ate is not evidence the command was not applied (§5a's lost reply,
 //     recorded as `no-reply` for the next config read to settle);
 //   - the sender timestamps of an apply and its re-read are **strictly increasing**:
-//     MyMesh::onPeerDataRecv at 81dbae59 (examples/simple_repeater/MyMesh.cpp:709-711) treats a
+//     MyMesh::onPeerDataRecv at a2921870 (examples/simple_repeater/MyMesh.cpp:842-844) treats a
 //     timestamp equal to the last one as a *retry* and runs nothing, so a sequence sent faster
 //     than one line a second - which a region load is, its lines expecting no reply - would be
 //     one command and a run of silently discarded ones;
@@ -23,8 +23,9 @@
 //     ` home is now …` and ` default scope is now …`, which do not start with `OK`;
 //   - the blank line that ends a load - one space, because StrHelper::isBlank takes a run of
 //     spaces and onPeerDataRecv reads a text as a CLI command only past its five-byte header -
-//     is sent even after the sequence has failed: until it arrives, every CLI command that
-//     repeater hears is read as a region (MyMesh::handleCommand, 1196-1230);
+//     is sent even after the sequence has failed, and since task p1.33-96 **until it is answered,
+//     three times at most**: until it arrives, every CLI command that repeater hears is read as a
+//     region (MyMesh::handleCommand, 1335-1367), which is what eighteen days of Ebeltoft were;
 //   - the result is ConfigApplyResult as MeshMaster.Contracts writes it, byte for byte
 //     (tests/fixtures/contracts/ConfigApplyResult.json).
 //
@@ -57,6 +58,89 @@ constexpr size_t kMaxApplyRefusalLen = 160;
 
 // The line that ends a region load, and the reason it is one space (RegionSyntax.Terminator).
 extern const char kRegionLoadTerminator[];
+
+// ------------------------------------------------- a region load is closed (task p1.33-96)
+//
+// **A repeater in region-load mode reads every console line as a region name and answers none**
+// (meshmaster.dk's task p4.64-294, whose words these are). One blank line - the terminator above,
+// one space - ends the mode and is answered `OK - loaded N regions`; outside the mode the firmware
+// answers that same line like any unknown command (`Unknown command`,
+// src/helpers/CommonCLI.cpp:444-445 at a2921870). So the line is safe to send at any time, and
+// **its answer says which it was**.
+//
+// Ebeltoft went into that mode on 29 November 2026 at 19:33 UTC, when a `config.apply` of its
+// regions ended *applied 0 of 1* and the blank line that ends a load was lost. Every console line
+// it heard in the eighteen days after that was read as a region name: 54 of 54 unanswered on
+// 9 December, 6 of 6 on 17 December, from this agent and from the MeshCore app alike.
+//
+// The line is sent **until it is answered, three times at most**, each try a transaction with a
+// sender timestamp of its own - a timestamp equal to the last one is a *retry* that
+// `MyMesh::onPeerDataRecv` runs nothing for and answers nothing to
+// (examples/simple_repeater/MyMesh.cpp:843 and 870-874) - and whatever the lease says, because a repeater
+// in the mode answers nothing at all until it arrives.
+//
+// This file sends it in the two places it always did: at the end of a `region load`, and when such
+// an apply fails part-way. `JobRunner` sends it before a job's first console line where the claim
+// said `closeRegionLoad`, and once after a console line went unanswered in a job the repeater had
+// answered.
+
+// How many times the closing line goes out before a job gives up on that console.
+constexpr int kRegionLoadMaxTries = 3;
+
+// What the one reply that says a load **was** open begins with (RegionSyntax.LoadedPrefix).
+extern const char kRegionLoadLoadedPrefix[];
+
+// The three words the result's `regionLoad.state` may carry, as the contract spells them.
+enum class RegionLoadState : uint8_t { Closed, None, Unanswered };
+const char* regionLoadStateName(RegionLoadState s);
+
+// **What the closing line came to**, which rides beside a result's outcome (API §3) rather than
+// inside a type's result record, because any job that sends a console line may have sent it.
+// `has` is false while no such line went out, which is every job that sends no console line and
+// every job of a repeater nothing is suspected of - and is also what an apply whose own load ended
+// `OK - loaded` at the **first** try reports, because that is the sequence working and nothing
+// about it is news.
+struct RegionLoadReport {
+  bool has = false;
+  RegionLoadState state = RegionLoadState::None;
+  int tries = 0;            // the try that was answered, or kRegionLoadMaxTries when none was
+  bool hasRegions = false;  // only ever beside `Closed`
+  int regions = 0;
+
+  void clear() { *this = RegionLoadReport(); }
+  void closed(int atTry, bool hasCount, int count) {
+    *this = RegionLoadReport();
+    has = true;
+    state = RegionLoadState::Closed;
+    tries = atTry;
+    hasRegions = hasCount;
+    regions = count;
+  }
+  void none(int atTry) {
+    *this = RegionLoadReport();
+    has = true;
+    state = RegionLoadState::None;
+    tries = atTry;
+  }
+  void unanswered() {
+    *this = RegionLoadReport();
+    has = true;
+    state = RegionLoadState::Unanswered;
+    tries = kRegionLoadMaxTries;
+  }
+
+  // A load **was** open: a line that had gone unanswered is sent once more, whatever kind it is -
+  // it was read as a region name and did not run.
+  bool wasOpen() const { return has && state == RegionLoadState::Closed; }
+  // Nothing more may be sent to this console, the restore line of an admin session included, and
+  // the job ends `unreachable`.
+  bool consoleIsGone() const { return has && state == RegionLoadState::Unanswered; }
+};
+
+// Whether a reply to the closing line says a load was open, and the count it named: `OK - loaded 7
+// regions` is true with 7, and `OK - loaded` with no number at all is true with no count. The
+// reply is read trimmed, as every reply of this library is.
+bool regionLoadClosedBy(const char* reply, bool& hasCount, int& count);
 
 // What a line expects when the plan does not say: the firmware's own confirmation.
 extern const char kApplyDefaultExpect[];
@@ -130,6 +214,9 @@ struct ConfigApplyOutcome {
   ApplyCommandResult commands[kMaxApplyCommands];
   // The re-read stopped before it reached every touched key (or `ver`).
   bool reReadStopped = false;
+  // **What the line that ends a region load came to** (task p1.33-96), for the job's result:
+  // absent for an apply that sent no such line and for one whose load ended at the first try.
+  RegionLoadReport regionLoad;
 
   void clear();
   int sent() const;
@@ -171,7 +258,10 @@ class ApplyExchange {
   virtual void log(const char* line) = 0;
 };
 
-enum class ApplyRun : uint8_t { Ok, Failed, Timeout };
+// `Unreachable` since task p1.33-96: three tries of the line that ends a region load went
+// unanswered, so every console line this repeater hears is read as a region name. Nothing more of
+// the plan is sent, the re-read included.
+enum class ApplyRun : uint8_t { Ok, Failed, Timeout, Unreachable };
 
 // The whole apply: the commands, then the re-read into `reRead` (values, raw lines, firmware).
 // Ok when every command was answered with what its lines expect; Failed when any was refused,

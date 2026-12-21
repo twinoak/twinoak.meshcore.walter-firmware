@@ -26,6 +26,33 @@ bool fillsTheReplyWindow(const char* command) {
 
 char hexDigit(uint8_t nibble) { return static_cast<char>(nibble < 10 ? '0' + nibble : 'a' + (nibble - 10)); }
 
+// The line is exactly this word, with nothing after it.
+bool isTheWord(const char* line, const char* word) { return std::strcmp(line, word) == 0; }
+
+// The line is this word and an argument after one space. `after` receives what follows the space.
+bool wordWithArgument(const char* line, const char* word, const char** after = nullptr) {
+  const size_t n = std::strlen(word);
+  if (std::strncmp(line, word, n) != 0 || line[n] != ' ') return false;
+  if (after != nullptr) *after = line + n + 1;
+  return true;
+}
+
+// `setperm <key> <level>`: whether the key is this board's own and the level is exactly 0. The key
+// is case-folded, as `cliSilenceIsTheAnswer` folds it, and is the whole of the first word.
+bool takesOurOwnKeyOff(const char* line, const char* ownKeyHex) {
+  if (ownKeyHex == nullptr || ownKeyHex[0] == '\0') return false;
+  const char* key = nullptr;
+  if (!wordWithArgument(line, "setperm", &key)) return false;
+  size_t i = 0;
+  for (; ownKeyHex[i] != '\0'; i++) {
+    if (fold(key[i]) != fold(ownKeyHex[i])) return false;
+  }
+  if (key[i] != ' ') return false;
+  const char* level = key + i + 1;
+  while (*level == ' ') level++;
+  return level[0] == '0' && level[1] == '\0';
+}
+
 }  // namespace
 
 bool cliReplyIsConfirmed(const char* reply, const char* expect) {
@@ -63,6 +90,56 @@ bool cliLineTakesPrefix(const char* command) {
   // the prefix already on it, which is two characters of command or more.
   if (std::strlen(command) + kCliPrefixLen <= 4) return false;
   return !fillsTheReplyWindow(command);
+}
+
+bool cliSilenceIsTheAnswer(const char* command, const char* ownKeyHex) {
+  if (command == nullptr) return false;
+  const char* line = command;
+  while (*line == ' ') line++;  // handleCommand skips the indent before it reads anything
+  // `reboot` is memcmp(command, "reboot", 6) there, so anything that begins with it reboots.
+  if (std::strncmp(line, "reboot", 6) == 0) return true;
+  // `region load` and nothing else of the region commands: `region save` answers OK, `region` and
+  // `region default` answer a listing, and `region put` answers OK.
+  if (std::strcmp(line, "region load") == 0) return true;
+  if (ownKeyHex == nullptr || ownKeyHex[0] == '\0') return false;
+  if (std::strncmp(line, "setperm ", 8) != 0) return false;
+  const char* key = line + 8;
+  size_t i = 0;
+  for (; ownKeyHex[i] != '\0'; i++) {
+    const char a = fold(key[i]);
+    const char b = fold(ownKeyHex[i]);
+    if (a != b) return false;
+  }
+  // The key is the whole of the first word: `setperm <key> <level>`.
+  return key[i] == ' ' || key[i] == '\0';
+}
+
+bool cliLineMayBeRepeated(const char* command, const char* ownKeyHex) {
+  if (command == nullptr) return false;
+  const char* line = command;
+  while (*line == ' ') line++;  // handleCommand skips the indent before it reads anything
+  // The reads, each of them a branch of `handleCommand` that writes a reply and touches nothing.
+  if (isTheWord(line, "ver") || isTheWord(line, "clock") || isTheWord(line, "neighbors") ||
+      isTheWord(line, "board")) {
+    return true;
+  }
+  if (isTheWord(line, "get") || wordWithArgument(line, "get")) return true;
+  // The region forms that only read: the whole map, one region, and the bare `home` and `default`.
+  if (isTheWord(line, "region") || wordWithArgument(line, "region get") || isTheWord(line, "region home") ||
+      isTheWord(line, "region default")) {
+    return true;
+  }
+  // The two adverts: a second one is the advert that was asked for, which the contract prices at
+  // one more advert and lets be repeated for it.
+  if (isTheWord(line, "advert") || isTheWord(line, "advert.zerohop")) return true;
+  // `time <secs>`: the clock ends where one send left it, whatever the second send is answered.
+  if (wordWithArgument(line, "time")) return true;
+  // `set <key> <value>`, except the one line that is this repeater's identity and no preference.
+  const char* key = nullptr;
+  if (wordWithArgument(line, "set", &key)) {
+    return !(isTheWord(key, "prv.key") || wordWithArgument(key, "prv.key"));
+  }
+  return takesOurOwnKeyOff(line, ownKeyHex);
 }
 
 const char* cliReplyBehindPrefix(const char* reply, const char* prefix) {

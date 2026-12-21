@@ -19,7 +19,7 @@ namespace {
 // hold this file's text, and these names are in it - so each is the scratch's member under its
 // old name, and nothing else in this file is a macro.
 #define g_jobs (scratch_.jobs)
-#define g_data (scratch_.data)
+#define g_data (scratch_.data())
 #define g_body (scratch_.body)
 #define g_log (scratch_.log)
 #define g_neighbours (scratch_.neighbours)
@@ -28,6 +28,9 @@ namespace {
 #define g_pathHops (scratch_.pathHops)
 #define g_pathPtrs (scratch_.pathPtrs)
 #define g_pathBytes (scratch_.pathBytes)
+#define g_homeHops (scratch_.homeHops)
+#define g_homePtrs (scratch_.homePtrs)
+#define g_wayBack (scratch_.wayBack)
 #define g_claimPath (scratch_.claimPath)
 #define g_roundTrip (scratch_.roundTrip)
 #define g_snapshot (scratch_.snapshot)
@@ -57,23 +60,80 @@ int hexValue(char c) {
 // The claim's path hops as bytes, and the hash size they are written at (the hop hashes are hex,
 // so their length says it). Returns the hop count, or 0 when the path cannot be read - which is
 // also a known path of zero hops, a direct neighbour; `job.hasPath` tells the two apart.
-uint8_t pathToBytes(const ClaimedJob& job, uint8_t* out, size_t cap, uint8_t& hashSize) {
+uint8_t hopsToBytes(const char hops[][kMaxHopHexLen + 1], int count, uint8_t* out, size_t cap, uint8_t& hashSize) {
   hashSize = 0;
-  if (!job.hasPath || job.pathCount <= 0) return 0;
-  const size_t width = std::strlen(job.pathHops[0]);
+  if (count <= 0) return 0;
+  const size_t width = std::strlen(hops[0]);
   if (width == 0 || width % 2 != 0 || width > 6) return 0;
   hashSize = static_cast<uint8_t>(width / 2);
   size_t n = 0;
-  for (int i = 0; i < job.pathCount; i++) {
-    if (std::strlen(job.pathHops[i]) != width || n + hashSize > cap) return 0;
+  for (int i = 0; i < count; i++) {
+    if (std::strlen(hops[i]) != width || n + hashSize > cap) return 0;
     for (size_t b = 0; b < hashSize; b++) {
-      const int hi = hexValue(job.pathHops[i][b * 2]);
-      const int lo = hexValue(job.pathHops[i][b * 2 + 1]);
+      const int hi = hexValue(hops[i][b * 2]);
+      const int lo = hexValue(hops[i][b * 2 + 1]);
       if (hi < 0 || lo < 0) return 0;
       out[n++] = static_cast<uint8_t>((hi << 4) | lo);
     }
   }
-  return static_cast<uint8_t>(job.pathCount);
+  return static_cast<uint8_t>(count);
+}
+
+uint8_t pathToBytes(const ClaimedJob& job, uint8_t* out, size_t cap, uint8_t& hashSize) {
+  hashSize = 0;
+  if (!job.hasPath || job.pathCount <= 0) return 0;
+  return hopsToBytes(job.pathHops, job.pathCount, out, cap, hashSize);
+}
+
+// **The way home a claim named** (task p1.34-98), as bytes: `path.home`, in the order travelled.
+// 0 with `hashSize` 0 is a claim that named none this firmware can read, and a claim that named
+// an **empty** list is 0 with `job.hasPathHome` true - the way home of no hops, which a repeater
+// stores as *direct*.
+uint8_t homeToBytes(const ClaimedJob& job, uint8_t* out, size_t cap, uint8_t& hashSize) {
+  hashSize = 0;
+  if (!job.hasPathHome || job.pathHomeCount <= 0) return 0;
+  return hopsToBytes(job.pathHomeHops, job.pathHomeCount, out, cap, hashSize);
+}
+
+// **The hops of a path, as a job's log names them** (task p1.34-99): `lead` and then the hashes as
+// hex with a `/` between, in the order travelled - `direct via 89b8/6933`, ` way back 89b8/6933`.
+// Lowercase, because every hop this firmware prints anywhere is lowercase hex and so is every hop
+// of `pathUsed` and `path.home` on the wire.
+//
+// **A path of no hops appends nothing at all**, `lead` included: a pair with no repeater between
+// has no hop to name, and `direct` is the whole of what there is to say about it - which is what
+// every job's log said before this task and what a reader of an old one still reads. Nothing is
+// written past `cap`, and a hop that would not fit stops the list where it is rather than being
+// cut in half.
+void appendHops(char* out, size_t cap, const char* lead, const char hops[][8], int count) {
+  if (out == nullptr || cap == 0 || count <= 0) return;
+  size_t n = std::strlen(out);
+  const size_t leadLen = std::strlen(lead);
+  if (n + leadLen + 1 >= cap) return;
+  std::memcpy(out + n, lead, leadLen);
+  n += leadLen;
+  out[n] = '\0';
+  for (int i = 0; i < count; i++) {
+    const size_t len = std::strlen(hops[i]);
+    if (n + len + (i > 0 ? 1u : 0u) + 1 > cap) return;
+    if (i > 0) out[n++] = '/';
+    std::memcpy(out + n, hops[i], len);
+    n += len;
+    out[n] = '\0';
+  }
+}
+
+// The same, over a path held as MeshCore's own bytes: the encoded `path_len` byte - six bits of
+// hop count, two of hop width - and the hashes behind it. This is the shape a way back told and a
+// reply's own path are kept in (`IMesh::WayBack::path`, `MeshReply::home`).
+void appendPathBytes(char* out, size_t cap, const char* lead, const uint8_t* path, uint8_t pathLen) {
+  const int size = (pathLen >> 6) + 1;
+  int count = pathLen & 63;
+  if (path == nullptr || count <= 0) return;
+  if (count > kMaxClaimPathHops) count = kMaxClaimPathHops;
+  char hops[kMaxClaimPathHops][8];
+  for (int i = 0; i < count; i++) toHexLower(&path[static_cast<size_t>(i) * size], static_cast<size_t>(size), hops[i]);
+  appendHops(out, cap, lead, hops, count);
 }
 
 bool startsWithOk(const char* text) { return text != nullptr && text[0] == 'O' && text[1] == 'K'; }
@@ -183,7 +243,7 @@ bool JobRunner::Context::sentTag(uint32_t tag) const {
 //
 // A request goes out direct along the path the server holds. A repeater answers a direct request
 // along the `out_path` it has stored for that client and **floods** the reply when it has none
-// (examples/simple_repeater/MyMesh.cpp at 81dbae59: a login's reply 596-619 through
+// (examples/simple_repeater/MyMesh.cpp at a2921870: a login's reply 596-619 through
 // `mesh::chooseReplyRoute`, a request's 684-697, a console reply 744-756), and it stores one only
 // from a PATH packet the client sends it (`onPeerPathRecv`, 766-782). This firmware sent none, and
 // with a path from the server nothing of ours is flooded for the repeater to answer with a path
@@ -223,9 +283,44 @@ void JobRunner::tellTheWayBack(Context& ctx, const char* what) {
     return;
   }
   ctx.waysBackTold++;
-  // One line, with the reason in it: the job's log is 1 024 bytes and a second sentence costs a
-  // job its earliest evidence (JobLog, and task p1.10-47's own note about this).
-  g_log.add("way back%s: %u hop(s), %lu ms to clear", why, static_cast<unsigned>(told.hops),
+  // **What the result says this job told** (task p1.34-99): the path exactly as it went out and
+  // which of the three it was, kept over the one the telling before it wrote - the last way back
+  // told is the one the repeater holds, and that is what `pathHome` reports.
+  ctx.hasWayBackTold = true;
+  ctx.wayBackToldFrom = told.from;
+  ctx.wayBackToldLen = told.pathLen;
+  std::memcpy(ctx.wayBackToldPath, told.path, sizeof ctx.wayBackToldPath);
+  // The relay of the *previous* way back, if one is still owed an answer: the mesh holds two
+  // sends and a second way back takes the first one's slot (task p1.34-99).
+  noteWayBackAir(ctx);
+  ctx.wayBackAirPending = true;
+  // **Remembered, by key and by path** (task p1.33-97): a job that makes no login has no login to
+  // tell one before, so what owes one is this table - and a packet that left here is what writes
+  // a row. The repeater keeps the path in flash with the entry, so nothing of this has to be told
+  // twice while this exit node is up.
+  if (ctx.job != nullptr) {
+    // **The row holds what really went out** (task p1.34-98), which the mesh hands back: the way
+    // out reversed, the own path of a flooded reply of this job, or the claim's `path.home`. So
+    // the question the row answers is *has this repeater been told this way back*, and a claim
+    // whose `home` changes is told again where one whose `home` is the same is not.
+    waysBack_.note(ctx.job->repeaterKey, told.path, told.pathLen, true);
+  }
+  // One line, with the reason in it: the job's log is bounded and a second sentence costs a job
+  // its earliest evidence (JobLog, and task p1.10-47's own note about this).
+  //
+  // **The hops by name since task p1.34-99**: `way back 89b8/6933 (flood), 1435 ms to clear`. A
+  // count of hops said nothing about *which* repeaters were asked to carry a reply home, which is
+  // the whole question job 83257 of 17 December could not be read for - so the count is gone and
+  // the hops themselves are here, which is strictly more than the count ever was. A way back of no
+  // hops - the empty path of a direct pair - has none to name and says so. The word in the
+  // parentheses is `wayHomeName`'s, which is the very word the result's `pathHomeFrom` carries, so
+  // the log and the result say the same thing in the same language.
+  char hops[96] = {0};
+  appendPathBytes(hops, sizeof hops, "", told.path, told.pathLen);
+  g_log.add("way back%s %s (%s%s), %lu ms to clear", why, hops[0] != '\0' ? hops : "no hops",
+            wayHomeName(told.from),
+            told.narrowHomeIgnored ? "; the way home is 1 byte a hop, so the way out reversed went instead (D-33)"
+                                   : "",
             static_cast<unsigned long>(told.clearMs));
   // The hops have to be clear before the send that follows it, or the two race each other at the
   // first repeater. The figure is the mesh's own, from the packet's airtime and the delay a hop
@@ -238,10 +333,65 @@ void JobRunner::tellTheWayBackIfOwed(Context& ctx, const char* what) {
   tellTheWayBack(ctx, what);
 }
 
+// ------------------------------------- what the air heard of a send (task p1.34-99)
+//
+// **An exit node hears its own first hop relay a packet**, because that hop's radio is the one it
+// is in earshot of. `IMesh::relayHeard` is the mesh's answer about one send - whether its hash was
+// held at all, whether a frame carrying it came back, and how long after - and the window is this
+// file's: the wait the send was given, or `kWayBackRelayWindowMs` for a way back, which awaits
+// nothing.
+//
+// It is **evidence and nothing else**. Nothing here waits, retries or fails on it, and a mesh that
+// says `listened` false - a flood, a pair of no hops, a host's mesh, the Walter's link - moves no
+// count and adds no word to the log, so such a job reads exactly as it did before this task.
+
+void JobRunner::noteAir(Context& ctx, IMesh::AirSend which, uint32_t windowMs, bool answered, char* shape,
+                        size_t cap) {
+  const IMesh::RelayHeard heard = mesh_->relayHeard(which);
+  if (!heard.listened) return;
+  const bool inTime = heard.heard && heard.afterMs <= windowMs;
+  ctx.air.sent++;
+  ctx.air.asked++;
+  if (answered) ctx.air.answered++;
+  if (inTime) ctx.air.relayHeard++;
+  // The clause the job's log carries, inside the same parentheses as the hops: `(direct via 6933,
+  // relayed)` or `(direct via 6933, relay not heard)`.
+  if (shape == nullptr) return;
+  const size_t n = std::strlen(shape);
+  const char* clause = inTime ? ", relayed" : ", relay not heard";
+  if (n + std::strlen(clause) + 1 > cap) return;
+  std::snprintf(shape + n, cap - n, "%s", clause);
+}
+
+void JobRunner::noteWayBackAir(Context& ctx) {
+  if (!ctx.wayBackAirPending) return;
+  ctx.wayBackAirPending = false;
+  const IMesh::RelayHeard heard = mesh_->relayHeard(IMesh::AirSend::WayBack);
+  if (!heard.listened) return;
+  // A way back is a packet sent direct through a hop, so it counts in `sent`; it is **not** one of
+  // `asked`, because nothing answers a way back and nothing waits for one (IMesh::tellTheWayBack).
+  ctx.air.sent++;
+  if (heard.heard && heard.afterMs <= kWayBackRelayWindowMs) ctx.air.relayHeard++;
+}
+
 void JobRunner::noteReplyRoute(Context& ctx, const char* shape, char* how, size_t cap) {
   const ReplyRoute route = mesh_->reply().route;
   std::snprintf(how, cap, "%s, reply %s", shape, replyRouteName(route));
+  // **And the hops it came home through** (task p1.34-99): `reply flooded via 89b8/6933`. A
+  // flooded reply arrives with the hops that forwarded it on its own path, appended one at a time
+  // in the order travelled; a direct one has had each hop take itself off the front and names
+  // none, so only a flood has anything to add here. The hops are evidence for a reader of the
+  // job's page: they are the way this reply really came home, beside the way the request went out
+  // which the same line already says. What a way back is told along is still `wayHome()`'s and
+  // task p1.34-98's - this names a path and tells nobody about it.
+  appendPathBytes(how, cap, " via ", mesh_->reply().home, mesh_->reply().homeLen);
   if (route != ReplyRoute::Flood) return;
+  // **And this repeater holds no way back of ours after all** (task p1.33-97): a repeater answers
+  // a direct request along the `out_path` it holds and floods when it holds none, so a flooded
+  // reply unsays what the table believed - the packet was lost, or the entry was not there when it
+  // arrived. The row goes, so the **next** job to this repeater owes one too, and not only the
+  // next send of this one.
+  if (ctx.job != nullptr) waysBack_.forget(ctx.job->repeaterKey);
   // Nothing to tell a way back along, and nothing to tell: a flooded send whose reply taught no
   // path leaves this job with no hops to name.
   if (!mesh_->hasPath()) return;
@@ -271,7 +421,7 @@ void JobRunner::noteReplyRoute(Context& ctx, const char* shape, char* how, size_
 //
 // A login reply starts with the **repeater's** clock and carries no tag of ours: `handleLoginReq`
 // writes `getCurrentTimeUnique()` into the four bytes `handleRequest` reflects the sender's
-// timestamp into (examples/simple_repeater/MyMesh.cpp at 81dbae59, lines 133-135 against 214). So
+// timestamp into (examples/simple_repeater/MyMesh.cpp at a2921870, lines 133-135 against 214). So
 // a login is awaited with tag 0 - *the next response from this peer* - and until this task
 // whatever came next was taken as the login's answer. On a job whose request had just timed out,
 // what comes next is that **request's late reply**. meshmaster.dk, 12 November 2026: every one of
@@ -306,7 +456,7 @@ void JobRunner::noteReplyRoute(Context& ctx, const char* shape, char* how, size_
 // has to hold with one that hands every response through. Nothing is lost by dropping these,
 // because **nothing of MeshCore at the pin refuses a login**: `handleLoginReq` answers
 // RESP_SERVER_LOGIN_OK or `return 0`, and so do `simple_room_server` and `simple_sensor`. The
-// companion's `PUSH_CODE_LOGIN_FAIL` (examples/companion_radio/MyMesh.cpp:716-721) is emitted for
+// companion's `PUSH_CODE_LOGIN_FAIL` (examples/companion_radio/MyMesh.cpp:703-708) is emitted for
 // exactly the response this drops - which is the .NET agent's half of the same bug.
 bool JobRunner::awaitLoginReply(const ClaimedJob& job, Context& ctx, const char* what, LoginReply& out) {
   // A bound on the drops of one wait, not on the wait itself: eight late replies while one login
@@ -323,6 +473,11 @@ bool JobRunner::awaitLoginReply(const ClaimedJob& job, Context& ctx, const char*
       // This reply, and nothing else that arrived in this wait, is the login's: so these four
       // bytes, and no others, are the repeater's own clock (meshmaster.dk's task p4.37-210).
       noteRepeaterClock(job, ctx, what, reply.tag);
+      // **This repeater has answered something of this job's**, at whatever tier the login was
+      // answered: it is what makes a silence to a console line afterwards worth the line that ends
+      // a region load, rather than three transactions into the silence of a board off the air
+      // (task p1.33-96).
+      ctx.heardFromTheRepeater = true;
       return true;
     }
     if (ours) {
@@ -362,7 +517,7 @@ bool JobRunner::awaitLoginReply(const ClaimedJob& job, Context& ctx, const char*
 // A job that made no login of its own - a reused session, a `trace`, a job nothing was sent for -
 // never reaches here, which is the third absence and needs no test of its own.
 // **It says nothing in the job's log**, which is the one decision here that is not the spec's.
-// That log is 1 024 bytes and whole entries fall off the front of it when it fills (JobLog), and
+// That log is 2 048 bytes and whole entries fall off the front of it when it fills (JobLog), and
 // a long job - a 34-line `config.read`, an `acl.set` confirmed by a blank login - spends the
 // whole of it on what it did. A line per answered login would push that evidence out to say
 // again what the result already carries as two numbers, which is the one place the server reads
@@ -425,13 +580,19 @@ JobRunner::LoginResult JobRunner::loginOnce(const ClaimedJob& job, Context& ctx,
     g_log.add("%s: the packet could not be built", what);
     return LoginResult::Failed;
   }
-  char shape[48];
+  char shape[96];
   describeSend(sent, mode, shape, sizeof shape);
   // Only a login reply ends this wait (task p1.10-47, awaitLoginReply above): a late reply to
   // something else is dropped and the wait goes on, so what comes back here is a login reply or
   // the silence that is all a login can be refused with.
   LoginReply login;
-  if (!awaitLoginReply(job, ctx, what, login)) {
+  const bool answered = awaitLoginReply(job, ctx, what, login);
+  // **What the air heard of this login and of the way back before it** (task p1.34-99), now that
+  // the wait that is their window has ended. It appends the relay's own word to `shape`, so both
+  // lines below carry it.
+  noteAir(ctx, IMesh::AirSend::Command, loginWaitMs(job), answered, shape, sizeof shape);
+  noteWayBackAir(ctx);
+  if (!answered) {
     // Stock firmware answers a login it will not take with **silence** (`handleLoginReq`
     // returns 0): a key its ACL does not hold on a blank login, a password that is neither of
     // its two on a password login. It cannot be told from a repeater that is off the air.
@@ -439,7 +600,7 @@ JobRunner::LoginResult JobRunner::loginOnce(const ClaimedJob& job, Context& ctx,
     return LoginResult::NoReply;
   }
   // How the reply came home, beside how the request went out (task p1.21-71).
-  char came[80];
+  char came[160];
   noteReplyRoute(ctx, shape, came, sizeof came);
   flood_.answered();
   if (!ctx.hasRtt) {
@@ -561,6 +722,82 @@ class JobRunner::LoginOnTheAir : public LoginExchange {
 Outcome JobRunner::ensureSession(const ClaimedJob& job, Context& ctx) {
   if (job.credentialClass == CredentialClass::None) return Outcome::Ok;  // a trace asks nobody
 
+  // **A job on the access list logs in to nobody** (task p1.33-97; meshmaster.dk's task
+  // p4.64-296). A repeater answers a status, a telemetry or a neighbour request from **any** key
+  // its access list holds with no login at all, and runs a console line for a key at **admin**
+  // with none (`handleRequest` and `onPeerDataRecv`, examples/simple_repeater/MyMesh.cpp at
+  // a2921870): so for a pair whose granted level meets the job's need the login every probe used
+  // to pay was airtime for nothing. The server says the word, to an exit node whose heartbeat
+  // says `accessList` and to no other; this is where it is obeyed.
+  //
+  // No session is opened and **none is reused**: a session this job did not make would make the
+  // result's `login: none` a lie, and the cache is where the next job that does log in looks.
+  // `ctx.hasSession` stays false, which is what keeps the retry's re-login out of `exchange` and
+  // the restore out of `restoreAcl` - nothing was raised, so nothing is put back.
+  if (job.loginNone) {
+    // Set before the level is weighed, because it is true either way: **no login was made**. A
+    // claim refused here carries `login: none` into its result for exactly that reason - the
+    // server may not read the missing `loggedInAs` of such a result as a login that fell short,
+    // and the one word that says so is this one (meshmaster.dk's `AccessListJobs`).
+    ctx.noLogin = true;
+    if (!entryMeetsTheNeed(job, publicKey_)) {
+      // The server said a word this pair cannot keep: nothing goes on the air, and `ctx.stage`
+      // stays `None` so the result names no step it failed at.
+      g_log.add("the claim says this job logs in to nobody, but a '%s' needs level %u on the repeater's access list "
+                "and this claim carries %d%s: nothing is sent (task p1.33-97)",
+                job.type, static_cast<unsigned>(levelNeededOnTheEntry(job.type)),
+                job.hasAclLevel ? job.aclLevel : -1,
+                // The one type whose payload is part of the question (task p1.36-102): of the
+                // `setperm` lines only the removal of this exit node's own key may go with no
+                // login, because only that one runs nothing when it is sent a second time.
+                std::strcmp(job.type, "acl.set") == 0
+                    ? ", and of the setperm lines only the removal of this exit node's own key may be sent with none"
+                    : "");
+      LOG_W("jobs: job %lld %s: the claim says login none at a level below what the type needs; nothing was sent",
+            job.id, job.type);
+      return Outcome::Unauthorized;
+    }
+    ctx.noLogin = true;
+    // The level the entry is granted at, which is what a console line is judged against here:
+    // `adminSession` asks for admin and the claim has just said the access list holds this key
+    // there. No session is stored for it - `hasSession` is what says a login was made.
+    ctx.sessionRole = static_cast<uint8_t>(job.aclLevel & kPermRoleMask);
+    // **And the repeater's firmware level, where the claim says it** (task p1.36-103;
+    // meshmaster.dk's task p4.66-301). `ctx.firmwareLevel` is otherwise filled from this job's own
+    // login reply, which a `none` job has not got - so its console lines went bare, unprotected on
+    // exactly the paths such a claim is written for. The claim carries the level the repeater's
+    // last answered login told the server, and a job that makes no login takes it **for what a
+    // login would have told it**; `nextCliPrefix` weighs it exactly as it weighs a login's.
+    //
+    // Only here, and so only for a job that makes no login: a job that logs in takes its own
+    // login's answer, which is the level of the firmware *now*.
+    if (job.hasFirmwareLevel) {
+      ctx.hasFirmwareLevel = true;
+      ctx.firmwareLevel = job.firmwareLevel;
+    }
+    // **The way back, when it is owed** (task p1.33-97): before the first send to this repeater
+    // along this path since this exit node started. A login is no longer there to hang it on, and
+    // a reply the repeater cannot address is flooded by every repeater that hears it.
+    //
+    // **And after three jobs in a row to this repeater in which nothing was heard** (task
+    // p1.36-102). A repeater that restarts answers along the path it last wrote to flash and
+    // nothing else would tell this board: the entry comes back from `ClientACL::load` with its
+    // `out_path`, so this table's belief stays true-looking while every send goes into a silence.
+    // Three jobs is the evidence: two silent jobs in a row are 73 in 100 on Brædstrup's path and
+    // say nothing, three are 64 in 100 and are still the cheapest thing left to try.
+    if (!waysBack_.holds(job.repeaterKey, g_wayBack, ctx.wayBackLen, ctx.hasWayBack)) {
+      ctx.wayBackOwed = true;
+      ctx.wayBackWhy = " (the first send to this repeater along this path)";
+    } else if (waysBack_.owedAfterSilentJobs(job.repeaterKey)) {
+      ctx.wayBackOwed = true;
+      ctx.wayBackWhy = " again (three jobs in a row to this repeater heard nothing)";
+    }
+    g_log.add("no login (%s %s, on the access list): the repeater answers this job's own packet, so it is the first "
+              "thing on the air (task p1.33-97)",
+              credentialClassName(job.credentialClass), permissionName(ctx.sessionRole));
+    return Outcome::Ok;
+  }
+
   // From here the job is at its login, whichever way it gets one: a failure before anything is
   // requested is a failure at the login, and the result says so (task p1.7-28). A session reused
   // counts - a login was answered, earlier, and that is what this job stands on.
@@ -576,9 +813,18 @@ Outcome JobRunner::ensureSession(const ClaimedJob& job, Context& ctx) {
     // holds was told from the path the session was opened along; this claim names another, so a
     // reply along the old one would come back by hops this job is not using. It is told again
     // before the job's first send, and nothing is told when the path is the one it was.
-    if (!live->samePathAs(g_claimPath, ctx.claimPathLen, ctx.hasClaimPath)) {
+    const bool pathMoved = !live->samePathAs(g_claimPath, ctx.claimPathLen, ctx.hasClaimPath);
+    // **And a claim whose way home moved** (task p1.34-98). The path is what the session was
+    // opened along; `path.home` is what the repeater was told to answer **back** along, and a
+    // claim that names another one owes a telling of its own. The question goes to the table of
+    // ways back told, which holds what really went out - and it is asked **only** of a claim that
+    // names a way home at all, so a claim of today's shape reads exactly as it read before this
+    // task.
+    const bool homeMoved =
+        job.hasPathHome && !waysBack_.holds(job.repeaterKey, g_wayBack, ctx.wayBackLen, ctx.hasWayBack);
+    if (pathMoved || homeMoved) {
       ctx.wayBackOwed = true;
-      ctx.wayBackWhy = " again (the claim's path changed)";
+      ctx.wayBackWhy = pathMoved ? " again (the claim's path changed)" : " again (the claim's way home changed)";
     }
     return Outcome::Ok;
   }
@@ -596,6 +842,14 @@ Outcome JobRunner::ensureSession(const ClaimedJob& job, Context& ctx) {
   // counts moves when it ends (agent/FloodScope.h).
   const FloodTransaction transaction(flood_);
   const LoginVerdict verdict = loginSequence(exchange, probes);
+  // **The blank login at admin, answered below admin** (task p1.33-97): the server left this
+  // claim no password because the access list grants this key admin, so the answer is the
+  // entry's own level - and a level below admin says the grant is gone or demoted. That is what
+  // `loggedInAs` carries, exactly as the `afterSilence` login's answer does; the data the result
+  // already carries says the same thing in its own words.
+  if (verdict.outcome == Outcome::Unauthorized && ctx.grantedBelowClass && blankLoginAtAdmin(job)) {
+    ctx.loggedInAs = permissionName(ctx.grantedRole);
+  }
   if (verdict.silentAfterReachable) {
     ctx.silentAfterReachable = true;
     LOG_W("jobs: job %lld: the repeater answered a blank login at %s and then said nothing to the new candidate; "
@@ -620,14 +874,17 @@ bool JobRunner::probeReachable(const ClaimedJob& job, Context& ctx) {
     g_log.add("reachability probe (blank login): the packet could not be built");
     return false;
   }
-  char how[48];
+  char how[96];
   describeSend(sent, mode, how, sizeof how);
   // The same rule as every other login of this file (task p1.10-47): a response that is not a
   // login reply is dropped and the wait goes on, so this probe is answered or silent and never
   // *refused* - the word would have made a late reply to something else into evidence about a
   // password, which is the reading task p4.7-95's silence-after-a-reachable-probe stands on.
   LoginReply login;
-  if (!awaitLoginReply(job, ctx, "reachability probe (blank login)", login)) {
+  const bool heard = awaitLoginReply(job, ctx, "reachability probe (blank login)", login);
+  noteAir(ctx, IMesh::AirSend::Command, loginWaitMs(job), heard, how, sizeof how);
+  noteWayBackAir(ctx);
+  if (!heard) {
     g_log.add("reachability probe (blank login): no reply (%s)", how);
     g_log.add("the blank login was not answered either: nothing is known about the password - the repeater is off "
               "the air, or it has a guest password set and no entry for this exit node's key (task p4.7-95)");
@@ -640,7 +897,7 @@ bool JobRunner::probeReachable(const ClaimedJob& job, Context& ctx) {
   const uint8_t permissions = login.hasAclPermissions ? login.aclPermissions : login.role();
   ctx.probeAnsweredRole = static_cast<uint8_t>(permissions & kPermRoleMask);
   const char* tier = permissionName(ctx.probeAnsweredRole);
-  char came[80];
+  char came[160];
   noteReplyRoute(ctx, how, came, sizeof came);
   g_log.add("reachability probe (blank login): answered at %s%s (%s)", tier, login.legacy ? " (a legacy reply)" : "",
             came);
@@ -651,12 +908,28 @@ bool JobRunner::probeReachable(const ClaimedJob& job, Context& ctx) {
   return true;
 }
 
+// ------------------------- whether a console line may go out again (task p1.36-102)
+//
+// A job that logs in keeps the rule its caller gave it. A job that logs in to **nobody** asks the
+// contract's own table instead (agent/CliReplies.h), and `exchange` below then sends the line
+// `kNoLoginMaxTries` times: there is no login whose answer could say what a silence was, so the
+// one packet worth paying for is the same packet again.
+bool JobRunner::mayBeSentAgain(const Context& ctx, const char* command, bool whenLoggedIn) const {
+  if (!ctx.noLogin) return whenLoggedIn;
+  return cliLineMayBeRepeated(command, publicKey_);
+}
+
 // ------------------------------------------------------------------ one exchange
 
 template <typename Send>
 Outcome JobRunner::exchange(const ClaimedJob& job, Context& ctx, const char* what, bool retry, bool text, Send send,
                             bool escape) {
-  const int attempts = retry ? 2 : 1;
+  // **Two tries for a job that logs in, three for a job that logs in to nobody** (task p1.36-102;
+  // EXIT-NODES §5 is the two). The third try is the whole of what a `none` job does about a
+  // silence now: the login by key that used to follow one was a packet the same path lost at the
+  // same rate, and a login that is not answered says nothing. `retry` is already *this packet may
+  // go out again* - for a console line that is the contract's table, through `mayBeSentAgain`.
+  const int attempts = retry ? (ctx.noLogin ? kNoLoginMaxTries : 2) : 1;
   const FloodTransaction transaction(flood_);
   for (int attempt = 1; attempt <= attempts; attempt++) {
     // Set per attempt and not once: the re-login below puts the stage back to Login, so a job
@@ -682,18 +955,24 @@ Outcome JobRunner::exchange(const ClaimedJob& job, Context& ctx, const char* wha
     // TXT_MSG that carries no tag at all, and the timestamp it drew is the repeater's replay
     // mark and never a response's four bytes.
     if (!text) ctx.rememberTag(tag);
-    char shape[48];
+    char shape[96];
     describeSend(sent, mode, shape, sizeof shape);
     // A console reply belongs to its line (task p1.10-49, awaitCliReply below): a text that does
     // not carry the prefix this attempt went out with is a late reply to another line, dropped
     // while the wait goes on. The reply that is this line's is in `g_cliReply` by then, with its
     // prefix taken off.
     const bool answered =
-        text ? awaitCliReply(job, what, attempt) : mesh_->awaitReply(tag, requestWaitMs(job), pump_);
+        text ? awaitCliReply(job, ctx, what, attempt) : mesh_->awaitReply(tag, requestWaitMs(job), pump_);
+    // **What the air heard of this send and of the way back before it** (task p1.34-99): the wait
+    // that has just ended is this send's window, and the way back's is the five seconds of
+    // `kWayBackRelayWindowMs`.
+    noteAir(ctx, IMesh::AirSend::Command, requestWaitMs(job), answered, shape, sizeof shape);
+    noteWayBackAir(ctx);
     if (answered) {
-      char came[80];
+      char came[160];
       noteReplyRoute(ctx, shape, came, sizeof came);
       flood_.answered();
+      ctx.heardFromTheRepeater = true;  // task p1.33-96, as an answered login is
       ctx.hasRtt = true;
       ctx.rttMs = static_cast<int>(millis() - started);
       g_log.add("%s try %d: ok (%s, %lu ms)", what, attempt, came, static_cast<unsigned long>(ctx.rttMs));
@@ -714,8 +993,11 @@ Outcome JobRunner::exchange(const ClaimedJob& job, Context& ctx, const char* wha
 
 Outcome JobRunner::request(const ClaimedJob& job, Context& ctx, const char* what, uint8_t reqType,
                            const uint8_t* data, uint8_t len) {
-  return exchange(job, ctx, what, true, false,
-                  [&](uint32_t& tag) { return mesh_->sendRequest(reqType, data, len, tag); });
+  // The tries are `exchange`'s: two for a job that logs in, three for one that logs in to nobody
+  // (task p1.36-102). Nothing follows the last of them - a request that was not answered three
+  // times is `unreachable`, and a `none` job spends no further packet asking why.
+  const auto send = [&](uint32_t& tag) { return mesh_->sendRequest(reqType, data, len, tag); };
+  return exchange(job, ctx, what, true, false, send);
 }
 
 // ------------------------------------------------------------------ a console reply belongs to its line
@@ -729,29 +1011,51 @@ Outcome JobRunner::request(const ClaimedJob& job, Context& ctx, const char* what
 // would show a swapped value either: a `get` answers a value and not the key it belongs to.
 //
 // `handleCommand` reflects a two-character prefix and a `|`, so `a7|get name` is answered
-// `a7|> …`. Every console line of a job now carries one, counted out per line and per try, and
-// only a reply that starts with it is the answer; another prefix or none is a late reply,
-// dropped with a line in the job's log while the wait goes on. Where the prefix cannot be used -
-// a repeater whose firmware level this job does not know, a line the firmware reads before it
-// reads a prefix, a line whose reply fills the repeater's reply window - the line goes exactly
+// `a7|> …`. Every console line of a job now carries one, counted out **one per line**, and only a
+// reply that starts with it is the answer; another prefix or none is a late reply, dropped with a
+// line in the job's log while the wait goes on. Where the prefix cannot be used - a repeater whose
+// firmware level neither a login nor the claim has told this job, a line the firmware reads before
+// it reads a prefix, a line whose reply fills the repeater's reply window - the line goes exactly
 // as it did before, which is what `cliLineTakesPrefix` and `kCliPrefixVerLevel` decide.
+//
+// **One per line and not one per try** (task p1.36-103). Until that task each try of a line drew a
+// prefix of its own, so the reply to try 1 arriving while try 2 was awaited was dropped as another
+// line's. On a path where an answer takes eleven seconds (job 87186 of 19 December 2026: 11 315 ms)
+// that is the answer the job wants, and since task p1.36-102 a line goes out again only where
+// running it twice leaves the repeater as running it once does - so the reply to **any** try of a
+// line is that line's answer, and every try of it carries the one prefix. Two `cliLine` calls of
+// the same text still draw two, which is what the two rounds of task p1.10-48 stand on.
 //
 // Nobody has seen a swapped value. 47 and 48 are the two that were seen; this is the third.
 
 void JobRunner::nextCliPrefix(const ClaimedJob& job, Context& ctx, const char* command, bool escape) {
   g_cliPrefix[0] = '\0';
   // An escape line ends a mode the repeater is in, and `handleCommand` answers it **before** it
-  // reads a prefix (the region loader's branch returns at MyMesh.cpp:1231): the region
+  // reads a prefix (the region loader's branch returns at MyMesh.cpp:1366): the region
   // terminator is one space, which `cliLineTakesPrefix` would refuse anyway, and any other line
   // the server marks as one is refused here for the same reason.
   if (escape || !cliLineTakesPrefix(command)) return;
-  // Nothing looser than the level the login named (agent/CliReplies.h): not knowing is a line
-  // sent as it was sent before this task, never a guess.
-  if (!ctx.hasFirmwareLevel || ctx.firmwareLevel < kCliPrefixVerLevel) {
+  // Nothing looser than the level this job was told (agent/CliReplies.h) - by its own login, or by
+  // its claim where it makes none (task p1.36-103): not knowing is a line sent as it was sent
+  // before this task, never a guess.
+  if (!ctx.hasFirmwareLevel) {
     if (!ctx.cliPrefixNoted) {
       ctx.cliPrefixNoted = true;
       g_log.add("this job has not been told the repeater's firmware level, so its console lines carry no prefix: a "
                 "reply that arrives late cannot be told from this line's own (task p1.10-49)");
+    }
+    return;
+  }
+  // **Told, and told a level below the bar** (task p1.36-103). The two are one branch of the
+  // firmware's reading and two different things to read in a job's log: a job the claim told
+  // `firmwareLevel` 0 has been told, and what it was told is that this repeater does not reflect
+  // the prefix.
+  if (ctx.firmwareLevel < kCliPrefixVerLevel) {
+    if (!ctx.cliPrefixNoted) {
+      ctx.cliPrefixNoted = true;
+      g_log.add("this repeater's firmware is level %u, below %u, so this job's console lines carry no prefix: a reply "
+                "that arrives late cannot be told from this line's own (task p1.10-49)",
+                static_cast<unsigned>(ctx.firmwareLevel), static_cast<unsigned>(kCliPrefixVerLevel));
     }
     return;
   }
@@ -771,7 +1075,7 @@ void JobRunner::nextCliPrefix(const ClaimedJob& job, Context& ctx, const char* c
   }
 }
 
-bool JobRunner::awaitCliReply(const ClaimedJob& job, const char* what, int attempt) {
+bool JobRunner::awaitCliReply(const ClaimedJob& job, Context& ctx, const char* what, int attempt) {
   // A bound on the drops of one wait, as a login's has (task p1.10-47): eight late console
   // replies while one line is awaited is a repeater answering something else, and this line was
   // not answered. The drops do not extend the wait.
@@ -781,9 +1085,26 @@ bool JobRunner::awaitCliReply(const ClaimedJob& job, const char* what, int attem
     const int32_t left = static_cast<int32_t>(deadline - millis());
     if (left <= 0) return false;
     if (!mesh_->awaitText(static_cast<uint32_t>(left), pump_)) return false;
+    // The prefix is this **line's**, not this try's (task p1.36-103), so a reply to an earlier try
+    // of it carries the prefix being matched and is taken: the line is one a lost answer may be
+    // asked for again, which is the whole of why it went out twice.
     const char* mine = cliReplyBehindPrefix(mesh_->reply().text, g_cliPrefix);
     if (mine != nullptr) {
       std::snprintf(g_cliReply, sizeof g_cliReply, "%s", mine);
+      // **The repeater's clock, off the first console reply of a job that made no login** (task
+      // p1.36-102). A CLI reply's own first four bytes are `getCurrentTimeUnique()` on the
+      // repeater, as a login reply's are (`parseCliReply`), and a `none` job has no login reply at
+      // all - so this is its only reading, and it is the reason `clock.sync` no longer needs a
+      // login of its own. The **first** reply and not the last: it is one clock either way, and
+      // the first costs nothing to keep. A job that logged in reports its login's, which is the
+      // answer that also says at what level it is logged in.
+      if (ctx.noLogin && !ctx.hasRepeaterClock) {
+        noteRepeaterClock(job, ctx, what, mesh_->reply().tag);
+        if (ctx.hasRepeaterClock) {
+          g_log.add("the repeater's clock is read off this reply: a job with no login has no login reply to read it "
+                    "from (task p1.36-102)");
+        }
+      }
       return true;
     }
     // No byte of the dropped reply is printed: a console reply can be the echo of a `password`
@@ -796,30 +1117,111 @@ bool JobRunner::awaitCliReply(const ClaimedJob& job, const char* what, int attem
   return false;
 }
 
+// ------------------------------------------------------------------ a region load is closed
+//
+// **A repeater in region-load mode reads every console line as a region name and answers none**
+// (task p1.33-96; meshmaster.dk's task p4.64-294, and agent/ConfigApply.h carries the contract and
+// the reading of `MyMesh::handleCommand`). One blank line ends the mode and is answered
+// `OK - loaded N regions`; outside the mode the firmware answers that same line like any unknown
+// command, so the line is safe to send at any time and **its answer says which it was**.
+//
+// Ebeltoft answered no console line between 29 November and 17 December 2026 for want of it: an
+// apply of its regions ended *applied 0 of 1*, the blank line that ends a load went out once and
+// was lost, and 60 console lines after it were read as region names. The line now goes out until
+// it is answered, three times at most, in three places - the apply's two (ConfigApply.cpp) and
+// `openTheConsole` below, which is where a claim's ask and the check after a silence live.
+
+void JobRunner::closeRegionLoad(const ClaimedJob& job, Context& ctx, const char* why) {
+  // The tries and the waits between them are one flooded transaction's retries
+  // (agent/FloodScope.h): nestable, so each try's own transaction nests inside this one and three
+  // tries do not read as three floods nobody answered.
+  const FloodTransaction transaction(flood_);
+  for (int attempt = 1; attempt <= kRegionLoadMaxTries; attempt++) {
+    // Each try is a transaction with a sender timestamp of its own - an equal one is a retry the
+    // repeater runs nothing for - with no prefix (`nextCliPrefix` gives an escape line none, and
+    // `handleCommand` answers this line before it reads one) and past the lease, because until the
+    // line arrives that console answers nothing at all.
+    const Outcome sent = cliLine(job, ctx, "the line that ends a region load", kRegionLoadTerminator, false, nullptr,
+                                 false, /*escape=*/true);
+    if (sent != Outcome::Ok) continue;  // a try that taught nothing: the next one goes out
+    trimInPlace(g_cliReply);
+    bool hasCount = false;
+    int count = 0;
+    // **No byte of the reply is printed**: this line carries no prefix, so a late reply to the
+    // line before it is what `awaitCliReply` hands back - and in a `password.set` that could be
+    // the echo of the password line. The count is parsed and the count is what the log says.
+    if (regionLoadClosedBy(g_cliReply, hasCount, count)) {
+      ctx.regionLoad.closed(attempt, hasCount, count);
+      if (hasCount) {
+        g_log.add("a region load was open here and is now closed (%s): answered at try %d, %d region(s) loaded "
+                  "(task p1.33-96)",
+                  why, attempt, count);
+      } else {
+        g_log.add("a region load was open here and is now closed (%s): answered at try %d (task p1.33-96)", why,
+                  attempt);
+      }
+      LOG_W("jobs: job %lld: a region load was open on this repeater and is now closed at try %d", job.id, attempt);
+      return;
+    }
+    ctx.regionLoad.none(attempt);
+    g_log.add("no region load is open here (%s), answered at try %d (task p1.33-96)", why, attempt);
+    return;
+  }
+  ctx.regionLoad.unanswered();
+  g_log.add("the line that ends a region load (%s) was sent %d times and answered none of them: whether a load is "
+            "open is not known, and this job's own lines go out all the same (task p1.36-102)",
+            why, kRegionLoadMaxTries);
+  LOG_W("jobs: job %lld: the line that ends a region load was not answered in %d tries: not known, and the job's own "
+        "lines follow",
+        job.id, kRegionLoadMaxTries);
+}
+
+void JobRunner::openTheConsole(const ClaimedJob& job, Context& ctx) {
+  if (ctx.closeAsked || !job.closeRegionLoad) return;
+  ctx.closeAsked = true;
+  closeRegionLoad(job, ctx, "the claim says one may be open");
+  // **And then the job's own lines, whatever that came to** (task p1.36-102). Nothing is said here
+  // either way: the closing line's own sentence is already in this job's log, and the job going on
+  // is what the next line of the log shows.
+}
+
 Outcome JobRunner::cliLine(const ClaimedJob& job, Context& ctx, const char* what, const char* command, bool retry,
                            uint32_t* timestampUsed, bool sensitive, bool escape) {
   g_cliReply[0] = '\0';
+  // **The claim's ask** (task p1.33-96), in the one place every console line of every handler
+  // passes through: the line that ends a load first where the claim asked for one, and then this
+  // line whatever came of it (task p1.36-102). The closing line itself is `escape` and does not
+  // ask for itself.
+  if (!escape) openTheConsole(job, ctx);
   // Each attempt is its own sender timestamp, strictly above the last: the mesh draws it from the
   // one series every tag and every line of this board come from and hands it back (IMesh::sendCli,
   // task p1.5-15), because the repeater answers an equal one with nothing and runs nothing, and
   // drops a lower one. A CLI reply carries no tag, so the timestamp stands in for one here - and
   // the prefix, which the repeater reflects, stands in for one on the way back (task p1.10-49).
-  const Outcome got = exchange(
-      job, ctx, what, retry, true,
-      [&](uint32_t& tag) {
-        // A fresh prefix per attempt, so a late reply to try 1 is not the answer to try 2 of a
-        // line that is not safe to run twice.
-        nextCliPrefix(job, ctx, command, escape);
-        const char* line = command;
-        if (g_cliPrefix[0] != '\0') {
-          std::snprintf(g_line, sizeof g_line, "%s%s", g_cliPrefix, command);
-          line = g_line;
-        }
-        const SendResult sent = mesh_->sendCli(line, sensitive, tag);
-        if (timestampUsed != nullptr) *timestampUsed = tag;
-        return sent;
-      },
-      escape);
+  // **One prefix for this line, and every try of it carries it** (task p1.36-103). Drawn here and
+  // not inside the send below, which drew one per attempt: a line only goes out again where running
+  // it twice leaves the repeater as running it once does (task p1.36-102), so the reply to an
+  // earlier try is this line's answer and not another line's. After `openTheConsole`, because the
+  // closing line it may send is a `cliLine` of its own and draws its own (none: it is an escape).
+  nextCliPrefix(job, ctx, command, escape);
+  const auto send = [&](uint32_t& tag) {
+    const char* line = command;
+    if (g_cliPrefix[0] != '\0') {
+      std::snprintf(g_line, sizeof g_line, "%s%s", g_cliPrefix, command);
+      line = g_line;
+    }
+    const SendResult sent = mesh_->sendCli(line, sensitive, tag);
+    if (timestampUsed != nullptr) *timestampUsed = tag;
+    return sent;
+  };
+  // **The tries, and nothing after them** (task p1.36-102). `retry` is *this line may go out
+  // again* - two tries for a job that logs in, three for one that logs in to nobody - and a line
+  // that was not answered in them is the end of it. Until this task a `none` job's silence earned
+  // a blank login to learn why and any job's silence earned the line that ends a region load,
+  // three times: on a path that answers one exchange in seven each of those was another packet to
+  // be lost, and job 87187 of 19 December reported a console that reads every line as a region
+  // name because three of them went missing in a row.
+  const Outcome got = exchange(job, ctx, what, retry, true, send, escape);
   // `g_line` carried the bytes of a `password` or `set guest.password` line, as `g_secretLine`
   // did: gone the moment the exchange is over, and under the same rule.
   if (sensitive) wipeBytes(g_line, sizeof g_line);
@@ -829,6 +1231,11 @@ Outcome JobRunner::cliLine(const ClaimedJob& job, Context& ctx, const char* what
 Outcome JobRunner::adminSession(const ClaimedJob& job, Context& ctx) {
   const Outcome session = ensureSession(job, ctx);
   if (session != Outcome::Ok) return session;
+  // A job that logs in to nobody has no session to read a level off (task p1.33-97): what stands
+  // in for one is the level the claim says the access list grants this key, and `ensureSession`
+  // has already refused the job where that level is below what a console line needs. So the
+  // comparison below is the same comparison, made once and earlier.
+  if (ctx.noLogin) return Outcome::Ok;
   if (ctx.sessionRole != kPermAdmin) {
     g_log.add("logged in as %s: this firmware answers CLI commands to admin only, so nothing is sent",
               permissionName(ctx.sessionRole));
@@ -844,7 +1251,7 @@ Outcome JobRunner::adminSession(const ClaimedJob& job, Context& ctx) {
 //
 // The line runs on a session whose key is, at that moment, admin, and on stock firmware the
 // session *is* the ACL entry: `ClientACL::applyPermissions` writes the `ClientInfo` the login
-// filled (src/helpers/ClientACL.cpp:121-144 at 81dbae59). So once the line has run the key is at
+// filled (src/helpers/ClientACL.cpp:129-154 at a2921870). So once the line has run the key is at
 // `<level>`, and `onPeerDataRecv` runs a console line only for a sender that `isAdmin()`,
 // dropping every further line from this key without a word
 // (examples/simple_repeater/MyMesh.cpp:702). The retry of EXIT-NODES §5 is therefore
@@ -856,7 +1263,7 @@ Outcome JobRunner::adminSession(const ClaimedJob& job, Context& ctx) {
 // What the line did is read back instead, with a **blank login**: this board's own key, no secret
 // at all, one transaction, and a reply that carries the entry's own permission byte
 // (`handleLoginReq`: a blank password is the ACL lookup alone, and `reply_data[7]` is
-// `client->permissions`, MyMesh.cpp:91-99 and 135-144).
+// `client->permissions`, MyMesh.cpp:104-112 and 135-144).
 //
 //   answered at the level asked for   the line ran, and its "OK" was lost: confirmed, by the
 //                                     login and not by an "OK"
@@ -886,6 +1293,11 @@ bool JobRunner::readOwnEntryLevel(const ClaimedJob& job, Context& ctx, const cha
     g_log.add("%s: not sent, the lease ran out", what);
     return false;
   }
+  // A way back owed from an earlier reply of this job, or from a job that made no login at all
+  // and has just been met with silence (task p1.33-97): the reply to this login is one more thing
+  // the repeater has to be able to address. Nothing is owed on the two callers this had before
+  // that task, where the job's own login told one already.
+  tellTheWayBackIfOwed(ctx, what);
   uint32_t tag = 0;
   const FloodMode mode = scopeTheNextSend();
   const SendResult sent = mesh_->sendLogin("", tag);
@@ -894,7 +1306,7 @@ bool JobRunner::readOwnEntryLevel(const ClaimedJob& job, Context& ctx, const cha
     g_log.add("%s: the packet could not be built", what);
     return false;
   }
-  char how[48];
+  char how[96];
   describeSend(sent, mode, how, sizeof how);
   // The wait every login of this file shares (task p1.10-47), and nowhere does it matter more:
   // the reply this one may have to drop is the very "OK" whose loss it is checking, and a text
@@ -902,7 +1314,10 @@ bool JobRunner::readOwnEntryLevel(const ClaimedJob& job, Context& ctx, const cha
   // deliberately left where the line put it - this login is the *check* and not the job's own,
   // so a job that fails here still reports the step it failed at (task p1.7-28).
   LoginReply login;
-  if (!awaitLoginReply(job, ctx, what, login)) {
+  const bool heard = awaitLoginReply(job, ctx, what, login);
+  noteAir(ctx, IMesh::AirSend::Command, loginWaitMs(job), heard, how, sizeof how);
+  noteWayBackAir(ctx);
+  if (!heard) {
     g_log.add("%s: no reply (%s)", what, how);
     return false;
   }
@@ -924,10 +1339,19 @@ JobRunner::OwnEntryWrite JobRunner::writeOwnEntry(const ClaimedJob& job, Context
   const FloodTransaction transaction(flood_);
   const uint8_t asked = static_cast<uint8_t>(level & kPermRoleMask);
   for (int round = 1; round <= 2; round++) {
-    // **Sent once.** `retry` false, because the retry is the whole fault: it can be answered
-    // only if the line never arrived, which is the one case the check below finds out about
-    // anyway - and then the line goes again, deliberately, with the session known to be admin.
-    const Outcome sent = cliLine(job, ctx, what, command, false);
+    // **Sent once for a job that logs in.** `retry` false, because the retry is the whole fault:
+    // it can be answered only if the line never arrived, which is the one case the check below
+    // finds out about anyway - and then the line goes again, deliberately, with the session known
+    // to be admin.
+    //
+    // **And three times for a job that logs in to nobody, with no check at all** (task p1.36-102).
+    // The one such line is `setperm <our own key> 0`, the revoke, and the contract's table lets it
+    // be repeated for the reason the check existed: once it has run this key is no longer admin,
+    // so `onPeerDataRecv` drops the second and the third without running anything and the repeater
+    // is exactly where the first left it. Three sends of one packet beat a packet, a login and a
+    // packet on a path that answers one in seven - and the blank login a `none` job would make
+    // here is the very login this pile took off every other job of such a claim.
+    const Outcome sent = cliLine(job, ctx, what, command, mayBeSentAgain(ctx, command, false));
     wrote.sent = sent;
     if (sent != Outcome::Ok && sent != Outcome::Unreachable) return wrote;  // nothing went out
     wrote.wentOut = true;
@@ -935,6 +1359,12 @@ JobRunner::OwnEntryWrite JobRunner::writeOwnEntry(const ClaimedJob& job, Context
     if (sent == Outcome::Ok) {
       g_log.add("the repeater answered '%s'", g_cliReply);
       wrote.confirmed = startsWithOk(g_cliReply);
+      return wrote;
+    }
+    if (ctx.noLogin) {
+      g_log.add("%s: no answer to any of its tries, and no login is made to find out what became of it: the server "
+                "settles this against the next read (task p1.36-102)",
+                what);
       return wrote;
     }
     g_log.add("%s: no answer, and this line cannot be asked twice - if it ran, this key is no longer admin and the "
@@ -1013,8 +1443,16 @@ int JobRunner::restoreAcl(const ClaimedJob& job, Context& ctx, Outcome outcome) 
   // A local job that somehow does carry a level is restored exactly as an over-the-air one is:
   // the level the server granted is the level the server expects to find. A level of 0 is the one
   // exception, and it is the next clause but one.
+  //
+  // **And nothing is put back where nothing was raised** (task p1.33-97): a job that logged in to
+  // nobody raised nothing at all - no password login rewrote our entry to admin, because no login
+  // was made - so a `setperm` after it would be a line changing the very thing the claim says the
+  // access list already holds. `ctx.hasSession` is false for such a job, which answers the same
+  // way; `ctx.noLogin` is here so that the rule is stated and not inferred from a flag that means
+  // something else. The one login a day of a pair at admin is the blank login, and it is covered
+  // by the level clause: a claim of `acl` 3 restores nothing because nothing is below admin.
   if (!job.hasAclLevel || job.aclLevel >= kPermAdmin || job.aclLevel < kPermGuest || !ctx.hasSession ||
-      ctx.sessionRole != kPermAdmin) {
+      ctx.noLogin || ctx.sessionRole != kPermAdmin) {
     return -1;
   }
   // **A removal is the admin password's own doing, so only an admin-class job sends one** (task
@@ -1042,6 +1480,13 @@ int JobRunner::restoreAcl(const ClaimedJob& job, Context& ctx, Outcome outcome) 
               "that key off would be the repeater forgetting itself (task p1.10-50)");
     return -1;
   }
+  // **And the restore goes whatever the closing line came to** (task p1.36-102). Until that task
+  // three unanswered tries of the line that ends a region load withheld every console line after
+  // it, this one included. Three silences on a path that answers one exchange in seven are what
+  // that path sounds like and say nothing about the mode: the restore is one line, this exit
+  // node's own entry is what it is about, and a line read as a region name does nothing because it
+  // has no indent. So it goes, and the `unreachable` branch below is what covers the case where
+  // the repeater really has stopped answering.
   ctx.aclRestoreDone = true;
   const char* granted = permissionName(static_cast<uint8_t>(job.aclLevel));
   if (outcome == Outcome::Unreachable || outcome == Outcome::Timeout) {
@@ -1181,6 +1626,14 @@ Outcome JobRunner::runStatus(const ClaimedJob& job, Context& ctx, size_t& dataLe
       const MeshReply& reply2 = mesh_->reply();
       haveOwner = parseOwnerInfo(reply2.data, reply2.len, owner);
       if (haveOwner) {
+        // A line longer than the width it is kept at is kept cut, and said here rather than left
+        // for the server to guess at. The name's and the owner info's widths are the firmware's
+        // own fields; the version line has no field of its own (agent/ReplyCodec.h), which is why
+        // its line says *the field* and not *the firmware's field*.
+        if (owner.firmwareCut) {
+          g_log.add("the firmware version was longer than the %u characters the field holds, and the rest is dropped",
+                    static_cast<unsigned>(kMaxFirmwareVersionLen));
+        }
         if (owner.nodeNameCut) {
           g_log.add("the node name was longer than the %u characters the firmware's field holds, and the rest is "
                     "dropped",
@@ -1371,35 +1824,66 @@ Outcome JobRunner::runTrace(const ClaimedJob& job, Context& ctx, size_t& dataLen
 // ------------------------------------------------------------------ discover (tasks p3.5-39, 40, 41)
 
 Outcome JobRunner::learned(const ClaimedJob& job, Context& ctx, LoginResult from, const char* source,
-                           size_t& dataLen) {
+                           size_t& dataLen, bool keepsNothing) {
   (void)job;
-  const int hopCount = mesh_->describePath(g_pathHops, kMaxClaimPathHops);
+  // **The route, when one came back with the reply.** A discover reaches this only with a path in
+  // hand; a `route.flood` reaches it for an answered login whatever the reply taught (task
+  // p1.29-86), and `DiscoverResult.Path` is a nullable record - so a result with no route is the
+  // tier alone and the `path` object is left out, which is what the writer does for `false`.
+  const bool hasPath = mesh_->hasPath();
+  const int hopCount = hasPath ? mesh_->describePath(g_pathHops, kMaxClaimPathHops) : 0;
   for (int h = 0; h < hopCount; h++) g_pathPtrs[h] = g_pathHops[h];
-  g_log.add("path of %d hop(s), learned from the %s", hopCount, source);
-  const uint32_t learnedAt = clock_->now();
+  // **And the way home, where the reply came flooded** (task p1.34-98). `hops` above is the way
+  // out, which is what the reply's payload named; this is the reply's **own** packet path, in the
+  // order it travelled and at the width it arrived in. A reply that did not come flooded proved
+  // none and the member is left out - a claim's `path.home` is not reported, because the server
+  // is the one that said it.
+  const bool hasHome = mesh_->wayHome() == WayHome::Flood;
+  const int homeCount = hasHome ? mesh_->describeWayHome(g_homeHops, kMaxClaimPathHops) : 0;
+  for (int h = 0; h < homeCount; h++) g_homePtrs[h] = g_homeHops[h];
+  if (hasPath) {
+    g_log.add("path of %d hop(s), learned from the %s", hopCount, source);
+  } else {
+    g_log.add("the login was answered and no route came back with its reply");
+  }
+  if (hasHome) {
+    g_log.add("the reply itself came home by %d hop(s), which is the way home", homeCount);
+  }
+  const uint32_t learnedAt = hasPath ? clock_->now() : 0;
   if (ctx.grantedBelowClass) {
     // The route is real and is reported; the job is unauthorized, because the grant that would
     // follow would fail at this same login (task p3.5-41).
     g_log.add("the path is reported; the job is unauthorized, because an admin job that follows would fail at this "
               "same login");
-    dataLen = writeDiscoverResult(true, g_pathPtrs, hopCount, source, learnedAt, permissionName(ctx.grantedRole),
-                                  g_data, kDataCap);
+    dataLen = writeDiscoverResult(hasPath, g_pathPtrs, hopCount, hasHome, g_homePtrs, homeCount, source, learnedAt,
+                                  permissionName(ctx.grantedRole), g_data, kDataCap);
     return dataLen > 0 ? Outcome::Unauthorized : Outcome::Failed;
   }
   if (ctx.hasSession) {
-    // The session's own tier, not the word "admin": a discover at the guest door opens a guest
-    // one (task p1.4-14), and the association step reads the level the reply granted.
-    g_log.add("the %s session is open for %lu s: the next job for this repeater logs in again only if it has gone",
-              permissionName(ctx.sessionRole), static_cast<unsigned long>(SessionStore::kLifetimeMs / 1000));
-    dataLen = writeDiscoverResult(true, g_pathPtrs, hopCount, source, learnedAt, permissionName(ctx.sessionRole),
-                                  g_data, kDataCap);
+    if (keepsNothing) {
+      // **The session this login opened is already gone** (task p1.29-86): the handler dropped it
+      // before this, so the next job for this repeater logs in afresh - told the way back along
+      // its claim's path first, and then the login along that path - rather than reusing a session
+      // the repeater has forgotten the way home to.
+      g_log.add("logged in as %s, and the session is dropped: the next job for this repeater is told the way back "
+                "along its claim's path and logs in along it",
+                permissionName(ctx.sessionRole));
+    } else {
+      // The session's own tier, not the word "admin": a discover at the guest door opens a guest
+      // one (task p1.4-14), and the association step reads the level the reply granted.
+      g_log.add("the %s session is open for %lu s: the next job for this repeater logs in again only if it has gone",
+                permissionName(ctx.sessionRole), static_cast<unsigned long>(SessionStore::kLifetimeMs / 1000));
+    }
+    dataLen = writeDiscoverResult(hasPath, g_pathPtrs, hopCount, hasHome, g_homePtrs, homeCount, source, learnedAt,
+                                  permissionName(ctx.sessionRole), g_data, kDataCap);
     return dataLen > 0 ? Outcome::Ok : Outcome::Failed;
   }
   if (from == LoginResult::Refused) {
     g_log.add("the login was refused, which still taught the path - but an admin job through this exit node needs a "
               "password this repeater accepts");
   }
-  dataLen = writeDiscoverResult(true, g_pathPtrs, hopCount, source, learnedAt, nullptr, g_data, kDataCap);
+  dataLen = writeDiscoverResult(hasPath, g_pathPtrs, hopCount, hasHome, g_homePtrs, homeCount, source, learnedAt,
+                                nullptr, g_data, kDataCap);
   return dataLen > 0 ? Outcome::Ok : Outcome::Failed;
 }
 
@@ -1431,7 +1915,7 @@ Outcome JobRunner::runDiscover(const ClaimedJob& job, Context& ctx, size_t& data
         return learned(job, ctx, direct, kPathSourceLogin, dataLen);
       }
       if (direct == LoginResult::Failed || direct == LoginResult::Timeout) {
-        dataLen = writeDiscoverResult(false, nullptr, 0, nullptr, 0, nullptr, g_data, kDataCap);
+        dataLen = writeDiscoverResult(false, nullptr, 0, false, nullptr, 0, nullptr, 0, nullptr, g_data, kDataCap);
         return direct == LoginResult::Failed ? Outcome::Failed : Outcome::Timeout;
       }
       // Silence: the path may be stale, so it goes and the next login floods. A flood that is
@@ -1442,7 +1926,7 @@ Outcome JobRunner::runDiscover(const ClaimedJob& job, Context& ctx, size_t& data
 
     const LoginResult flooded = loginOnce(job, ctx, material, "flooded login, for the path its reply comes back along");
     if (flooded == LoginResult::Failed || flooded == LoginResult::Timeout) {
-      dataLen = writeDiscoverResult(false, nullptr, 0, nullptr, 0, nullptr, g_data, kDataCap);
+      dataLen = writeDiscoverResult(false, nullptr, 0, false, nullptr, 0, nullptr, 0, nullptr, g_data, kDataCap);
       return flooded == LoginResult::Failed ? Outcome::Failed : Outcome::Timeout;
     }
     if (flooded == LoginResult::Ok || flooded == LoginResult::Refused) {
@@ -1456,7 +1940,7 @@ Outcome JobRunner::runDiscover(const ClaimedJob& job, Context& ctx, size_t& data
   // by now (or the claim carried nothing to log in with), so a second flood of a different shape
   // is not worth two.
   if (!spend(job, ctx)) {
-    dataLen = writeDiscoverResult(false, nullptr, 0, nullptr, 0, nullptr, g_data, kDataCap);
+    dataLen = writeDiscoverResult(false, nullptr, 0, false, nullptr, 0, nullptr, 0, nullptr, g_data, kDataCap);
     return Outcome::Timeout;
   }
   uint32_t tag = 0;
@@ -1466,24 +1950,111 @@ Outcome JobRunner::runDiscover(const ClaimedJob& job, Context& ctx, size_t& data
   ctx.rememberTag(tag);  // a request of this job's, like any other (task p1.10-47)
   if (sent == SendResult::Failed) {
     g_log.add("path discovery request: the packet could not be built");
-    dataLen = writeDiscoverResult(false, nullptr, 0, nullptr, 0, nullptr, g_data, kDataCap);
+    dataLen = writeDiscoverResult(false, nullptr, 0, false, nullptr, 0, nullptr, 0, nullptr, g_data, kDataCap);
     return Outcome::Failed;
   }
-  char shape[48];
+  char shape[96];
   describeSend(sent, mode, shape, sizeof shape);
   const uint32_t started = millis();
   if (mesh_->awaitReply(tag, requestWaitMs(job), pump_) && mesh_->hasPath()) {
     flood_.answered();
     ctx.hasRtt = true;
     ctx.rttMs = static_cast<int>(millis() - started);
-    char came[80];
+    char came[160];
     noteReplyRoute(ctx, shape, came, sizeof came);
     g_log.add("path discovery request, the last resort (some firmware never answers it): ok (%s, %lu ms)", came,
               static_cast<unsigned long>(ctx.rttMs));
     return learned(job, ctx, LoginResult::NoReply, kPathSourceDiscovery, dataLen);
   }
   g_log.add("path discovery request, the last resort (some firmware never answers it): no reply (%s)", shape);
-  dataLen = writeDiscoverResult(false, nullptr, 0, nullptr, 0, nullptr, g_data, kDataCap);
+  dataLen = writeDiscoverResult(false, nullptr, 0, false, nullptr, 0, nullptr, 0, nullptr, g_data, kDataCap);
+  return Outcome::Unreachable;
+}
+
+// ------------------------------------------------------------------ route.flood (task p1.29-86)
+
+// **One flooded login, because somebody asked for one.**
+//
+// A route survey (meshmaster.dk's pile 4.58, its task p4.58-282 - the same contract text as this
+// repository's task file) asks an exit node once an hour for a day which way a flood gets to a
+// repeater. Nothing this board had answered exactly that. A `discover` tries the claim's path
+// first and floods only when that is not answered - on 9 December the discover through Sunds
+// never flooded, because its first try came back - and when a discover does flood it floods
+// twice, the login and then the path-discovery request, the second one unscoped while
+// `flood.unscoped` is `retry`.
+//
+// So this handler is one login, flooded, and nothing else on the air:
+//
+//   no try along a path   the mesh holds none when the login goes out, whatever the claim carried
+//                         (the contract says such a claim carries no path, and one that carries
+//                         one all the same is flooded all the same - a login along a path would
+//                         answer a different question)
+//   no second try         not answered is the end of the job: `unreachable`, no re-login, no
+//                         path-discovery request. `flood.unscoped` has nothing to say here,
+//                         because there is no second flood for it to unscope
+//   nothing kept          the session this login opened is dropped, and so is one held for this
+//                         repeater before it. The next job for it starts from its own claim
+//   nothing counted       no `FloodTransaction` is opened, and `FloodPolicy::end()` - the only
+//                         thing that moves one of the three counts - is what a transaction calls.
+//                         The counts say whether *this board's own* unscoped try still earns its
+//                         airtime (agent/FloodScope.h); a flood a survey scoped says nothing
+//                         about that
+//
+// The scope is the payload's, for this one send, or this board's own when the payload named none.
+Outcome JobRunner::runRouteFlood(const ClaimedJob& job, Context& ctx, size_t& dataLen) {
+  // **Whatever the pair has.** `beginJob` has already taken the claim's path, because every job
+  // of every type goes through the same door; this is where it goes again.
+  if (mesh_->hasPath()) {
+    mesh_->forgetPath();
+    g_log.add("the claim carried a path and it is ignored: this job is one flooded login and the route its reply "
+              "comes back by");
+  }
+  // A session held for this repeater goes **before** the login rather than after it: this login
+  // reuses nothing and this job leaves nothing, so the one that was there has no part in either.
+  sessions_.invalidate(job.repeaterKey);
+
+  const char* material = loginMaterial(job);
+  if (material == nullptr) return Outcome::Unauthorized;  // class admin with no password; not a class of this type
+
+  // **The scope, for this one send.** A name in the payload goes to the mesh through the one seam
+  // that takes one (IMesh::scopeTheNextFloodAs) and is asked for **before** anything goes out: a
+  // mesh that cannot send in a named scope - the seam's default, which is what a firmware built
+  // on this library has until it implements it - and a name that is no region's are the same
+  // answer, and for either nothing is sent at all. A measurement made in the wrong scope would be
+  // worse than no measurement.
+  if (job.hasFloodScope && !mesh_->scopeTheNextFloodAs(job.floodScope)) {
+    g_log.add("this exit node cannot flood in the scope the job named ('%s'): nothing was sent, and this board's own "
+              "scope is untouched",
+              job.floodScope);
+    dataLen = writeDiscoverResult(false, nullptr, 0, false, nullptr, 0, nullptr, 0, nullptr, g_data, kDataCap);
+    return Outcome::Unsupported;
+  }
+  // Scoped while this lives, and the name dropped when it dies - sent or not.
+  const NamedFloodScope named(*this, job.hasFloodScope ? job.floodScope : nullptr);
+
+  // **From here the job is at its login** (task p1.7-28), which is what `failedAt` is for: this
+  // handler does not go through ensureSession(), where every other job's stage is set, because it
+  // reuses no session and opens none to keep - so it says so itself, and it says it here, after
+  // the two roads that send nothing at all (no material, and a scope this board cannot flood in)
+  // have already turned back without a `failedAt`.
+  ctx.stage = Context::Stage::Login;
+  const LoginResult flooded =
+      loginOnce(job, ctx, material, "flooded login, for the route its reply comes back along");
+  // **And the session this login opened.** Dropped here and not at the end of the job, so that
+  // every road out of this handler leaves the same nothing behind.
+  sessions_.invalidate(job.repeaterKey);
+  if (flooded == LoginResult::Failed || flooded == LoginResult::Timeout) {
+    dataLen = writeDiscoverResult(false, nullptr, 0, false, nullptr, 0, nullptr, 0, nullptr, g_data, kDataCap);
+    return flooded == LoginResult::Failed ? Outcome::Failed : Outcome::Timeout;
+  }
+  if (flooded == LoginResult::Ok || flooded == LoginResult::Refused) {
+    // `ok` is what the contract calls an answered login, and the result is a discover's, written
+    // by a discover's own code: the route the reply came back by, and the tier it was answered at.
+    return learned(job, ctx, flooded, kPathSourceLogin, dataLen, /*keepsNothing=*/true);
+  }
+  // Silence, which on stock firmware is also a password it would not take: `unreachable`, and the
+  // job is over.
+  dataLen = writeDiscoverResult(false, nullptr, 0, false, nullptr, 0, nullptr, 0, nullptr, g_data, kDataCap);
   return Outcome::Unreachable;
 }
 
@@ -1510,7 +2081,7 @@ Outcome JobRunner::runAclSet(const ClaimedJob& job, Context& ctx, size_t& dataLe
     // after it and the bounded retry of EXIT-NODES §5 can be answered: the line goes out as it
     // always did. (An association's grant and its revoke are always this exit node's own key -
     // EXIT-NODES §4.1 step 3 - so this is the branch nothing of meshmaster.dk takes.)
-    const Outcome sent = cliLine(job, ctx, what, g_command, true);
+    const Outcome sent = cliLine(job, ctx, what, g_command, mayBeSentAgain(ctx, g_command, true));
     if (sent != Outcome::Ok) {
       dataLen = writeAclSetResult(job.aclSetKey, job.aclSetLevel, false, nullptr, g_data, kDataCap);
       return sent;
@@ -1571,7 +2142,7 @@ Outcome JobRunner::readRegions(const ClaimedJob& job, Context& ctx, ConfigSnapsh
   // Two commands, because the firmware prints the map in one and the default scope in another
   // (task p4-57): `region` is RegionMap::exportTo into 160 characters, and `region default` is
   // the scope a `region load` clears, which is why it is part of the value.
-  Outcome got = cliLine(job, ctx, "cli 'region'", kRegionListCommand, true);
+  Outcome got = cliLine(job, ctx, "cli 'region'", kRegionListCommand, mayBeSentAgain(ctx, kRegionListCommand, true));
   if (got != Outcome::Ok) return got;
   std::memcpy(g_regionListing, g_cliReply, sizeof g_regionListing);
 
@@ -1593,7 +2164,8 @@ Outcome JobRunner::readRegions(const ClaimedJob& job, Context& ctx, ConfigSnapsh
     return Outcome::Ok;
   }
 
-  got = cliLine(job, ctx, "cli 'region default'", kRegionDefaultCommand, true);
+  got = cliLine(job, ctx, "cli 'region default'", kRegionDefaultCommand,
+                mayBeSentAgain(ctx, kRegionDefaultCommand, true));
   if (got != Outcome::Ok) return got;
   char scope[kMaxConfigKeyLen + 1];
   if (!regionDefaultOf(g_cliReply, scope, sizeof scope)) {
@@ -1698,7 +2270,7 @@ Outcome JobRunner::runConfigRead(const ClaimedJob& job, Context& ctx, size_t& da
       std::snprintf(command, sizeof command, "get %s", key);
     }
     std::snprintf(what, sizeof what, "cli '%s'", command);
-    const Outcome got = cliLine(job, ctx, what, command, true);
+    const Outcome got = cliLine(job, ctx, what, command, mayBeSentAgain(ctx, command, true));
     if (got != Outcome::Ok) {
       dataLen = writeConfigReadResult(snapshot, g_data, kDataCap);
       return got;
@@ -1805,13 +2377,24 @@ Outcome JobRunner::runConfigApply(const ClaimedJob& job, Context& ctx, size_t& d
   }
   const Outcome session = adminSession(job, ctx);
   if (session != Outcome::Ok) return session;
+  // **The claim's ask, before any of the plan is on the air** (task p1.33-96): an apply's first
+  // console line is `region load` itself, which the firmware answers with nothing and which is
+  // therefore pushed without waiting - the one console line of this firmware that does not pass
+  // through `cliLine`. The plan follows whatever the closing line came to (task p1.36-102): three
+  // silences are what a lossy path sounds like, and the apply's **own** closing line at the end of
+  // its region sequence is the later and better evidence about this console.
+  openTheConsole(job, ctx);
 
   g_log.add("apply plan %s: %d command(s), single attempt, stop at the first refusal or silence",
             job.apply.planHash[0] != '\0' ? job.apply.planHash : "(no hash)", job.apply.commandCount);
   ApplyOnTheAir air(*this, job, ctx);
   const ApplyRun run = mm::runConfigApply(job.apply, air, g_applyOutcome, g_snapshot);
+  // What the engine's own closing line came to is this job's (task p1.33-96): the apply is the
+  // later evidence about this console, so it wins over anything the claim's ask found before it.
+  if (g_applyOutcome.regionLoad.has) ctx.regionLoad = g_applyOutcome.regionLoad;
   dataLen = writeConfigApplyResult(job.apply, g_applyOutcome, g_snapshot, g_data, kDataCap);
   if (dataLen == 0) return Outcome::Failed;
+  if (run == ApplyRun::Unreachable) return Outcome::Unreachable;
   if (run == ApplyRun::Timeout) return Outcome::Timeout;
   return run == ApplyRun::Ok ? Outcome::Ok : Outcome::Failed;
 }
@@ -1830,7 +2413,7 @@ Outcome JobRunner::runCli(const ClaimedJob& job, Context& ctx, size_t& dataLen) 
   // before the job exists, and an agent is not where a security rail lives.
   char what[kMaxCliCommandLen + 8];
   std::snprintf(what, sizeof what, "cli '%s'", job.cliCommand);
-  const Outcome sent = cliLine(job, ctx, what, job.cliCommand, false);
+  const Outcome sent = cliLine(job, ctx, what, job.cliCommand, mayBeSentAgain(ctx, job.cliCommand, false));
   if (sent == Outcome::Ok) {
     trimInPlace(g_cliReply);
     const bool hardError = cliReplyIsHardError(g_cliReply);
@@ -1848,7 +2431,7 @@ Outcome JobRunner::runCli(const ClaimedJob& job, Context& ctx, size_t& dataLen) 
 }
 
 Outcome JobRunner::runAdvertRequest(const ClaimedJob& job, Context& ctx, size_t& dataLen) {
-  // `advert` floods (CommonCLI::handleCommand at 81dbae59, src/helpers/CommonCLI.cpp:206-209:
+  // `advert` floods (CommonCLI::handleCommand at a2921870, src/helpers/CommonCLI.cpp:206-209:
   // sendSelfAdvertisement(1500, true), answered `OK - Advert sent`), which is what refreshes
   // everyone's paths; `advert.zerohop` (202-205) reaches the direct neighbours only.
   const char* command = job.advertFlood ? "advert" : "advert.zerohop";
@@ -1857,7 +2440,7 @@ Outcome JobRunner::runAdvertRequest(const ClaimedJob& job, Context& ctx, size_t&
 
   char what[32];
   std::snprintf(what, sizeof what, "cli '%s'", command);
-  const Outcome sent = cliLine(job, ctx, what, command, false);
+  const Outcome sent = cliLine(job, ctx, what, command, mayBeSentAgain(ctx, command, false));
   if (sent == Outcome::Ok) {
     trimInPlace(g_cliReply);
     const bool confirmed = cliReplyIsConfirmed(g_cliReply);
@@ -1890,7 +2473,7 @@ Outcome JobRunner::runClockSync(const ClaimedJob& job, Context& ctx, size_t& dat
   std::snprintf(command, sizeof command, "time %lu", static_cast<unsigned long>(setTo));
   char what[40];
   std::snprintf(what, sizeof what, "cli '%s'", command);
-  const Outcome sent = cliLine(job, ctx, what, command, false);
+  const Outcome sent = cliLine(job, ctx, what, command, mayBeSentAgain(ctx, command, false));
   if (sent == Outcome::Ok) {
     trimInPlace(g_cliReply);
     const bool confirmed = cliReplyIsConfirmed(g_cliReply);
@@ -1919,7 +2502,7 @@ Outcome JobRunner::runPasswordSet(const ClaimedJob& job, Context& ctx, size_t& d
     return Outcome::Failed;
   }
   if (job.credential.newPasswordCut) {
-    // The firmware keeps fifteen bytes (`char password[16]` in NodePrefs at 81dbae59): a value
+    // The firmware keeps fifteen bytes (`char password[16]` in NodePrefs at a2921870): a value
     // it would cut is a lock-out, because the server would store what was sent and the repeater
     // what it kept.
     g_log.add("the new password is longer than %u bytes and the firmware keeps %u: nothing is sent, because a cut-off "
@@ -1936,7 +2519,7 @@ Outcome JobRunner::runPasswordSet(const ClaimedJob& job, Context& ctx, size_t& d
 
   // The command line as bytes - prefix and secret - built right before the send and wiped right
   // after it; the log names the command without its value, and the frame log stars the body
-  // (`sensitive`). `password <new>` is CommonCLI.cpp:267-272 (admin), `set guest.password <new>`
+  // (`sensitive`). `password <new>` is CommonCLI.cpp:269-280 (admin), `set guest.password <new>`
   // is handleSetCmd at 513-516 (guest); the first echoes what it stored, `password now: …`.
   const bool admin = job.passwordField == PasswordField::Admin;
   const char* what = admin ? "cli 'password <new>'" : "cli 'set guest.password <new>'";
@@ -2049,9 +2632,9 @@ Outcome JobRunner::runReboot(const ClaimedJob& job, Context& ctx, size_t& dataLe
 
 // ------------------------------------------------------------------ the runner
 
-// One question, asked in two places: by runJob() below, before a job of one of the thirteen
+// One question, asked in two places: by runJob() below, before a job of one of the fourteen
 // reaches the air, and by a caller that prices a claimed job before it runs it. An extension's
-// own type is never asked - IJobExtension.h: a type that is none of the thirteen is the
+// own type is never asked - IJobExtension.h: a type that is none of the fourteen is the
 // extension's to run or decline - and a runner with no mesh declines nothing.
 bool JobRunner::meshDeclines(const ClaimedJob& job) const {
   if (mesh_ == nullptr) return false;
@@ -2082,8 +2665,8 @@ Outcome JobRunner::runJob(const ClaimedJob& job, Context& ctx, size_t& dataLen) 
     LOG_W("jobs: job %lld %s: the lease had already run out; nothing was sent", job.id, job.type);
     return Outcome::Timeout;
   }
-  // A type that is none of the thirteen is the extension's to run or decline (IJobExtension.h),
-  // and the class rules of canRun() are the thirteen's; with no extension set it is `unsupported`
+  // A type that is none of the fourteen is the extension's to run or decline (IJobExtension.h),
+  // and the class rules of canRun() are the fourteen's; with no extension set it is `unsupported`
   // there, as before.
   const bool offered = extension_ != nullptr && !isKnownJobType(job.type);
   char why[200] = {0};
@@ -2091,7 +2674,7 @@ Outcome JobRunner::runJob(const ClaimedJob& job, Context& ctx, size_t& dataLen) 
     g_log.add("%s", why);
     return Outcome::Unsupported;
   }
-  // The mesh's own answer for one of the thirteen (IMesh::supports, task p1.6-23). A type it
+  // The mesh's own answer for one of the fourteen (IMesh::supports, task p1.6-23). A type it
   // cannot carry is not advertised, so the server routes none of it here - but a job claimed
   // before a heartbeat said so, or one bound to this agent, can still arrive, and it is
   // `unsupported` at no transaction with nothing sent, as a type nobody handles is. Asked
@@ -2121,6 +2704,41 @@ Outcome JobRunner::runJob(const ClaimedJob& job, Context& ctx, size_t& dataLen) 
     if (width > sizeof g_claimPath) width = sizeof g_claimPath;
     std::memcpy(g_claimPath, g_pathBytes, width);
   }
+  // **The claim's `path.home`, and the way back this job would tell** (task p1.34-98).
+  //
+  // The claim's `home` is handed to the mesh, which tells it **as it is** in place of the way out
+  // reversed: it is already in the order a repeater sends along. A `home` this firmware cannot
+  // read hop for hop is handed over at all, because half a path is a path to nowhere - the way
+  // out reversed stands, which is what every claim got before this task.
+  //
+  // And `g_wayBack` is what the way back **would** be if it went now: the claim's `home`, or the
+  // claim's path reversed. That is what the table of ways back told is asked about before the
+  // first send of a job that makes no login, and a row it writes afterwards holds what really
+  // went out (`tellTheWayBack` above).
+  std::memset(g_wayBack, 0, sizeof g_wayBack);
+  ctx.hasWayBack = false;
+  ctx.wayBackLen = 0;
+  uint8_t homeSize = 0;
+  const uint8_t homeHopCount = homeToBytes(job, g_wayBack, sizeof g_wayBack, homeSize);
+  const bool homeRead = job.hasPathHome && (job.pathHomeCount == 0 || homeHopCount == job.pathHomeCount);
+  if (homeRead) {
+    mesh_->setClaimWayHome(g_wayBack, homeHopCount, homeSize > 0 ? homeSize : 1);
+    ctx.hasWayBack = true;
+    ctx.wayBackLen = static_cast<uint8_t>(((homeSize > 0 ? homeSize - 1 : 0) << 6) | homeHopCount);
+    g_log.add("the claim names the way home: %d hop(s), told as they are and not reversed", job.pathHomeCount);
+  } else {
+    if (job.hasPathHome) {
+      g_log.add("the claim's way home could not be read hop for hop: the way out reversed stands");
+    }
+    std::memset(g_wayBack, 0, sizeof g_wayBack);
+    ctx.hasWayBack = ctx.hasClaimPath;
+    ctx.wayBackLen = ctx.claimPathLen;
+    if (hops > 0 && hashSize > 0 && static_cast<size_t>(hops) * hashSize <= sizeof g_wayBack) {
+      for (uint8_t i = 0; i < hops; i++) {
+        std::memcpy(&g_wayBack[i * hashSize], &g_pathBytes[(hops - 1 - i) * hashSize], hashSize);
+      }
+    }
+  }
   g_log.add("path %s", mesh_->hasPath() ? "from the server" : "unknown: the mesh floods");
   // The local door (IMesh::answersLocally, task p1.10-40), said once on the job's page: this is
   // why the result reports no transaction and why the job was not paced by the airtime budget.
@@ -2141,6 +2759,7 @@ Outcome JobRunner::runJob(const ClaimedJob& job, Context& ctx, size_t& dataLen) 
   if (std::strcmp(job.type, "clock.sync") == 0) return runClockSync(job, ctx, dataLen);
   if (std::strcmp(job.type, "password.set") == 0) return runPasswordSet(job, ctx, dataLen);
   if (std::strcmp(job.type, "reboot") == 0) return runReboot(job, ctx, dataLen);
+  if (std::strcmp(job.type, "route.flood") == 0) return runRouteFlood(job, ctx, dataLen);
   if (offered) return runExtension(job, ctx, dataLen);
   return Outcome::Unsupported;
 }
@@ -2166,8 +2785,8 @@ class JobRunner::ExtensionJob : public JobContext, public ResultWriter {
       dataLen_ = 0;
       return false;
     }
-    std::memcpy(runner_.scratch_.data, json, len);
-    runner_.scratch_.data[len] = '\0';
+    std::memcpy(runner_.scratch_.data(), json, len);
+    runner_.scratch_.data()[len] = '\0';
     dataLen_ = len;
     return true;
   }
@@ -2198,14 +2817,29 @@ bool JobRunner::post(long long jobId, const char* body, size_t len) {
   // in front of it. The flush is the bounded one and there is no other (task p1.6-21): a wake's
   // budget covers the job step's posts as it covers the rest.
   const uint32_t failuresBefore = postFailures_;
+  postRefusedJob_ = 0;
+  postRefusedWith_ = 0;
   flushResults();
   if (results_.empty() && mayPost(len)) {
     // What the answer said about more work waiting is read here and nowhere else, from the body
     // this call already had: a wake claims again on it (task p1.20-69).
     bool waiting = false;
-    const bool took = spend(len, [&] { return server_->postJobResult(jobId, body, len, waiting); });
+    int refusedWith = 0;
+    const bool took = spend(len, [&] { return server_->postJobResult(jobId, body, len, waiting, refusedWith); });
     lastResultJobsWaiting_ = took && waiting;
     if (took) return true;
+    if (refusedWith != 0) {
+      // The server answered, and its answer is a verdict on **this body** (task p1.22-72): the
+      // same bytes at every wake for ever would be refused again, so the result is not kept. It is
+      // dropped here, before the buffer ever sees it - counted, said, and marked on the job -
+      // which is also what keeps it out of the claim's `holding` and out of the kept image.
+      noteRefused(jobId, refusedWith);
+      // The record of this job does not exist yet - `remember()` is the line after `post()` at
+      // every call site - so the status is handed to it rather than written here.
+      postRefusedJob_ = jobId;
+      postRefusedWith_ = refusedWith;
+      return false;
+    }
     postFailures_++;
   } else if (postFailures_ == failuresBefore) {
     // Not the server: what stopped this was the wake's own bytes or its uplink seconds, here or
@@ -2239,6 +2873,20 @@ void JobRunner::markPosted(long long jobId) {
   }
 }
 
+void JobRunner::noteRefused(long long jobId, int httpStatus) {
+  resultsRefused_++;
+  lastRefusedWith_ = httpStatus;
+  // The one record of it on the board, beside the counter: a line with the job and the status, so
+  // that a console that watched the wake can see which result was dropped and why. A result is not a
+  // secret - it is a reading of a repeater - but no body is printed here all the same: the status
+  // is the whole of what a person needs to take this to the server's own record of the job.
+  LOG_W("jobs: the result of job %lld was refused by the server: http %d; it is dropped and will not be sent again",
+        jobId, httpStatus);
+  for (int i = 0; i < recentCount_; i++) {
+    if (recent_[i].id == jobId) recent_[i].refusedWith = httpStatus;
+  }
+}
+
 int JobRunner::flushResults() {
   int posted = 0;
   while (!results_.empty()) {
@@ -2260,8 +2908,19 @@ int JobRunner::flushResults() {
       return posted;
     }
     bool waiting = false;
-    if (!spend(len, [&] { return server_->postJobResult(jobId, body, len, waiting); })) {
+    int refusedWith = 0;
+    if (!spend(len, [&] { return server_->postJobResult(jobId, body, len, waiting, refusedWith); })) {
       lastResultJobsWaiting_ = false;
+      if (refusedWith != 0) {
+        // **Refused, not unreached** (task p1.22-72): the server answered and its answer is about
+        // these bytes, so posting them again at the next wake and the wake after it would only be
+        // refused again - and while this one sat oldest, every result behind it waited. It goes,
+        // it is counted and said, and the flush carries on with the next. `postFailures_` does not
+        // move and nothing backs off: the server is answering, and the link is well.
+        noteRefused(jobId, refusedWith);
+        results_.popOldest();
+        continue;
+      }
       postFailures_++;
       return posted;
     }
@@ -2284,6 +2943,11 @@ void JobRunner::remember(const ClaimedJob& job, Outcome outcome, int transaction
   r.transactions = transactions;
   r.atEpoch = clock_->now();
   r.posted = posted;
+  // What this job's own post was refused with, if it was (task p1.22-72). Read once and cleared,
+  // and only ever for the job it was set for.
+  r.refusedWith = postRefusedJob_ == job.id ? postRefusedWith_ : 0;
+  postRefusedJob_ = 0;
+  postRefusedWith_ = 0;
   if (recentCount_ < kRemembered) recentCount_++;
 }
 
@@ -2444,6 +3108,26 @@ void JobRunner::runClaimed(int i) {
   const bool hadPath = mesh_->hasPath();
   const int pathCount = mesh_->describePath(g_pathHops, kMaxClaimPathHops);
   for (int h = 0; h < pathCount; h++) g_pathPtrs[h] = g_pathHops[h];
+  // **The way back the last telling of this job named** (task p1.34-99), as the hops the result's
+  // `pathHome` carries. They are written into the scratch the way home's own hops were written
+  // into by `learned()` - that handler has serialised its result into `g_data` long before this
+  // line, so the buffer is free, which is what a scratch buffer is for. Read from `ctx`, not from
+  // the mesh: what a repeater holds is what was **told** to it, and the mesh's own way home may be
+  // one this board refused to tell (D-33) or one no job of this board ever sent.
+  int homeCount = 0;
+  if (ctx.hasWayBackTold) {
+    const int size = (ctx.wayBackToldLen >> 6) + 1;
+    homeCount = ctx.wayBackToldLen & 63;
+    if (homeCount > kMaxClaimPathHops) homeCount = kMaxClaimPathHops;
+    for (int h = 0; h < homeCount; h++) {
+      toHexLower(&ctx.wayBackToldPath[static_cast<size_t>(h) * size], static_cast<size_t>(size), g_homeHops[h]);
+      g_homePtrs[h] = g_homeHops[h];
+    }
+  }
+  // **And the relay of a way back nothing was sent after** (task p1.34-99): a job whose last
+  // packet was the way back itself, and one whose send after it could not even be built. The
+  // window is the same five seconds, measured by the mesh from the moment the packet went.
+  noteWayBackAir(ctx);
   mesh_->endJob();
 
   char clientId[48];
@@ -2474,7 +3158,12 @@ void JobRunner::runClaimed(int i) {
   // Whatever the outcome, as the .NET runner reports `RanBelowClassAs`: what the login was is a
   // fact about the login, and a request that failed afterwards does not unsay it. Absent on every
   // other job, which is every job that ran at the class it asked for.
-  report.loggedInAs = ctx.ranBelowClass ? permissionName(ctx.ranBelowClassRole) : nullptr;
+  // **And the tier a blank login of a job on the access list was answered at** (task p1.33-97):
+  // the blank login at admin of a pair granted at admin, and the blank login after a silence,
+  // each where the answer was **below** what the job needed. A `none` job that made no login
+  // carries none at all, which is what the server reads as *no login was made* rather than as a
+  // login that fell short.
+  report.loggedInAs = ctx.ranBelowClass ? permissionName(ctx.ranBelowClassRole) : ctx.loggedInAs;
   // **The clock the last answered login of this job showed, and ours at that moment**
   // (meshmaster.dk's task p4.37-210). Whatever the outcome, as `loggedInAs` is: a login that was
   // answered said what time the repeater thought it was, and a request lost after it does not
@@ -2483,6 +3172,46 @@ void JobRunner::runClaimed(int i) {
   report.hasClock = ctx.hasRepeaterClock;
   report.repeaterClockS = ctx.repeaterClockS;
   report.agentClockS = ctx.agentClockS;
+  // **What the line that ends a region load came to**, whenever one went out at all (task
+  // p1.33-96): the server reads it as the mark on this repeater - set, cleared, or left where it
+  // is - and as whether its regions have to be read again.
+  report.regionLoad = ctx.regionLoad;
+  // **What this job did about logging in**, last of all (task p1.33-97): `none` for a job that
+  // made no login at all, and absent for every job that logged in as before, which is every job
+  // the server did not mark - so an exit node of this build against a server without
+  // meshmaster.dk's task 296 writes no such member, because no claim ever says the word.
+  //
+  // **`afterSilence` is not written any more** (task p1.36-102): the one blank login an unanswered
+  // packet earned has gone, so a `none` job is `none` whatever became of its packets. The word is
+  // still read on the other side, from an agent built before the task.
+  report.login = ctx.noLogin ? kJobLoginNone : nullptr;
+  // **Which way back this job told, and where its hops came from** (task p1.34-99;
+  // meshmaster.dk's task p4.65-297), last but one. `pathUsed` above is the way **out** and this is
+  // the way **home**, in the order travelled and never reversed; the two members go together or
+  // not at all, and both are the **last** telling of the job, which is the one the repeater holds.
+  // Absent from every job that told no way back - a job whose sends all flooded, a job of a mesh
+  // that tells none - which is what every result of an exit node before task p1.21-71 is.
+  report.hasPathHome = ctx.hasWayBackTold;
+  report.pathHome = g_homePtrs;
+  report.pathHomeCount = homeCount;
+  report.pathHomeFrom = ctx.hasWayBackTold ? wayHomeName(ctx.wayBackToldFrom) : nullptr;
+  // **And what the first hop was heard doing with this job's own packets** (task p1.34-99).
+  // Evidence and nothing else: no outcome, no retry and no credential of this job was decided by
+  // it. Absent from a job that sent nothing through a hop.
+  report.air = ctx.air;
+  // **The level this job's own answered login carried**, last of all (task p1.37-104;
+  // meshmaster.dk's task p4.66-301). Whatever the outcome, as the clock pair above is: a login
+  // that was answered said what level the firmware is, and a request lost after it does not unsay
+  // it. Absent from a job that made no login of its own, from a login nobody answered, and from an
+  // answer that carried no level - all three of which leave `ctx.hasFirmwareLevel` false.
+  //
+  // **And from a `none` job**, whose level came from the claim and not from an answer (task
+  // p1.36-103): `ctx.firmwareLevel` is filled before such a job's first send from what the server
+  // last saw, and writing it back would turn the server's own reading into fresh evidence of a
+  // login this job never made. `ctx.noLogin` is the one state that says so, because a `none` job
+  // makes no login at all (task p1.36-102 took the last one off).
+  report.hasFirmwareLevel = ctx.hasFirmwareLevel && !ctx.noLogin;
+  report.firmwareLevel = ctx.firmwareLevel;
 
   LOG_I("jobs: job %lld: %s after %d transaction(s)%s%s", job.id, outcomeName(outcome), ctx.transactions,
         failedAt == nullptr ? "" : ", failed at the ", failedAt == nullptr ? "" : failedAt);
@@ -2494,6 +3223,23 @@ void JobRunner::runClaimed(int i) {
     posted = post(job.id, g_body, len);
   }
   ran_++;
+  // **What this job heard, for the table of ways back told** (task p1.36-102). A repeater that
+  // restarts comes back with this exit node's entry and its `out_path` read from flash, so it
+  // answers along a path this board may never have told it - and nothing an exit node can see says
+  // so. Three jobs in a row that heard **nothing at all** buy one more telling before the next
+  // one's first send, and anything heard - a reply to a request, a console reply, an answered
+  // login - puts the count back to 0.
+  //
+  // Only a job that **asked** is counted. A job refused before anything went on the air - a claim
+  // short of its level, a lease that had run out, a type this mesh declines - heard nothing
+  // because it said nothing, and nothing of that is evidence about the way home.
+  if (ctx.transactions > 0) {
+    if (ctx.heardFromTheRepeater) {
+      waysBack_.heard(job.repeaterKey);
+    } else {
+      waysBack_.nothingHeard(job.repeaterKey);
+    }
+  }
   remember(job, outcome, ctx.transactions, posted);
   open_ = nullptr;
 }
@@ -2544,6 +3290,12 @@ void JobRunner::report(TextOut& out) const {
   out.printf("claims    %lu made, %lu job(s) run, %lu result(s) not taken first time\r\n",
              static_cast<unsigned long>(claims_), static_cast<unsigned long>(ran_),
              static_cast<unsigned long>(postFailures_));
+  // Only when it has happened: a board that has never had a result refused says nothing about it,
+  // and one that has says how many and what the last was answered with (task p1.22-72).
+  if (resultsRefused_ > 0) {
+    out.printf("refused   %lu result(s) refused by the server and dropped; the last with http %d\r\n",
+               static_cast<unsigned long>(resultsRefused_), lastRefusedWith_);
+  }
   out.printf("buffer    %u result(s) waiting of %u, %u of %u bytes; %lu dropped, %lu held in all\r\n",
              static_cast<unsigned>(results_.count()), static_cast<unsigned>(ResultBuffer::kMaxResults),
              static_cast<unsigned>(results_.bytes()), static_cast<unsigned>(ResultBuffer::kCapacityBytes),
@@ -2567,8 +3319,18 @@ void JobRunner::report(TextOut& out) const {
   for (int i = 0; i < recentCount_; i++) {
     const Record& r = recent_[i];
     formatClock(r.atEpoch, when, sizeof when);
+    char mark[48];
+    if (r.posted) {
+      mark[0] = '\0';
+    } else if (r.refusedWith != 0) {
+      // Not *(not posted)*, which reads as "still on its way": this result was posted, turned
+      // away for what it said, and dropped (task p1.22-72).
+      std::snprintf(mark, sizeof mark, "  (refused by the server: http %d)", r.refusedWith);
+    } else {
+      std::snprintf(mark, sizeof mark, "  (not posted)");
+    }
     out.printf("  %-8lld %-11s %-13s %d tx  %s%s\r\n", r.id, r.type, outcomeName(r.outcome), r.transactions, when,
-               r.posted ? "" : "  (not posted)");
+               mark);
   }
 }
 
@@ -2588,6 +3350,40 @@ void JobRunner::reportSessions(TextOut& out) const {
                static_cast<unsigned long>((now - s->loggedInAtMs) / 1000));
   }
   if (!any) out.println("live      none");
+  // **The way back, beside the sessions** (task p1.33-97): which repeaters this exit node has told
+  // the way home to since it started, and along which hops. A session is ten minutes and a way
+  // back is the repeater's flash, so the two tables say different things about the same pair -
+  // and a job that logs in to nobody is paced by this one. Nothing in a row is a secret: a public
+  // key and the hops a packet goes by.
+  out.printf("way back  %u repeater(s) of %u slots told since this board started; a job with no login tells one where "
+             "this table does not hold its path, and again after three jobs in a row heard nothing\r\n",
+             static_cast<unsigned>(waysBack_.count()), static_cast<unsigned>(WayBackStore::kMaxRemembered));
+  bool told = false;
+  for (size_t i = 0; i < WayBackStore::kMaxRemembered; i++) {
+    const WayBackTold* row = waysBack_.slot(i);
+    if (row == nullptr) continue;
+    if (!told) {
+      out.println("told      repeater key (first 12), hops, path width, jobs in a row that heard nothing");
+    }
+    told = true;
+    const unsigned hops = static_cast<unsigned>(row->pathLen & 63);
+    const unsigned width = static_cast<unsigned>((row->pathLen >> 6) + 1);
+    // **And how many jobs in a row heard nothing from it** (task p1.36-102), where that is not 0:
+    // at three the next job tells this repeater the way back again, which is the one reading a
+    // bench has of a repeater that restarted and answers along a path nobody here told it.
+    char silent[48] = {0};
+    if (row->silentJobs > 0) {
+      std::snprintf(silent, sizeof silent, ", %u job(s) in a row heard nothing", static_cast<unsigned>(row->silentJobs));
+    }
+    if (!row->hasPath) {
+      out.printf("  %.12s...  no path: its sends flood, and a flood is preceded by nothing%s\r\n", row->key, silent);
+    } else if (hops == 0) {
+      out.printf("  %.12s...  direct (the empty path)%s\r\n", row->key, silent);
+    } else {
+      out.printf("  %.12s...  %u hop(s), %u byte(s) a hop%s\r\n", row->key, hops, width, silent);
+    }
+  }
+  if (!told) out.println("told      none");
 }
 
 void JobRunner::describe(char* out, size_t cap) const {
@@ -2597,14 +3393,31 @@ void JobRunner::describe(char* out, size_t cap) const {
     return;
   }
   const Record& r = recent_[0];
-  std::snprintf(out, cap, "%lu run, %lu transaction(s); last job %lld %s %s after %d tx", static_cast<unsigned long>(ran_),
-                static_cast<unsigned long>(gate_.transmissions()), r.id, r.type, outcomeName(r.outcome),
-                r.transactions);
+  // What a refusal adds, and only when there has been one: the count and the last status, so that
+  // `status` alone says a result was dropped by the server's verdict rather than lost (task
+  // p1.22-72). `jobs` is where the job it belonged to is.
+  char refused[64];
+  refused[0] = '\0';
+  if (resultsRefused_ > 0) {
+    std::snprintf(refused, sizeof refused, "; %lu result(s) refused (last http %d)",
+                  static_cast<unsigned long>(resultsRefused_), lastRefusedWith_);
+  }
+  std::snprintf(out, cap, "%lu run, %lu transaction(s); last job %lld %s %s after %d tx%s",
+                static_cast<unsigned long>(ran_), static_cast<unsigned long>(gate_.transmissions()), r.id, r.type,
+                outcomeName(r.outcome), r.transactions, refused);
 }
 
 // ------------------------------------------------------------------ the flood scope
 
 FloodMode JobRunner::scopeTheNextSend() {
+  // **A scope the job named is scoped, whatever this board's setting is** (task p1.29-86): the
+  // mesh already holds that region's key for this one flood, and `flood.unscoped` and a
+  // `flood.scope` of `*` are about this board's own floods and have nothing to say about a send
+  // a survey chose the region for.
+  if (namedFloodScope_ != nullptr) {
+    mesh_->setFloodMode(FloodMode::Scoped);
+    return FloodMode::Scoped;
+  }
   const FloodMode mode = flood_.modeForNextFlood(mesh_->floodScope());
   mesh_->setFloodMode(mode);
   return mode;
@@ -2613,7 +3426,18 @@ FloodMode JobRunner::scopeTheNextSend() {
 void JobRunner::noteSend(SendResult sent, FloodMode mode) { flood_.sent(sent == SendResult::Flood, mode); }
 
 void JobRunner::describeSend(SendResult sent, FloodMode mode, char* out, size_t cap) const {
-  FloodPolicy::describeSend(sent == SendResult::Direct, mode, mesh_->floodScope(), out, cap);
+  // The scope the send went out in, which for the one flood of a `route.flood` is the region the
+  // job named and not this board's (task p1.29-86), so the job's log says which one it was.
+  const char* scope = namedFloodScope_ != nullptr ? namedFloodScope_ : mesh_->floodScope();
+  FloodPolicy::describeSend(sent == SendResult::Direct, mode, scope, out, cap);
+  // **And the hops it went out through** (task p1.34-99). A direct send is carried by the hops of
+  // the path this job holds, `path[0]` first - each takes itself off the front and passes it on
+  // (`src/Mesh.cpp` ~L88-105 at the pin) - and until now the log said only *direct*, of a packet
+  // that may have crossed two repeaters. A pair of no hops has none to name and reads as it
+  // always did; a flood names none either, because nobody knows yet which way it will go.
+  if (sent != SendResult::Direct) return;
+  char hops[kMaxClaimPathHops][8];
+  appendHops(out, cap, " via ", hops, mesh_->describePath(hops, kMaxClaimPathHops));
 }
 
 void JobRunner::describeFlood(char* out, size_t cap) const {
@@ -2645,6 +3469,9 @@ void JobRunner::describeFlood(char* out, size_t cap) const {
 #undef g_pathPtrs
 #undef g_pathBytes
 #undef g_claimPath
+#undef g_homeHops
+#undef g_homePtrs
+#undef g_wayBack
 #undef g_roundTrip
 #undef g_snapshot
 #undef g_acl
