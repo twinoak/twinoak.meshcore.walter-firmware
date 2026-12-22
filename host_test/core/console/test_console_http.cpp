@@ -1,11 +1,13 @@
 // The console's three HTTPS lines (task p3-02; docs/console.md): `http get <url>`, `fetch
-// <base-url> [candidate|scanner]` and `trust tls` - what each says on the rig the other console
+// <base-url> [candidate|scanner|base]` and `trust tls` - what each says on the rig the other console
 // tests use, with the scripted server behind the firmware's own HTTP; what a build without a
 // client, without a store, or with the uplink down says instead; and the parser's refusals.
 #include <doctest.h>
 
+#include <cstring>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "core/board/radio_pins.h"
 #include "core/console/console.h"
@@ -120,6 +122,7 @@ TEST_CASE("the parser takes the three lines and refuses the rest") {
   CHECK(parseLine("fetch https://r.example/v1").command.which == static_cast<std::uint8_t>(core::image::Which::kCandidate));
   CHECK(parseLine("fetch https://r.example/v1 candidate").command.which == static_cast<std::uint8_t>(core::image::Which::kCandidate));
   CHECK(parseLine("fetch https://r.example/v1 scanner").command.which == static_cast<std::uint8_t>(core::image::Which::kScanner));
+  CHECK(parseLine("fetch https://r.example/v1 base").command.which == static_cast<std::uint8_t>(core::image::Which::kBase));
   CHECK(std::string(parseLine("fetch https://r.example/v1 scanner").command.url) == "https://r.example/v1");
   // Task p3-03: no base URL means the `fetch.url` setting, so the parser takes a bare `fetch`
   // and leaves the URL empty; the console is the one that knows whether a setting is there.
@@ -130,9 +133,12 @@ TEST_CASE("the parser takes the three lines and refuses the rest") {
   CHECK(parseLine("fetch scanner").command.which == static_cast<std::uint8_t>(core::image::Which::kScanner));
   CHECK(std::string(parseLine("fetch scanner").command.url).empty());
   CHECK(parseLine("fetch candidate").command.which == static_cast<std::uint8_t>(core::image::Which::kCandidate));
+  CHECK(parseLine("fetch base").command.which == static_cast<std::uint8_t>(core::image::Which::kBase));
+  CHECK(std::string(parseLine("fetch base").command.url).empty());
   CHECK_FALSE(parseLine("fetch https://r.example/v1 golden").ok);
   CHECK(has(parseLine("fetch https://r.example/v1 golden").error, "promotion"));
   CHECK_FALSE(parseLine("fetch https://r.example/v1 bridge").ok);
+  CHECK(has(parseLine("fetch https://r.example/v1 bridge").error, "not one of candidate, scanner, base"));
   CHECK_FALSE(parseLine("fetch https://r.example/v1 scanner now").ok);
 
   CHECK(parseLine("trust tls").command.verb == Verb::kTrustTls);
@@ -295,6 +301,61 @@ TEST_CASE("fetch: the three steps and the six checks on the console, stored into
   CHECK(has(rig.run("fetch https://server.example/r"), "error: fetch: this build has no image store"));
 }
 
+TEST_CASE("fetch <base-url> base: the release's provision file into the slot's base, checks 1 to 4 and 5p") {
+  // Until task p20-02 a base reached a Walter one way only - `walterctl push --as base` over the
+  // cable - so a person with a laptop and no walterctl, and a unit whose release is on a server,
+  // could not give a slot its base at all. `fetch` takes the word now as it takes `candidate` and
+  // `scanner`, and what it stores is the same record the push leaves (docs/console.md, *The
+  // board's base*).
+  HttpConsole rig;
+  rig.run("lte up");
+  const bench::BaseFile base("base-small");
+  rig.http.server.serve("/r/manifest.json", base.manifest);
+  rig.http.server.serve("/r/manifest.json.sig",
+                        std::vector<std::uint8_t>(base.signature.begin(), base.signature.end()));
+  const std::string text0(base.manifest.begin(), base.manifest.end());
+  const std::size_t use = text0.find("\"use\": \"provision\"");
+  REQUIRE(use != std::string::npos);
+  const std::size_t name_at = text0.find("\"name\": \"", use) + 9;
+  const std::string name = text0.substr(name_at, text0.find('"', name_at) - name_at);
+  rig.http.server.serve("/r/" + name, base.file);
+
+  const std::string text = rig.run("fetch https://server.example/r base");
+  INFO(text);
+  CHECK(has(text, "fetch: https://server.example/r into the base of slot 0: manifest.json, its "
+                  ".sig, checks 1 to 4 and 5p, the provision file"));
+  CHECK(has(text, "fetch: check 1, the signature: passed"));
+  CHECK(has(text, ("fetch: check 3, the image for this slot: passed - " + name).c_str()));
+  CHECK(has(text, "fetch: check 5p, the manifest's region against this build's: passed"));
+  CHECK(has(text, "fetch: check 4, the file's size and hash: passed"));
+  CHECK(has(text, "fetch: check 5p, the base against this build's region for the board: passed"));
+  CHECK_FALSE(has(text, "fetch: check 6, the region: passed"));
+  CHECK(has(text, "is the board's base; 'image list' shows it"));
+
+  // The record a push over the cable leaves, field for field: the base's hash, §4a's summary and
+  // the `provision` use. (`image verify base` is `test_console_image.cpp`'s: this rig hands the
+  // console no receiver, so its `image` lines are not in it.)
+  const core::image::Record held = rig.store.read(core::image::Which::kBase);
+  REQUIRE(held.present);
+  CHECK(held.use == core::image::Use::kProvision);
+  CHECK(held.size == base.file.size());
+  CHECK(held.base.bootloader == base.row->bootloader);
+  CHECK(held.base.softdevice_id == 140u);
+  CHECK(rig.store.store.verify(core::image::Which::kBase, core::board::Slot{0}) ==
+        core::image::StoreError::kNone);
+  bench::StoreBench pushed_to;
+  REQUIRE(pushed_to.putBase(core::board::Slot{0}, base) == core::image::StoreError::kNone);
+  const core::image::Record pushed = pushed_to.read(core::image::Which::kBase);
+  REQUIRE(pushed.present);
+  CHECK(std::memcmp(held.sha256, pushed.sha256, sizeof held.sha256) == 0);
+  CHECK(std::string(held.version) == std::string(pushed.version));
+  CHECK(held.base.flash_bytes == pushed.base.flash_bytes);
+  CHECK(held.base.uicr_word_count == pushed.base.uicr_word_count);
+  // And nothing of the three images was touched.
+  CHECK_FALSE(rig.store.read(core::image::Which::kCandidate).present);
+  CHECK_FALSE(rig.store.read(core::image::Which::kGolden).present);
+}
+
 TEST_CASE("trust tls: the roots, their fingerprints and expiry, the slots' state before and after the first request") {
   HttpConsole rig;
   std::string text = rig.run("trust tls");
@@ -327,6 +388,6 @@ TEST_CASE("help lists the three") {
   HttpConsole rig;
   const std::string text = rig.run("help");
   CHECK(has(text, "http get <url>"));
-  CHECK(has(text, "fetch [base-url] [candidate|scanner]"));
+  CHECK(has(text, "fetch [base-url] [candidate|scanner|base]"));
   CHECK(has(text, "trust tls"));
 }

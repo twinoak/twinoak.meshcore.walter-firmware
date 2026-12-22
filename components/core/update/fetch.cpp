@@ -258,7 +258,8 @@ FetchResult Fetch::fetchInto(const char* base_url, image::TransferTarget& target
   if (r.verdict != net::Verdict::kOk) return finish(FetchVerdict::kFailed, r.why);
   printf("fetch: manifest.json.sig, %lu bytes\n", static_cast<unsigned long>(signature_sink.size()));
 
-  // 2. Checks 1, 2, 3 and the manifest's half of 6 - before a byte of the image is asked for.
+  // 2. Checks 1, 2, 3 and the manifest's half of 6 - or, for the slot's base, of 5p - before a
+  // byte of the image is asked for.
   const image::Outcome judged = verdict_.judgeManifest(manifest_, manifest_sink.size(), signature_,
                                                        signature_sink.size(), target.needs(),
                                                        target.use(), target.profile());
@@ -276,9 +277,12 @@ FetchResult Fetch::fetchInto(const char* base_url, image::TransferTarget& target
   print("fetch: check 2, the manifest: passed\n");
   printf("fetch: check 3, the image for this slot: passed - %s, %lu bytes, version %s\n",
          expected.name(), static_cast<unsigned long>(expected.size()), expected.version());
-  print("fetch: check 6, the manifest's region against this build's: passed\n");
+  print(target.use() == image::Use::kProvision
+            ? "fetch: check 5p, the manifest's region against this build's: passed\n"
+            : "fetch: check 6, the manifest's region against this build's: passed\n");
 
-  // 3. The file, into the slot. The store resumes an interrupted write of this very file.
+  // 3. The file - the image, or the base - into the slot. The store resumes an interrupted write
+  // of this very file.
   const char* refused = target.beginWrite(expected);
   if (refused != nullptr) return finish(FetchVerdict::kStoreRefused, refused);
   result.resumed_from = target.written();
@@ -364,13 +368,32 @@ FetchResult Fetch::fetchInto(const char* base_url, image::TransferTarget& target
     clear();  // the bytes are not this file: nothing may resume into them
     return finish(FetchVerdict::kRefused, file.why);
   }
+  // **One of the two tokens, never both** (task p20-02): an image's is an AcceptedImage and a
+  // `provision` file's an AcceptedBase, and each goes through the door of the target that takes
+  // it - the same two doors `Receiver::onCommit` hands the cable's transfer to
+  // (core/image/receive.cpp). A base has no descriptor to report, which is why it has its own
+  // token at all (core/image/verdict.h).
+  const image::AcceptedImage* token = verdict_.accepted();
+  const image::AcceptedBase* base = verdict_.acceptedBase();
+  if (token == nullptr && base == nullptr) {
+    clear();
+    return finish(FetchVerdict::kStoreRefused, "the verdict gave no token");
+  }
   print("fetch: check 4, the file's size and hash: passed\n");
-  print("fetch: check 5, the descriptor inside the file: passed\n");
-  print("fetch: check 6, the region: passed\n");
-  const image::AcceptedImage& accepted = *verdict_.accepted();
-  std::memcpy(result.image_id, accepted.image().id, sizeof result.image_id);
-  result.descriptor = accepted.descriptor();
-  refused = target.commit(accepted);
+  if (base != nullptr) {
+    print("fetch: check 5p, the base against this build's region for the board: passed\n");
+  } else {
+    print("fetch: check 5, the descriptor inside the file: passed\n");
+    print("fetch: check 6, the region: passed\n");
+  }
+  if (token != nullptr) {
+    std::memcpy(result.image_id, token->image().id, sizeof result.image_id);
+    result.descriptor = token->descriptor();
+    refused = target.commit(*token);
+  } else {
+    std::memcpy(result.image_id, base->image().id, sizeof result.image_id);
+    refused = target.commit(*base);
+  }
   if (refused != nullptr) {
     target.abandonWrite();
     return finish(FetchVerdict::kStoreRefused, refused);

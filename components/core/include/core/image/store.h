@@ -10,8 +10,9 @@
 // And, since task p5-01, one thing beside them that is **not** an image: the slot's **base**
 // (spec/FIRMWARE-MANIFEST.md §4a, spec/SYSTEM.md S-5a) - the MBR, SoftDevice and bootloader a
 // factory radio has to be given before any of our images can run on it, as an Intel HEX file. It
-// is in the store because it arrives the way an image does, over the same transfer, judged by the
-// same manifest; everything else about it differs, and the differences all point one way: a base
+// is in the store because it arrives the way an image does - over the same transfer from a cable,
+// or the same download from a server (task p20-02) - judged by the same manifest; everything else
+// about it differs, and the differences all point one way: a base
 // is never promoted, never health-checked, never flashed by an update, and the one door that
 // writes a base takes an AcceptedBase (core/image/verdict.h) and nothing else.
 //

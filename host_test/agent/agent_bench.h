@@ -56,6 +56,20 @@ inline std::string fileName(const std::vector<std::uint8_t>& manifest, const cha
 }
 inline std::string swdName(const std::vector<std::uint8_t>& manifest) { return fileName(manifest, "swd"); }
 inline std::string otaName(const std::vector<std::uint8_t>& manifest) { return fileName(manifest, "ota"); }
+// The release's base: the one file whose `use` is `provision` (spec/FIRMWARE-MANIFEST.md §4a).
+inline std::string provisionName(const std::vector<std::uint8_t>& manifest) {
+  return fileName(manifest, "provision");
+}
+
+// The manifest's own `version`, out of the same pretty-printed text: the third key of the object,
+// so the first `"version": "` in it is the release's and not a `requires` one.
+inline std::string manifestVersion(const std::vector<std::uint8_t>& manifest) {
+  const std::string text(manifest.begin(), manifest.end());
+  const std::size_t at = text.find("\"version\": \"");
+  REQUIRE(at != std::string::npos);
+  const std::size_t begin = at + 12;
+  return text.substr(begin, text.find('"', begin) - begin);
+}
 
 // The swd file's name of the image whose `role` is the one asked for (task p16-02). `swdName`
 // above takes the first swd entry of the manifest, which is all a release with one image has;
@@ -91,6 +105,19 @@ inline void serveRelease(sim::ScriptedServer& server, const Candidate& image, co
   server.serve(base + "/" + kFilesDir + "/" + name, f, "\"" + sha256Hex(f) + "\"");
 }
 
+// A release whose file is the board's **base** served the same way (task p20-02): the manifest and
+// its signature under the base route, and the `provision` file under `{base}/files/{name}`. A
+// BaseFile carries a manifest of its own (host_test/core/image/store_bench.h), which names the
+// `provision` file and an `swd` file - only the first is ever asked for here.
+inline void serveBaseRelease(sim::ScriptedServer& server, const BaseFile& base,
+                             const std::string& at = kBase) {
+  server.serve(at + "/manifest.json", base.manifest, "\"m\"");
+  server.serve(at + "/manifest.json.sig",
+               std::vector<std::uint8_t>(base.signature.begin(), base.signature.end()), "\"s\"");
+  server.serve(at + "/" + kFilesDir + "/" + provisionName(base.manifest), base.file,
+               "\"" + sha256Hex(base.file) + "\"");
+}
+
 // The four payloads, as FirmwareOfferPayload.json, FirmwareApplyPayload.json, FirmwareStatePayload.json
 // and PowerCyclePayload.json have them.
 // `into` is the member task p16-02 added, at the end of the payload and left out by default:
@@ -105,6 +132,16 @@ inline std::string offerPayload(const Candidate& image, const char* product = ag
                     "\",\"size\":" + std::to_string(image.file.size());
   if (into != nullptr) out += ",\"into\":\"" + std::string(into) + "\"";
   return out + "}";
+}
+// The same payload for a release's **base** (task p20-02; `FirmwareOfferPayloadBase.json` is this
+// with the fixture's numbers): `into: "base"`, and `expectedSha256` and `size` are the `provision`
+// file's, as the contract of 22 December §1 says.
+inline std::string baseOfferPayload(const BaseFile& base, const char* product = agent::kProductRepeater,
+                                    const std::string& at = kBase, const std::string* expected = nullptr) {
+  const std::string sha = expected != nullptr ? *expected : sha256Hex(base.file);
+  return std::string("{\"releaseId\":7,\"product\":\"") + product + "\",\"version\":\"" +
+         manifestVersion(base.manifest) + "\",\"slot\":0,\"base\":\"" + at + "\",\"expectedSha256\":\"" +
+         sha + "\",\"size\":" + std::to_string(base.file.size()) + ",\"into\":\"base\"}";
 }
 inline std::string applyPayload(const std::string& expected_hex, const char* product = agent::kProductRepeater,
                                 bool first_install = false) {

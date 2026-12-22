@@ -112,6 +112,24 @@ constexpr std::uint32_t kIdleTimeoutMs = 20000;
 // transfer starts so that a mistake is visible rather than silent.
 constexpr const char* kDefaultBand = "868";
 
+// **The three words a slot's image is picked by**, asked of the store with nothing written (task
+// p20-02): the role (`scanner` for the scanner image, `repeater` for the two others and for the
+// base, which is listed under the repeater's image - §4a), the board this build knows for the
+// slot, and the band - the golden image's descriptor, else the candidate's, else kDefaultBand.
+//
+// `StoreTarget::begin()` is where these were worked out and is still their one implementation;
+// this is the same answer for a caller that is not opening a transfer at all. `twinoak.fw.state`
+// needs it for a slot that holds nothing and whose radio answers no HELLO - the server picks an
+// image by exactly these three words, and a slot that says none of them can never be offered its
+// first image (the contract of 22 December, §2) - and `twinoak.fw.offer` needs it to name the
+// image a base it already holds belongs to, a base record carrying §4a's summary where an image's
+// record carries a descriptor (core/image/store.h).
+//
+// False when this adapter has no radio in that slot. `band` is the caller's buffer, because the
+// Record the band is read off does not outlive the call.
+bool slotPicksBy(Store& store, Which which, board::Slot slot, const char** role, const char** board,
+                 char band[kBandSize]);
+
 // -- where a transfer's bytes go -----------------------------------------------------------------
 //
 // Every method that can refuse answers with a sentence (static text) or nullptr for "done". The

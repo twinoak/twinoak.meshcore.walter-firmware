@@ -39,6 +39,17 @@ charge on the strength of a figure nobody has is allowed, and whether the radio'
 taken away is left to the supervisor, which has a battery floor of its own over the last good
 reading (`core/supervisor/supervisor.h`).
 
+**The one exception is a first install.** A radio with no application has no gauge *and never will
+have one in that moment*: the INA3221 is on the radio's I²C and is read over the link, so the band
+`no-reading` on a new radio is not a battery that may be low, it is the absence of the one thing
+that could report it. A first install — `rak update --first-install` at the console, and
+`twinoak.fw.apply` with `firstInstall` from the server — therefore runs in `no-reading`, exactly as
+the update machine itself has always accepted a reading it could not have for that one kind
+(`core/update/radio_update.cpp`). A reading that *is* low or falling still refuses it: `saving` and
+`critical` are readings. And `no-reading` refuses every update that is not a first install, as
+before. Before this (task p20-02) a first install by job was refused on every new radio, which is
+the one job a new radio needs.
+
 ## The bands
 
 | Band | Battery | Interval | A wake may |
@@ -47,7 +58,7 @@ reading (`core/supervisor/supervisor.h`).
 | `normal` | between | **60 min** | everything but an update or a flash of either MCU — unless it is charging |
 | `saving` | below **3600 mV** | **360 min** (6 h) | check the radio, read power; the **modem only every 4th wake** |
 | `critical` | below **3400 mV** | **1440 min** (a day) | check the radio. **No modem, no flash, no power cycle** |
-| `no-reading` | the radio did not answer `POWER_GET` | **60 min** | the modem and the supervisor's own rules; no update, no flash |
+| `no-reading` | the radio did not answer `POWER_GET` | **60 min** | the modem and the supervisor's own rules; no update, no flash — **except a first install**, which is the one thing a radio with no gauge needs (below) |
 
 ### Hysteresis
 
