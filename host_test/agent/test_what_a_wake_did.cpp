@@ -128,12 +128,13 @@ TEST_CASE("a 401 halts the loop, and every wake after it says kHalted") {
   CHECK(out.reached == Reached::kHalted);
 }
 
-TEST_CASE("a unit with no server: kNotConfigured, every wake, and never *reached*") {
-  // The one thing AgentBench's own constructor cannot be asked for, so the world is turned by
-  // hand: the agent, and then the server's url taken off it.
+TEST_CASE("a unit with no token: kNotConfigured, every wake, and never *reached*") {
+  // The world is turned by hand: the agent, with **no token**. Until task p20-01 this test took
+  // the URL off instead; `server.url` has a default now, so a unit with no URL typed calls
+  // meshmaster.dk like any other and what leaves a unit unprovisioned is the token
+  // (`walter_agent/modem_uplink.h`, `configured()`).
   bench::WakeBench bench([](bench::WakeWorld& w) {
-    w.withAgent();
-    w.kv.put("srv_url", "");
+    w.withAgent(nullptr, nullptr);
   });
   bench.modemWorks();
   REQUIRE(bench.world.agent != nullptr);

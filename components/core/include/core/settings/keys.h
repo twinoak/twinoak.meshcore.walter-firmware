@@ -76,6 +76,29 @@ static_assert(kMaxValueLen <= interfaces::kKeyValueMax, "a value has to fit the 
 // kMaxUrlLength (1536, which a GitHub redirect needs) because this is a URL a person types.
 constexpr std::size_t kMaxUrlLen = 128;
 
+// **The server, by default** (task p20-01). There is one MeshMaster and every unit of this
+// firmware checks in with it, so `server.url` has a fallback the way `wake.interval` has `auto`:
+// a unit out of the factory already knows where to go, and the one thing a person types at the
+// cable is the token. `set server.url` replaces it - a staging server, a port, a path - and
+// `erase confirm` comes back to it. It is not a secret and it is printed everywhere a URL is.
+//
+// **It does not provision a unit.** With no `server.token` the agent makes no call at all
+// (`walter_agent/modem_uplink.h`, `configured()`), so a unit that has only this default is a unit
+// that says nothing to anybody - which is what every unit out of the factory is.
+constexpr const char* kDefaultServerUrl = "https://meshmaster.dk";
+static_assert(sizeof("https://meshmaster.dk") - 1 <= kMaxUrlLen, "the default URL has to fit");
+
+// The same thing with the scheme off: what `status` prints as the backend and what a scripted
+// server has to know the name of. The two are held together here rather than written twice.
+constexpr const char* kDefaultServerHost = "meshmaster.dk";
+namespace detail {
+constexpr bool sameText(const char* a, const char* b) {
+  return *a == *b && (*a == 0 || sameText(a + 1, b + 1));
+}
+}  // namespace detail
+static_assert(detail::sameText(kDefaultServerUrl + 8, kDefaultServerHost),
+              "the default host is the default URL without its https://");
+
 struct KeyDef {
   Key id;
   const char* name;       // what a person types: `lte.apn`

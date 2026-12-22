@@ -820,7 +820,7 @@ self receive ─► received ─► self switch ─► switching ─► restart 
 |---|---|---|---|
 | 1 | **the main loop**, with the board in the safe state | the console's first `tick()` - the main loop turning after `RadioPins` put the seven pins where they belong | never |
 | 2 | **`HELLO` exchanged with the radio** | the radio answers `HELLO` (or shows itself as a scanner, task p1-02's text mode) | the radio was **known down before the update**: the switch asked `HELLO` and recorded the answer in its journal entry; a caller that has classified the radio as down - the supervisor (task p2-05), or `self switch radio-down` on the console - says so. A dead radio does not condemn a good Walter image; a radio that answered before the update and is silent after it does. The classifications that count are `core::supervisor::radioKnownDown`: `silent`, `scanner` and `awaiting its first install` - the last because a slot with a bootloader and no application cannot answer until it is flashed, and **not** `unknown`, because a wake that has classified nothing waives nothing and the switch is refused instead |
-| 3 | **one exchange with the backend** over the uplink | `UplinkCheck::check()` says *reached* | **no server is configured**: the check says *not configured*. Until phase 3 there is no modem and no server, so this is every unit's state, and the trial confirms on conditions 1 and 2 |
+| 3 | **one exchange with the backend** over the uplink | `UplinkCheck::check()` says *reached* | **this unit has nothing to reach the server with**: the check says *not configured*. With the agent built that is **no `server.token`** — a unit nobody has provisioned sends no heartbeat at all, so there is no call to judge it by — and in any build a `server.url` this firmware cannot take apart. The trial then confirms on conditions 1 and 2 |
 
 The conditions are tried in order: `HELLO` every `kTrialHelloIntervalMs` once the loop turns; the
 uplink once the radio is settled, again every `kTrialUplinkRetryMs` after a failure. All three
@@ -877,20 +877,37 @@ handshake with its chain verified against its root and the host name checked** -
 statement available without an agent (`spec/SYSTEM.md` §8: nothing talks to MeshMaster yet).
 
 **The server is the `server.url` setting** (task p3-03, `docs/console.md`): the console hands the
-host and the port over at boot and at every change, an empty one is *not configured* and the
-condition does not apply, and a URL with no host this firmware can reach - a port over 65535 -
-is the same thing. That rule is what keeps a factory image, which has no server, from rejecting
-its own first update. A build that names a host it has no way to reach - a non-empty host with no
-modem driver - answers *failed*, so that it rolls its update back rather than confirming it blind.
+host and the port over at boot and at every change. A URL with no host this firmware can reach -
+a port over 65535 - leaves no host, and that is *not configured*: the condition does not apply. A
+build that names a host it has no way to reach - a non-empty host with no modem driver - answers
+*failed*, so that it rolls its update back rather than confirming it blind.
+
+### What a unit with no token does (task p20-01)
+
+`server.url` has the default `https://meshmaster.dk` since 22 December 2026, so **the host is
+always configured** and an empty one is only a URL that would not parse. What a unit out of the
+factory still has not got is a **token**, and with the agent built the condition's attempt *is* a
+call that carries one: with no token `postHeartbeat` is never made at all
+(`walter_agent/modem_uplink.h`, `configured()`), every `check()` would answer *nothing was sent*,
+and the window would end in a rollback - the first `self apply` by cable of every unprovisioned
+unit.
+
+So the token is what the condition asks of itself now. `UplinkCheck::tokenIs()` is how it is told,
+the console says so at boot and at every `set server.token` and `erase confirm`, and the agent's
+check answers **not configured** without one: the condition does not apply, and a unit nobody has
+provisioned confirms its update on the first two conditions - exactly as a unit with no server
+used to. `TlsHandshakeCheck` makes a handshake of its own and needs no token, so it ignores it and
+reaches the default host.
 
 **The rule that keeps a factory image from rejecting itself**, stated: *a trial runs only for an
-image that an update made the next to boot, and condition 3 applies only when a server is
-configured.* A factory image is flashed over USB with blank OTA data; at its first boot the
-bootloader gives `ota_0` an entry of its own in the state **valid** (`set_actual_ota_seq`), never
-*new*, which is the only state it turns into *pending-verify*. So no trial runs, nothing is
-journalled, nothing is rejected - and had one run, an unconfigured uplink would have made the third
-condition not applicable. Both halves are tested (`test_self_update.cpp`, "a factory image's first
-boot" and "no server configured").
+image that an update made the next to boot, and condition 3 applies only when this unit has
+something to reach the server with.* A factory image is flashed over USB with blank OTA data; at
+its first boot the bootloader gives `ota_0` an entry of its own in the state **valid**
+(`set_actual_ota_seq`), never *new*, which is the only state it turns into *pending-verify*. So no
+trial runs, nothing is journalled, nothing is rejected - and had one run, an uplink with no token
+would have made the third condition not applicable. The halves are tested
+(`test_self_update.cpp`, "a factory image's first boot" and "no server configured";
+`host_test/agent/test_a_token_is_enough.cpp`, "a trial on a unit with no token").
 
 ## The preconditions
 
@@ -1073,7 +1090,7 @@ manifest's `ota` file and says `self receive`.
 | `kTrialUplinkRetryMs` | 30 000 ms | between uplink attempts after a failure, and how often the trial asks the backend seam whether it is ready for another heartbeat. A look that finds nothing sent costs nothing and is neither paced nor counted |
 | `kSwitchExpectBackS` | 60 s | what `SLEEP_NOTICE` tells the radio before the restart |
 | `kUplinkCondition` | TLS handshake | what condition 3 is when a server exists (`uplink_check.h`); phase 3 implements it |
-| `kSelfUpdateServerHost` / `Port` | "" / 443 | the server to reach; empty = not configured, condition 3 not applicable |
+| `kSelfUpdateServerHost` / `Port` | "" / 443 | what a check holds before the console speaks; the console hands over `server.url`, whose own default is `https://meshmaster.dk` (task p20-01). An empty host is still *not configured*, and so is a unit with no token |
 
 The battery thresholds are the radio's update's (`kBatteryMinMv`, `kBatteryFallingMvPerHour`).
 

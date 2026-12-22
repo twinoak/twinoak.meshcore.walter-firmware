@@ -12,8 +12,18 @@ namespace settings {
 // -- the table -----------------------------------------------------------------------------------
 //
 // A key is unset until a person sets it, and `erase confirm` is what makes it unset again: there
-// is no `unset <key>`, because the one thing a half-provisioned unit must not do is look
-// provisioned. `unset` below is what the unit does meanwhile, in the words `get` and `help` use.
+// is no `unset <key>`. `unset` below is what the unit does meanwhile, in the words `get` and
+// `help` use, and `fallback` is the value that is in force while nobody has typed one.
+//
+// **What provisions a unit is the token** (task p20-01). Until that task the rule written here
+// was that a half-provisioned unit must not look provisioned, and the reading of it was that no
+// key may have a fallback a person did not choose - which is why `server.url` had none. That
+// mistook the half for the whole: four of the five things a person used to type at the cable are
+// the same on every unit of this firmware (there is one MeshMaster; his SIMs want neither an APN
+// nor a PIN; the name is a label), and the fifth, `server.token`, is the one a server will not
+// answer without. So `server.url` has the default `kDefaultServerUrl` and the rule is stated
+// where it bites: **nothing but a token makes a unit provisioned**, because the agent makes no
+// call without one, and a unit that has only the default URL says nothing to anybody.
 constexpr KeyDef kKeys[kKeyCount] = {
     // The modem (task p3-01). The APN empty is "let the network choose", which is what a Danish
     // LTE-M SIM wants and what QuickSpot's own examples use; 63 is the longest APN 3GPP TS 23.003
@@ -36,14 +46,20 @@ constexpr KeyDef kKeys[kKeyCount] = {
      "the next time the uplink is brought up"},
     // The backend: meshmaster.dk, as the agent calls it (spec/SYSTEM.md §8, task p4-03). The
     // same host is the self-update trial's third condition - a verified TLS handshake with it
-    // (core/update/uplink_check.h) - and with no agent built it is only that.
-    {Key::kServerUrl, "server.url", "srv_url", Kind::kUrl, false, nullptr,
-     "the agent makes no call, and a self-update's third condition does not apply", 0, 0, 9,
+    // (core/update/uplink_check.h) - and with no agent built it is only that. **Its default is
+    // that host** (task p20-01, kDefaultServerUrl): there is one MeshMaster, so a unit out of the
+    // factory already knows where to go and a person types only the token.
+    {Key::kServerUrl, "server.url", "srv_url", Kind::kUrl, false, kDefaultServerUrl,
+     "meshmaster.dk is the server; with no token the agent still makes no call", 0, 0, 9,
      static_cast<std::uint16_t>(kMaxUrlLen),
      "the backend: https://host[:port][/path], the scheme required, at most 128 characters",
      "at once: the host the agent's calls and a self-update's trial must reach"},
+    // **The one thing a person types** (task p20-01): with no token the agent makes no call,
+    // whatever `server.url` says, and a self-update's third condition does not apply. So the
+    // effect says what happens when the cable goes, because that is the next thing to happen.
     {Key::kServerToken, "server.token", "srv_token", Kind::kText, true, nullptr,
-     "the agent makes no call", 0, 0, 1, static_cast<std::uint16_t>(kMaxValueLen),
+     "the agent makes no call, and a self-update's third condition does not apply", 0, 0, 1,
+     static_cast<std::uint16_t>(kMaxValueLen),
      "the backend's token, printable, at most 160 characters; never printed",
      "kept for the agent's calls ('agent probe', and every wake's heartbeat); nothing else "
      "reads it"},

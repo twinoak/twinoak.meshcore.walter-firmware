@@ -13,9 +13,22 @@
 //
 // The rule that keeps a factory image from rejecting itself: an uplink that answers
 // kNotConfigured makes the third condition *not applicable*, and the trial confirms on the first
-// two. A unit that has never been given a server - every unit out of the box, and every unit
-// until phase 3 - has nothing to reach, and failing it for that would brick the first update of
-// every unit. Tested in host_test/core/update/test_self_update.cpp.
+// two. A unit that has nothing to reach cannot be failed for not reaching it, and failing it for
+// that would brick the first update of every unit. Tested in
+// host_test/core/update/test_self_update.cpp.
+//
+// **What "nothing to reach" is changed on 22 December 2026** (task p20-01). It used to be an
+// empty host, because `server.url` was unset until a person typed one; the key has the default
+// `https://meshmaster.dk` since that task, so **the host is now always configured** and an empty
+// one is only a URL this firmware cannot take apart (a port over 65535). What a unit out of the
+// factory still has not got is a **token**, and an implementation whose attempt is a call that
+// carries one - the agent's heartbeat (walter_agent/agent_uplink_check.h) - can make no attempt
+// without it: it would answer *nothing was sent* at every look and the window would end in a
+// rollback. So `tokenIs()` below tells the check whether this unit has one, the console says so
+// at boot and at every `set server.token`, and an agent with no token answers *not configured*:
+// the condition does not apply and a unit nobody has provisioned confirms its update on the first
+// two conditions, exactly as it did before the default. An implementation that makes its own
+// attempt and needs no token (core/update/tls_check.h) ignores it and reaches the default host.
 #pragma once
 
 #include <cstdint>
@@ -31,11 +44,13 @@ enum class UplinkCondition : std::uint8_t {
 // the window (self_update.h): the first unit that attaches says how long a handshake takes.
 constexpr UplinkCondition kUplinkCondition = UplinkCondition::kTlsHandshake;
 
-// The server the trial must reach, before anybody has provisioned the unit: empty, which means
-// "not configured", so the condition does not apply. **It is the `server.url` setting**
-// (core/settings/keys.h, task p3-03): the console takes the URL apart and hands the host and the
-// port to setServer() at boot and at every change. Every unit out of the box is on this
-// constant, and the rule below is what keeps it from rejecting its own first update.
+// The server the trial must reach **before the console has said anything**: empty, which means
+// "not configured", so the condition does not apply. It is the state of one of these objects
+// between its constructor and `Console::begin()` and nothing more. **The server is the
+// `server.url` setting** (core/settings/keys.h, task p3-03): the console takes the URL apart and
+// hands the host and the port to setServer() at boot and at every change, and since task p20-01
+// that key has a default - so every unit is given `meshmaster.dk` here at its first boot, and
+// what a unit out of the factory lacks is the token `tokenIs()` carries.
 constexpr const char* kSelfUpdateServerHost = "";
 constexpr std::uint16_t kSelfUpdateServerPort = 443;
 
@@ -69,13 +84,22 @@ class UplinkCheck {
   // applying. Takes effect at the next trial: a trial already running was begun against the
   // server the unit had then.
   virtual void setServer(const char* host, std::uint16_t port) = 0;
+
+  // **Whether this unit has a `server.token`** (task p20-01), said by the console at boot and at
+  // every `set server.token` and `erase confirm` - never the token itself, which no object of
+  // this firmware but the settings store and the uplink's own header ever holds (S-12). Only an
+  // implementation whose attempt *is* a call carrying the token needs it; the two that make a
+  // handshake of their own do not, so the base does nothing and they do not override it.
+  virtual void tokenIs(bool there) { (void)there; }
 };
 
 // The firmware's implementation until phase 3: kSelfUpdateServerHost is empty, so there is
 // nothing to reach and the condition does not apply. A non-empty host with no modem driver in
 // the build is a mistake this class refuses to paper over: it answers kFailed then, so that a
 // build which names a server it cannot reach rolls its update back rather than confirming it
-// blind. Tested on the host.
+// blind. Since task p20-01 a console hands it the `server.url` default, so that is what it
+// answers in a build with no modem - which no release is, and no unit has ever run. Tested on the
+// host.
 class UnconfiguredUplink final : public UplinkCheck {
  public:
   explicit UnconfiguredUplink(const char* host = kSelfUpdateServerHost,

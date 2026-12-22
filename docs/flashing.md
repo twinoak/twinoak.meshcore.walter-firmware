@@ -27,6 +27,17 @@ The module's USB-C **is** the ESP32-S3's own USB, so there is no adapter and no 
    esptool --chip esp32s3 --baud 921600 write-flash --flash-mode dio --flash-size 16MB 0x0 twinoak-walter-v0.1.4-factory.bin
    ```
 
+   **That is `esptool` 5's spelling.** `esptool` 4 — which is what `pip install esptool` gave on
+   22 December 2026 and what a laptop with an older install has — spells the same command with
+   underscores and refuses the line above with `unknown command write-flash`:
+
+   ```
+   esptool --chip esp32s3 --baud 921600 write_flash --flash_mode dio --flash_size 16MB 0x0 twinoak-walter-v0.1.4-factory.bin
+   ```
+
+   `esptool version` says which you have. Nothing else differs: the same bytes go to the same
+   address either way.
+
    `--flash-mode dio` is esptool's way in; the image's own header says QIO and the bootloader
    switches to it. The other `.bin` in the release, without `-factory`, is **not for esptool**: it
    is the image a Walter in service downloads into its other application slot by itself.
@@ -343,7 +354,8 @@ the server.
 
 ### The Walter's own update goes by cable
 
-The same one `esptool` line as a module out of the box, with **this release's** `-factory.bin`:
+The same one `esptool` line as a module out of the box, with **this release's** `-factory.bin`
+(and the same two spellings — *The Walter*, above):
 
 ```
 esptool --chip esp32s3 --baud 921600 write-flash --flash-mode dio --flash-size 16MB 0x0 twinoak-walter-v0.1.4-factory.bin
@@ -495,14 +507,21 @@ The profile restores the rest by itself on the first boot; the repeater's own gu
 ## Checking in
 
 A provisioned unit is an **exit node** on meshmaster.dk — the uplink of its repeater. Register it
-once (*Exit nodes → Register an exit node*), put the token into `set server.token`, and then, with
-the cable still in:
+once (*Exit nodes → Register an exit node*) and put the token into `set server.token`. **That is
+the whole of it**: `server.url` already points at meshmaster.dk and the SIM needs neither an APN
+nor a PIN ([`provisioning.md`](provisioning.md)), so the cable can come out here — the wake after
+it is the unit's first check-in, inside ten minutes.
+
+To watch it instead of waiting for it, with the cable still in:
 
 ```
 > lte up
 > agent probe        # one GET /agent/v1/config: the server answers with this agent's id and label
 > agent wake         # one whole check-in: the heartbeat, the claim, and any jobs it was given
 ```
+
+**Nothing is sent while the cable is in** unless one of those is typed: a boot that finds a USB
+host runs no wake cycle at all, and the boot says so in a line of its own.
 
 On the exit node's page, after that wake:
 
@@ -532,9 +551,9 @@ In this order, at the console:
    `not-registered`, `modem-silent`), whether a PIN is set and whether the card refused it, and
    when the backoff allows the next try. A unit with no coverage is a unit working correctly and
    saying so.
-3. **`agent url`**, then **`agent probe`** — whether `server.url` and `server.token` are set and
-   what the server answers to this unit's token. A `401` is the token, a `404` the URL, and nothing
-   at all is the uplink (go back to 2). A unit needs **meshmaster.dk 4.14 or newer** to be told
+3. **`agent url`**, then **`agent probe`** — which server this unit calls (`server.url`'s default,
+   or what was typed over it), whether a token is set, and what the server answers to it. A `401`
+   is the token, a `404` the URL, and nothing at all is the uplink (go back to 2). A unit needs **meshmaster.dk 4.14 or newer** to be told
    anything to do.
 
 4. **`rak swd id`**, when it is a flash that did not take — an apply that ended `stuck`, a session

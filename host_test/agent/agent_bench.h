@@ -10,6 +10,7 @@
 #include <doctest.h>
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -250,10 +251,15 @@ inline interfaces::BackendKnowledge knowledgeFor(core::power::Band band, bool ra
 // the server configured. `repeater` is what stands behind the RAK (the mesh tests give the
 // library's own; the firmware jobs' tests need none).
 struct AgentBench : WakeBench {
-  explicit AgentBench(mm::IMesh* repeater = nullptr, bool with_chip = true)
+  // `then` is anything else of the world a test wants turned before the first Walter is built
+  // over it - a key taken back out of the settings, the cable in - and runs last, so it may undo
+  // what `withAgent` put there (task p20-01).
+  explicit AgentBench(mm::IMesh* repeater = nullptr, bool with_chip = true,
+                      const std::function<void(WakeWorld&)>& then = nullptr)
       : WakeBench([=](WakeWorld& w) {
           if (with_chip) w.withChip();
           w.withAgent(repeater);
+          if (then) then(w);
         }) {}
 
   MeshMasterScript& server() { return world.agent->server; }
