@@ -38,3 +38,4 @@ runs them from the first row's number to the last's.
 |---|---|---|---|
 | 01 | [agent-core-v0-7-3](01-agent-core-v0-7-3.md) | v0.7.3 | CI red on pull request #87 |
 | 02 | [agent-core-v0-7-7](02-agent-core-v0-7-7.md) | v0.7.7 | CI red on pull request #92 |
+| 03 | [agent-core-v0-7-19](03-agent-core-v0-7-19.md) | v0.7.19 | twelve releases in one bump (pull request #105); v0.7.8 alone is red on `main` |
