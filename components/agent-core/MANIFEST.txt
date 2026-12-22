@@ -1,10 +1,10 @@
 # The MeshMaster agent core, copied - never edited here.
-# source: twinoak/twinoak.meshmaster.exitnode-firmware/lib/agent-core at commit be69234713e738ef2bc46761f00ec9661b19a7f0
+# source: twinoak/twinoak.meshmaster.exitnode-firmware/lib/agent-core at commit a6243dddeeacd073eb81df99b93b5310c6875a04
 # written by tools/sync-agent-core.ps1; docs/upstream.md says how and when
 #
 # sha256                                                           bytes  name
 f293f9467ee62436d4bb5efd5f7505c04eb8118026d80165e56fe0acca36d211     3097  CMakeLists.txt
-56ae6cb2b7c4917afe8feda5d2799c9c23dd4e7b97ad6129fbd2288cafb06c81     1523  idf_component.yml
+c6104c7550d144929d5178ea2ca457d435d1bb7df0501dc45676caa84f73f090     1523  idf_component.yml
 e2daf4f7405921f06052553656b4d65bc40097b94056004597826e0c302d4b23    46963  include/agent/AgentLoop.h
 a3c7ea84e1ecf634ca623f37f4033289a80bd68e6a908734f55ebb6a262457fe     6081  include/agent/Airtime.h
 caceeef2dd5744813f41eff3c8196ca31372b3dea7a3d5df7fe9121746fe56be     1805  include/agent/Backoff.h
@@ -20,10 +20,10 @@ e6795133869628f8c75a549140fe8a53e29c78566cd4f4e5776cd9ee407a2d71     6180  inclu
 7f03c8525ebc668ab00d70400b333a1214175c95a39f9882b790451bb4f47e13     3124  include/agent/IPlatform.h
 2da7a60b316e825e46bbfebdefe5d413f61fc556d86e8d4dfcdb473aaa939052     4891  include/agent/IRetained.h
 ba57873ab1fba4c1a428b0f89ed8d8ae0256a6e948452fb6b810a5189ec2e8b9      934  include/agent/Iso8601.h
-fdb83250448a5f1a62f94810a2b471bd07d59444386ab4e7911bc9f5015331be     7934  include/agent/IUplink.h
-9922e5a5f1b4773b32880b413ce8f74694d79235a5943182efddaaa092d4de3c    20758  include/agent/JobEnvelopes.h
+21f504b36e02571e1c6448088bd710baf546d8e96102e13a12ab4b70f34f2efd     9174  include/agent/IUplink.h
+21f118adab37cdab8238b7dc13e66685531414877dee6904a9e0a08ad4415b2e    22444  include/agent/JobEnvelopes.h
 76761c4f2b18954a7b323d7137240c8c942d98087aa922626b15f88e7748f0e8     7851  include/agent/JobResults.h
-b1c114313caa33f15f467629226d749dced34ae839027aa7db23632fdd914839    48655  include/agent/JobRunner.h
+d59c0e0ec83105ec17cb5d2051a17f48ad9566b1d34a1750bd226c7a8fec711d    51091  include/agent/JobRunner.h
 eef72dfcc0bdfd7e1303fde132ca1173046b0db45ed94248e5ee673d81bd1eef     2539  include/agent/Json.h
 c21c9d43aa77057c3b917f1001e776476ca954d22ba32414b7570def199a9fa0    12151  include/agent/JsonWriter.h
 85f956e5c3da14c822d8b17ffae94ed613a85cf858bb9e92e028dbfcfc211515    11824  include/agent/KeptImage.h
@@ -38,8 +38,8 @@ a514bbbe20f1a8d8a0d2323b41a00c41ecb843f20346e013b3f989e48ffa623b     4345  inclu
 57dd23d71501375759619fbfa9ea4352ccdc1db63d36350dff49d13689951d45     5311  include/agent/Sessions.h
 314e088b78b30870616ff2f0087d22c5cd12a55b86a5709e46a03da55b7f992f     1397  include/agent/TextOut.h
 3cf6f1d3dd4c91bf568afdd6f9f2f3ac49c56ec642a2fa2988e49cf71f4a5118     5379  include/agent/UplinkMeter.h
-932abcc5f7e4add7ac83d683a128fd583174c8732ad4c5b839a5bd2203c49ddf     1110  include/agent/Version.h
-9d65036ec00c840f175ea05d6278b12e14f71d18ee56ed417be7f24a88128ee4      926  library.json
+445c83c9006287b73a83b74606a95557815ce37a3e9ce784de99283c0df1d569     1110  include/agent/Version.h
+f564394cc192955ab9051bf4f03985cdec40c09c6cdbb5f32d240de4944a0fbd      926  library.json
 d8d229c6280c03b95cab0eeb17622c15f1fee953564c131bd741f93b1003c211    74370  src/AgentLoop.cpp
 7f2df0368bc6e1018698494c489f6797a1d2dba4d79108db41261e3a8ed11525     4523  src/Airtime.cpp
 37c1cfd6e7a9afdac14caa13d6cb329f0392cf9e4cdc1e8f81c9060681721f7e      995  src/Backoff.cpp
@@ -51,9 +51,9 @@ c096f3b2981a9248e58bb2711abe386f2af1e648e8980bb67bb828f3c406bfc1    10016  src/C
 5b6f7a4a7cbe006efcfa02d503ab94b1a50e5230d3c380efb9340bdc2436ace7    10932  src/Envelopes.cpp
 8931887785301d55a9dabf7af252fadbfb3285e8b7550dce9c624c3b75689783     1939  src/FloodScope.cpp
 213015c0a4e1f6b07d1cbd678dab870539e9db9d7fbef1cb3781ef045829872b     3361  src/Iso8601.cpp
-5751194e7593648da4dce97375cc7201064d9a51ef5daee13963fc75c8f3b5c8    22029  src/JobEnvelopes.cpp
+3f7d6710efb4867998a777665a53f0ab73eb38f167b860f77f7b9455aa608164    22964  src/JobEnvelopes.cpp
 0cb9108d5b482ffb106e384cccf42955a1e667be5a8128209edfb1b7aa2c674f     8247  src/JobResults.cpp
-bdd91676577bb691c580cd2fd29d8dad475ee0c954902fd1361e1376f4824833   140758  src/JobRunner.cpp
+a6cfa76faf870d2165978276835f04c13cfaa4923771702e5e3bab88e924dd2a   144551  src/JobRunner.cpp
 4ec5a37096d9ad8ec00703a466580a38629bf97fb04d7cd4b18597df1c99e0b9    11080  src/KeptImage.cpp
 41bd34a24f0112b44ba630e7c11c226c6cb124c85aaaafc0bd89e9cfcf0683e0     3026  src/Log.cpp
 4acaf173745a1d7b5043f34aeaca6737d8b7ffd0235be56e7b867095dd4c4862     4792  src/LoginSequence.cpp
