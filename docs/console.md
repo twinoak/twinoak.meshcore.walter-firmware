@@ -43,6 +43,7 @@ the boot record starts here (a power cut, or the first boot)
 settings: 0 of 11 keys set; log.level info, swd 125 kHz ('get')
 wake: a power-up: the radio was reset with us and is still booting ('wake', 'power')
 wake: a USB host is on the port, so this Walter stays awake while you are here (and for a minute after the cable goes). 'stay' keeps it awake without one
+wake: no wake cycle runs while a host is here, so nothing goes to the server: the first check-in is the wake after the cable goes ('agent wake' sends one now)
 type 'help' for the commands
 >
 ```
@@ -211,8 +212,8 @@ application slots, so that a factory image cannot reach it
 | `lte.apn` | 1 to 63 printable characters | none: the network's default APN is used, which is what a Danish LTE-M SIM wants |
 | `lte.pin` | 4 to 8 digits; **secret**, never printed | none: no PIN is sent, and a card that asks for one is reported `sim-locked` |
 | `lte.psm` | `off`, `on` | `off`: the modem's radio is put down between wakes (task p3-01's own default) |
-| `server.url` | `https://host[:port][/path]`, the scheme required, at most 128 characters | none: the agent makes no call, and a self-update's third condition does not apply |
-| `server.token` | printable, at most 160 characters; **secret**, never printed | none: the agent makes no call (one comes from `/exit-nodes/new` on meshmaster.dk) |
+| `server.url` | `https://host[:port][/path]`, the scheme required, at most 128 characters | `https://meshmaster.dk`: meshmaster.dk is the server; with no token the agent still makes no call |
+| `server.token` | printable, at most 160 characters; **secret**, never printed | none: the agent makes no call, and a self-update's third condition does not apply (one comes from `/exit-nodes/new` on meshmaster.dk) |
 | `fetch.url` | `https://host[:port][/path]`, at most 128 characters | none: `fetch` needs a base URL on the line |
 | `wake.interval` | `auto`, or 5 to 10080 minutes | `auto`: the battery chooses the interval (task p3-04) |
 | `wake.radio` | `on`, `off`: may a start bit from the radio wake the Walter | `on` |
@@ -220,8 +221,11 @@ application slots, so that a factory image cannot reach it
 | `log.level` | `error`, `warn`, `info`, `debug` | `info` |
 | `unit.name` | 1 to 32 printable characters, a label for a person | none: the unit has no label |
 
-There is no `unset <key>`: `erase confirm` is what makes a key unset again, because the one thing
-a half-provisioned unit must not do is look provisioned.
+There is no `unset <key>`: `erase confirm` is what makes a key unset again. **The one key a
+person has to type is `server.token`** — it is what provisions a unit, because the agent makes no
+call without one whatever `server.url` says — and the other four of what the guide used to ask for
+are the same on every unit of this firmware: there is one MeshMaster (`server.url`'s default), a
+Danish LTE-M SIM wants neither an APN nor a PIN, and `unit.name` is a label.
 
 ### What happens when one changes
 
@@ -233,8 +237,8 @@ reaches:
 | `lte.apn` | the next time the uplink is brought up ('lte up', or the next wake) — the APN is sent when the packet context is defined, and a modem reset now would lose a card that had just been unlocked |
 | `lte.pin` | at once: a refusal remembered against the old PIN is forgotten, and the next uplink sends the new one. Typing the *same* PIN again changes nothing, which is the point: three refusals block a card, and a refused PIN is never sent a second time (`core/uplink/policy.h`, *The PIN*) |
 | `lte.psm` | the next time the uplink is brought up |
-| `server.url` | at once: the host the agent's calls and a self-update's trial must reach. A URL with no host this firmware can reach — a port over 65535, say — leaves no server configured, and the trial's third condition does not apply rather than failing |
-| `server.token` | kept for the agent's calls ('agent probe', and every wake's heartbeat); nothing else reads it |
+| `server.url` | at once: the host the agent's calls and a self-update's trial must reach. A URL with no host this firmware can reach — a port over 65535, say — leaves no server configured, and the trial's third condition does not apply rather than failing. Unset, the default `https://meshmaster.dk` is what is in force, and `erase confirm` comes back to it |
+| `server.token` | kept for the agent's calls ('agent probe', and every wake's heartbeat); nothing else reads it. One line follows the reply: *the first check-in is the wake after the cable goes, about a minute later; 'lte up' then 'agent wake' runs one now* — because on a unit whose other keys are defaults this is the last thing typed |
 | `fetch.url` | the next `fetch` typed with no base URL |
 | `wake.interval` | the next time the interval is chosen, at the end of a wake (task p3-04) |
 | `wake.radio` | the next time the Walter goes to sleep (task p3-04) |
@@ -914,8 +918,8 @@ existed - the default log level is unchanged, and only this command raises the l
 ## The agent's uplink
 
 From task p4-03 (`components/agent/modem_uplink.h`; `docs/ARCHITECTURE.md` §13). Two lines, no
-slot; `agent probe` needs the uplink up (`lte up` first) and both `server.url` and `server.token`
-set, and is refused in one line otherwise. Every call the agent makes to meshmaster.dk goes the
+slot; `agent probe` needs the uplink up (`lte up` first) and a `server.token` (`server.url` has a
+default), and is refused in one line otherwise. Every call the agent makes to meshmaster.dk goes the
 same road this command does: one request of the HTTPS client above, the chain verified, the token
 read from `server.token` for the call and wiped after it, `X-Agent-Version` this firmware's own.
 
@@ -927,8 +931,9 @@ agent url: https://meshmaster.dk
 ```
 
 `agent url` reads and does not call. The token is never printed: *set* or *unset*, as `get
-server.token` says it. Without a URL it says `server.url unset (the agent makes no call)`, and
-*not configured* until both are there.
+server.token` says it. The URL above is a unit on which nobody typed one: it is `server.url`'s
+default. With no token a third line follows, *not configured: no token, so no call is made ('set
+server.token <token>')*, and nothing is sent until one is typed.
 
 ```
 > agent probe
@@ -1086,6 +1091,15 @@ a sleep ends.
 | the timer | the check-in. The interval is the battery's (`docs/power.md`) unless `wake.interval` says otherwise |
 | the radio's line | a start bit on `WALTER_RX` (GPIO8, an RTC pin), low level, with the chip's pull-up held through the sleep so that a radio which is off, resetting or being flashed cannot hold the Walter awake. `wake.radio off` turns it off |
 | **USB: no** | this chip cannot wake from deep sleep when a cable is plugged in — `esp_sleep_enable_usb_wakeup()` answers `ESP_ERR_NOT_SUPPORTED` on the ESP32-S3 and the one USB wake ESP-IDF has is light sleep's. So the rule is: **a person presses reset, and a boot that finds a USB host stays awake** — while the host is there and for a minute after the cable goes. The boot says so in a line of its own, and `wake` and `status` repeat it |
+
+**What happens when the cable comes out**, which is the last step of provisioning a unit
+([`provisioning.md`](provisioning.md)): a boot that found a host **runs no wake cycle at all** —
+the console is the wake, and nothing of it goes to the server ([`cycle.md`](cycle.md)). A minute
+after the host goes the grace ends, the bound on the wake has nothing holding it off, and the wake
+is ended by a reset. The boot after that one finds no host, runs the wake cycle, and **that** is
+the unit's first check-in: a unit whose token was typed and whose cable was pulled is heard from
+within ten minutes, with nothing else typed. `agent wake` (after `lte up`) runs one over the cable
+for a person who would rather watch it than wait.
 
 A wake on the radio's line listens for up to §8's **whole repeat window** — about eleven seconds:
 the radio sends `0x00 0x00`, waits 300 ms and then repeats the event every second, ten times, and

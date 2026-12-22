@@ -3,6 +3,8 @@
 #include <cstdio>
 #include <cstring>
 
+#include "core/settings/keys.h"
+
 namespace sim {
 
 namespace {
@@ -33,6 +35,10 @@ std::string SeenRequest::header(const char* name) const {
 
 ScriptedServer::ScriptedServer() {
   hosts.push_back(ScriptedHost{"server.example", core::net::kRootIsrgX1});
+  // And **the host `server.url` falls back to** (task p20-01, core/settings/keys.h), with the root
+  // meshmaster.dk's own chain ends at: a test of a unit nobody has typed a URL on reaches this
+  // one, and a connection to a host this script does not know is refused at the handshake.
+  hosts.push_back(ScriptedHost{core::settings::kDefaultServerHost, core::net::kRootIsrgX1});
 }
 
 bool ScriptedServer::rootOf(const std::string& host, std::uint8_t* root) const {

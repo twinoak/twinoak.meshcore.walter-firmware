@@ -96,9 +96,18 @@ TEST_CASE("exactly two keys are secrets, and they are the SIM's PIN and the serv
   CHECK(secrets == 2);
   CHECK(def(Key::kLtePin).secret);
   CHECK(def(Key::kServerToken).secret);
-  // And neither has a fallback: a default secret is a secret everybody knows (S-13).
+  // And neither has a fallback: a default secret is a secret everybody knows (S-13). The server's
+  // URL beside it does have one (task p20-01) - a URL is not a secret - and that is the whole
+  // difference the task turns on: a unit knows where to go and has nothing to say until a person
+  // types the token.
   CHECK(def(Key::kLtePin).fallback == nullptr);
   CHECK(def(Key::kServerToken).fallback == nullptr);
+  CHECK(std::string(def(Key::kServerUrl).fallback) == core::settings::kDefaultServerUrl);
+  CHECK(std::string(core::settings::kDefaultServerUrl) == "https://meshmaster.dk");
+  CHECK(std::string(core::settings::kDefaultServerHost) == "meshmaster.dk");
+  // And the default is a value this table's own validator accepts: a default that `set` would
+  // refuse would be a unit that cannot be put back the way it came.
+  CHECK(allows("server.url", core::settings::kDefaultServerUrl));
 }
 
 TEST_CASE("lte.apn: 1 to 63 printable characters") {
@@ -233,6 +242,11 @@ TEST_CASE("what get prints: the value, the fallback in brackets, or set/unset fo
   CHECK(describe("wake.interval", "") == "wake.interval unset (auto)");
   CHECK(describe("swd.khz", "") == "swd.khz unset (125)");
   CHECK(describe("swd.khz", "250") == "swd.khz 250");
+  // `server.url`'s default (task p20-01): the one fallback that is a server, printed like any
+  // other and replaced by a value a person typed.
+  CHECK(describe("server.url", "") == "server.url unset (https://meshmaster.dk)");
+  CHECK(describe("server.url", "https://staging.meshmaster.dk:8443") ==
+        "server.url https://staging.meshmaster.dk:8443");
   // The two secrets: set or unset, and never the value, whatever the value is.
   CHECK(describe("lte.pin", "1234") == "lte.pin set");
   CHECK(describe("lte.pin", "") == "lte.pin unset");

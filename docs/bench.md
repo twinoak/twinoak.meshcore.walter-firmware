@@ -103,6 +103,9 @@ Needs: a Walter, a USB-C cable, `esptool` on the laptop (`pip install esptool`),
   esptool --chip esp32s3 --baud 921600 write-flash --flash-mode dio --flash-size 16MB 0x0 out/images/twinoak-walter-factory.bin
   ```
 
+  `esptool` **4** spells it `write_flash --flash_mode dio --flash_size 16MB` and refuses the line
+  above; `esptool version` says which is installed ([`flashing.md`](flashing.md), *The Walter*).
+
   Open the port at any baud (USB Serial/JTAG ignores it). After a reset the console prints
   `twinoak-walter 0.0.0-dev` on its own line, then the `heap:` line (the item below), then
   `running from ota_0 at 0x010000 (3072 KB), ota state undefined (...)`, then
@@ -1791,10 +1794,13 @@ it is the one section a person walks on **every** unit before it leaves the benc
   `set lte.pin <the right one>`: the line says the refusal is forgotten, and `lte up` attaches.
   Do this with a SIM you can afford to lose, or with one whose PUK you have.
 - [ ] **`set server.url` and a self-update's third condition** (needs §13). Set it to a host the
-  unit can reach over TLS, then `self status`: the trial's third condition is *a TLS handshake
-  with `<host>:443`*. Unset (after `erase confirm`), the same line says the condition does not
-  apply. That is the difference between a unit that has a server and one that has not, and it is
-  what keeps a factory image from rejecting its own first update.
+  unit can reach over TLS, then `status`: its `backend:` line names that host and port as *the
+  agent's server and a self-update's third condition*. After `erase confirm` the key is unset and
+  its **default** is in force, so the same line names `meshmaster.dk:443` (task p20-01) — what
+  makes the condition not apply on a unit nobody has provisioned is **no `server.token`**, and
+  that is what keeps a factory image from rejecting its own first update. The only way to
+  *no server (set server.url)* on that line is a URL this firmware cannot take apart:
+  `set server.url https://meshmaster.dk:99999` says so in the reply as well.
 - [ ] **`set log.level error`, then reboot.** The boot says only the invitation and the prompt;
   `get log.level` still answers, and so does every other command. Then `set log.level info` and
   reboot again: the boot lines are back. A unit on a mast with a noisy port is why this exists.
@@ -1939,12 +1945,12 @@ everything in §18 needs this section first.
       *Register an exit node*). On meshmaster.dk: *Exit nodes -> Register an exit node*
       (`/exit-nodes/new`), **with no repeater chosen** — a unit may be registered before anybody
       has registered the radio it looks after. It gives a token, once; copy it into
-      `set server.token …` at the cable (`docs/provisioning.md`, *The agent's first call*) with
-      `set server.url https://meshmaster.dk`. The page then shows the unit *never seen*, with no
-      key beside it. Nothing is on the wire yet.
+      `set server.token …` at the cable (`docs/provisioning.md`, *The session*) and **type
+      nothing else** — `server.url` already points at meshmaster.dk (task p20-01). The page then
+      shows the unit *never seen*, with no key beside it. Nothing is on the wire yet.
 - [ ] **`agent probe` against meshmaster.dk** (task p4-03; §12 walked, a SIM, and a token from
-      `/exit-nodes/new` on meshmaster.dk typed once as `set server.token …`, with `set server.url
-      https://meshmaster.dk`). `lte up`, then `agent probe`: *-> http 200 ok*, the bytes and the
+      `/exit-nodes/new` on meshmaster.dk typed once as `set server.token …`; no `server.url` is
+      typed since task p20-01). `lte up`, then `agent probe`: *-> http 200 ok*, the bytes and the
       milliseconds, and the config printed - the agent's id and label as the register shows them,
       `transport native`, the budget, the poll interval, the server's time within a few seconds
       of a watch. Write the milliseconds in the table below against `kLeastCallMs`: the first
@@ -2057,6 +2063,20 @@ up, a token, `agent id` showing the radio's key), and — for the firmware items
 printed **185 heartbeats, 49 jobs, 2 offers (both stored), 2 applies (1 committed, 1 rolled back),
 8192 bytes downloaded, every wake slept**.
 
+- [ ] ★ **A token is enough: the cable pulled, and the unit heard from within ten minutes**
+      (task p20-01). The one item of this section that is walked by typing **nothing but the
+      token**. A Walter flashed with the release's factory file and a SIM activated with its
+      operator: `set server.token <token>` at the cable — no `server.url`, no `lte.apn`, no
+      `lte.pin`, no `unit.name` — and then **pull the cable and look at a clock**. The boot's own
+      lines must have said *no wake cycle runs while a host is here, so nothing goes to the
+      server*, and the exit node's page must show *last seen* **within ten minutes**: a minute of
+      grace, the bound's reset, and the boot after it runs the wake cycle and heartbeats. Write
+      down how long it actually took. **If the page still says *never seen* after fifteen
+      minutes**, go to the items below with the cable back in — `lte up` says whether the SIM was
+      activated, `agent url` says `https://meshmaster.dk` and `server.token set`, and
+      `agent probe` says whether the token is this unit's. (The host test of the same is
+      `host_test/agent/test_a_token_is_enough.cpp`; what it cannot show is an attach, which is
+      most of those ten minutes.)
 - [ ] ★ **`agent wake` with the cable in, once — the first heartbeat recognised.** `lte up` first,
       then `agent wake`: it runs one pass of the loop through step 8's seam and prints each part —
       the config call (the first boot only), the heartbeat with this wake's intent, the offline
@@ -2616,7 +2636,7 @@ case — and nothing here changes what the unit does, only what it says it did.
       heartbeated must carry *the backend was reached*; after a wake that sent nothing it must
       carry **none** of that and instead *nothing sent: …* with the reason — and the one to look
       for is `nothing sent: a wait still owed, N s` on a timer wake, which is §19's symptom made
-      visible. A unit before `server.url` is set says *nothing sent: not configured* in its wake
+      visible. A unit before `server.token` is set says *nothing sent: not configured* in its wake
       record line at every wake and writes **no** journal entry for it: one entry a wake would
       wrap the 1024-entry log in ten days, and this is the item that catches it if it does.
 

@@ -241,6 +241,13 @@ if the port does not appear):
 esptool --chip esp32s3 --baud 921600 write-flash --flash-mode dio --flash-size 16MB 0x0 out/images/twinoak-walter-factory.bin
 ```
 
+That is `esptool` **5**'s spelling. `esptool` **4** wants underscores and refuses the line above
+(`esptool version` says which you have; the bytes and the address are the same either way):
+
+```
+esptool --chip esp32s3 --baud 921600 write_flash --flash_mode dio --flash_size 16MB 0x0 out/images/twinoak-walter-factory.bin
+```
+
 That is the image of a local build; a release's is `twinoak-walter-vX.Y.Z-factory.bin`, from
 [*Releases*](https://github.com/twinoak/twinoak.meshcore.walter-firmware/releases/latest).
 Then open the port (any baud; USB Serial/JTAG ignores it) and press reset. The console prints the
