@@ -3131,8 +3131,8 @@ with.
 ## What to bring back
 
 Every named constant this firmware carries that **no measurement has settled** - the ones the
-reports listed as *to be set on the bench*, and the ones the source marks `PLACEHOLDER`. 122 of
-them, in 21 files. Each has a sentence beside it where it is declared; **change the number and the
+reports listed as *to be set on the bench*, and the ones the source marks `PLACEHOLDER`. 128 of
+them, in 22 files. Each has a sentence beside it where it is declared; **change the number and the
 sentence together**, and nowhere else - the host tests, the console's help and the documents all
 follow the constant.
 
@@ -3322,8 +3322,11 @@ spurious.
 |---|---:|---|
 | `kSpuriousPerWindow` | `3` | |
 
-**`power/interval_policy.h`** (14) - **§15** measures the pack's voltage against its state of
-charge, and the energy of one wake.
+**`power/interval_policy.h`** (15) - **§15** measures the pack's voltage against its state of
+charge, and the energy of one wake. Since task p21-01 one of them is not about the pack at all:
+`kBeingBuiltMinutes` is how often a unit that has its token and no golden image wakes while it is
+being built, and what §18's own items measure is whether five minutes is short enough that nothing
+is pressed on the unit between the steps and long enough that the pack lasts the build.
 
 | Constant | Now | Measured |
 |---|---:|---|
@@ -3341,6 +3344,7 @@ charge, and the energy of one wake.
 | `kMaxFaultDoublings` | `4` | |
 | `kSamplesKept` | `5` | |
 | `kMedianOf` | `3` | |
+| `kBeingBuiltMinutes` | `5` | |
 
 **`cycle/telemetry_ring.h`** (1) - **§16** measures how many wakes of readings a quiet day has to
 hold.
