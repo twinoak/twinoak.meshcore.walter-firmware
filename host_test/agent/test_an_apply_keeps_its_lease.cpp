@@ -91,7 +91,7 @@ const Pass& wakeFlashing(AgentBench& bench, SlowFlash& slow) {
 
 // The contract's own shape, read from meshmaster.dk's own files. It waited in
 // `host_test/fixtures/contracts-ahead/` for the server's task 227; the sync pile's task 03 found
-// `FirmwareApplyProgress.json` in the copied set at `74ccc272` and the two files name **different
+// `FirmwareApplyProgress.json` in the copied set at `v0.7.19` and the two files name **different
 // levels of the same body**: this end's waiting file was the whole progress report (`data` and
 // `note`), the server's file is the `data` alone, and the bytes inside are identical. So the two
 // halves are held to the two files the server has - the envelope to `ProgressReport.json`, whose

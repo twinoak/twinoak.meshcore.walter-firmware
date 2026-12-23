@@ -330,7 +330,7 @@ TEST_CASE("a unit before its repeater: no key, no radio block, no job types - an
   // meshmaster.dk's own example of this heartbeat (its task p4.16-132), with the fields that are
   // this unit's substituted. The bytes waited in `host_test/fixtures/heartbeat_no_key.h` while
   // the copied set was older than the fixture; the sync pile's task 03 brought the set to
-  // `74ccc272`, which carries it, and that file's own note said it would go then. It did, and the
+  // `v0.7.19`, which carries it, and that file's own note said it would go then. It did, and the
   // bytes compared equal before it went.
   std::string expected = readFixture("AgentHeartbeatNoKey.json");
   // The word the library's loop says in every heartbeat since v0.7.19, whether or not this unit's

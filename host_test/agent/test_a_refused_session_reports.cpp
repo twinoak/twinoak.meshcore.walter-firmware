@@ -55,7 +55,7 @@ const std::string NL = "\n";
 // The task's own *The contract* line, read at run time: the one line of
 // `tasks/phase-18/06-a-refused-session-reports.md` that begins a JSON object. The fixture was
 // this end's copy of it, waiting in `host_test/fixtures/contracts-ahead/` for meshmaster.dk's
-// task 260; the sync pile's task 03 found it in the copied set at `74ccc272`, byte for byte what
+// task 260; the sync pile's task 03 found it in the copied set at `v0.7.19`, byte for byte what
 // was waiting, so the line is now held against the server's own file.
 std::string taskContractLine() {
   const std::string path =

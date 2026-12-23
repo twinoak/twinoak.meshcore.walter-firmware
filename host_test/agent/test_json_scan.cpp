@@ -47,7 +47,7 @@ TEST_CASE("the offer's payload, field for field, out of the fixture's bytes") {
 TEST_CASE("the offer's payload with `into`: the server's own line and one member more") {
   // `FirmwareOfferPayloadScanner.json` waited in host_test/fixtures/contracts-ahead/ until
   // meshmaster.dk's task 235 made the server's own file; the sync pile's task 03 found it in the
-  // copied set at `74ccc272`, byte for byte what this end had written down, and both files are
+  // copied set at `v0.7.19`, byte for byte what this end had written down, and both files are
   // read from that set now. What is held is the one thing the two piles agreed in words: **the
   // candidate's payload with `into` at its end**, and nothing else moved.
   const std::string candidate = bench::contractFixture("FirmwareOfferPayload");

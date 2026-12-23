@@ -21,7 +21,7 @@ soon as that file exists.
 
 ## The ten that went
 
-The sync pile's task 03 brought the copied set to `74ccc272` (meshmaster.dk's fixtures at
+The sync pile's task 03 brought the copied set to `v0.7.19` (meshmaster.dk's fixtures at
 `d1fe99b`), and that set carries the server's own files for every shape of tasks 216, 227, 235,
 236 and 260. All ten were compared byte for byte before they went:
 

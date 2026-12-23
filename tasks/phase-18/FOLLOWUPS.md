@@ -48,6 +48,20 @@ Items for a later task of this phase are tagged with it. Only the reviewer ticks
   the RAK merely overheard: its observation feed is the mesh's own chat and rail R9 keeps that
   out of everything this end writes down, so the word would have to be a counted answer and not a
   line. Three of the library's cases are not run through the link shim for it.
+- [ ] **[later] A route survey this unit advertises cannot be scoped.** `route.flood` is the
+  fourteenth job type and this unit advertises it (`LinkMesh::supports` answers for the whole
+  list), and a survey that names **no** region is run here exactly as the library means it: one
+  flooded login in the RAK's own default scope and nothing else on the air. A survey that **names
+  a region** - which is what a survey comparing exit nodes does, choosing the smallest scope that
+  covers them - is reported `unsupported` with nothing sent, because `IMesh::scopeTheNextFloodAs`
+  is the library's defaulted member here. It is not a shortcut: §6.5's `FLOOD_SCOPE` has three
+  modes - *ask*, *the default scope*, *no transport code* - and **none that names another region**,
+  and the section says in so many words that the RAK derives no key and computes no code of its
+  own. So a Walter can send a flood in its repeater's scope or in none, and in no third. Taking a
+  name would be a fourth mode in §6.5 and a region key the RAK can derive, which is the design
+  repository's and then a task here. Nothing of the library's own suite is skipped for it - not
+  one of its cases names a scope - so the cost is not measured by a test but by what a survey of
+  meshmaster.dk gets back from this unit.
 - [ ] **[later] A `none` job cannot report the repeater's clock.** A CLI reply carries the
   repeater's clock in its leading four bytes and the library reads `MeshReply::tag` for it since
   `agent-core` v0.7.18 (upstream's task p1.36-102), so that a job which made no login still says

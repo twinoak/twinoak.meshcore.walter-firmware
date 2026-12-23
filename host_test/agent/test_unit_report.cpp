@@ -210,7 +210,7 @@ bool wholeJson(const std::string& text) {
 
 // The two shapes of the contract, read from **meshmaster.dk's own files**: they waited in
 // `host_test/fixtures/contracts-ahead/` while the server's task 216 was unwritten, and the sync
-// pile's task 03 found them in the copied set at `74ccc272`, byte for byte what this end had
+// pile's task 03 found them in the copied set at `v0.7.19`, byte for byte what this end had
 // written down. `bench::contractFixture` is the reader every other contract shape uses.
 using bench::contractFixture;
 

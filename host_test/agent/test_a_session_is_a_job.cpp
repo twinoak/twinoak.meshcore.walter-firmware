@@ -53,7 +53,7 @@ namespace {
 // `tasks/phase-16/04-a-session-is-a-job.md` that begins a JSON object, in the order it appears.
 // The five fixtures were this end's copy of those lines, waiting in
 // `host_test/fixtures/contracts-ahead/` for meshmaster.dk's task 236; the sync pile's task 03
-// found all five in the copied set at `74ccc272`, byte for byte what was waiting. So what is held
+// found all five in the copied set at `v0.7.19`, byte for byte what was waiting. So what is held
 // below is the server's own file against the task's own line - the stronger check, and the one
 // that directory's README promised.
 std::vector<std::string> taskContractLines() {
