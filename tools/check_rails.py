@@ -350,7 +350,7 @@ def rail_no_chip_erase(r):
     return r
 
 
-# ---- R3b: the door has one caller --------------------------------------------------------------
+# ---- R3b: the door has two callers ------------------------------------------------------------
 
 # Who may include the door and the grant (task p5-02; task p20-03 for the second caller). The
 # door's header: the sequence (core/provision/, task p5-03) and the door's own source. The grant's
