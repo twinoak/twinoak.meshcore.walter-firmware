@@ -708,7 +708,11 @@ void ModemUplink::coverTheLeases(mm::ClaimedJob* jobs, int count) {
 // the token, a 403 a scope, a 408 the call, a 429 the rate - each of them a thing that can change
 // before the next wake, and a result that waits for it is owed, not lost.
 bool ModemUplink::resultIsTheServersVerdict(int status) {
-  return status == 400 || status == 404 || status == 409;
+  // The library's own list, and not a second copy of it (the sync pile's task 03): 400, 404, 409,
+  // 410, 413 and 422, each an answer about *this body* that the same bytes would earn again at
+  // every wake. A 401, a 403, a 408, a 429 and every 5xx are about the token, a pause, the clock
+  // or the server, and the result they did not take is posted again when that is over.
+  return mm::resultIsTheServersVerdict(status);
 }
 
 bool ModemUplink::resultWasRefused(long long jobId) const {
@@ -732,8 +736,10 @@ void ModemUplink::rememberRefusedResult(long long jobId) {
 
 // False whenever this returns false - a call that got no answer said nothing - and false for a
 // result the gate withholds, which never went out at all.
-bool ModemUplink::postJobResult(long long jobId, const char* body, std::size_t len, bool& jobsWaiting) {
+bool ModemUplink::postJobResult(long long jobId, const char* body, std::size_t len, bool& jobsWaiting,
+                               int& refusedWith) {
   jobsWaiting = false;
+  refusedWith = 0;
   if (gate_ != nullptr && gate_->withhold(jobId)) {
     // The extension left this job to its lease (walter_agent/modem_uplink.h, ResultGate): nothing
     // goes, and the runner is told the result is taken so that it neither keeps nor re-posts it.
@@ -766,7 +772,8 @@ bool ModemUplink::postJobResult(long long jobId, const char* body, std::size_t l
   // `steps` list that does not match the program, a journal past its entry bound, a field of the
   // envelope it refuses), a 404 (no such job, or a job this exit node never attempted) or a 409
   // (the `clientId` was used for another job) - `AgentProtocolService.ResultAsync` and
-  // `RegisterApi.AnswerAsync`, read at 13b192e. None of the three changes with time, so the
+  // `RegisterApi.AnswerAsync`, read at 13b192e; and 410, 413 and 422 at the same door, which the
+  // library's list has and this firmware's own did not. None of them changes with time, so the
   // result is not owed any more: the gate settles the entry and the journal keeps the status. A
   // 401, a 403, a 429, a 5xx and no answer at all are owed exactly as they were.
   if (!ok && c.reachable && resultIsTheServersVerdict(c.httpStatus)) {
@@ -775,13 +782,16 @@ bool ModemUplink::postJobResult(long long jobId, const char* body, std::size_t l
     LOG_W("server: job %lld: the server did not take the result (http %d): it is settled, not owed",
           jobId, c.httpStatus);
     if (gate_ != nullptr) gate_->resultNotTaken(jobId, c.httpStatus);
-    // **And `taken` to the caller, as the withheld result above is told** (task p18-06). The
-    // library keeps a result it was not told was taken and posts it again - from its own buffer in
-    // this wake, and from the bytes it keeps across a sleep at every wake after it - and this
-    // answer will not change: the same body gets the same status. The journal's `kNotTaken` entry
-    // is where the truth of it is written down; `resultWasRefused` is how this firmware's own two
-    // owed-result paths tell this from a result that went.
-    return true;
+    // **The third answer, which is the library's since v0.7.8** (the sync pile's task 03): false
+    // with the **status** in `refusedWith`, and the library then drops the result, counts it, says
+    // so with the job and the status, and goes on to the next kept result. Until that release
+    // there were two answers and this had to be told `taken` - a lie, because nothing was taken -
+    // to stop the library keeping the body and posting it at every wake over the sleep. Nothing
+    // of what this firmware does changes with it; what changes is that the library now says the
+    // same thing in the job's own line and in its counter, and that a result refused no longer
+    // sits at the front of the buffer holding the ones behind it.
+    refusedWith = c.httpStatus;
+    return false;
   }
   // **And what this end has to say about another claim** (task p18-02). The library claims again
   // on this bit and on nothing else, so it is the one place a board may end the asking without

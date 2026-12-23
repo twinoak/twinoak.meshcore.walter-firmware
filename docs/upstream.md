@@ -1,7 +1,7 @@
 # Keeping up with the agent core
 
 This firmware is a MeshMaster agent because somebody else already wrote the
-hard half of being one. The job logic — thirteen job types and their rules, the
+hard half of being one. The job logic — fourteen job types and their rules, the
 login sequence and its four classes, the config read and apply engines, the
 session cache, the airtime budget, the agent API's envelopes, the reply codec,
 the observation ring, the offline result buffer and the image a sleep keeps it

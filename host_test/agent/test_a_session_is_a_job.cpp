@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "agent/agent_bench.h"
+#include "agent/meshmaster_script.h"
 // The fixture and the little JSON helpers these cases are written on, shared with task p18-03's
 // own file (host_test/agent/session_job.h): one unit, one server, and the rule that nothing of
 // this end reaches the server between a step's command and its end held at every call.
@@ -50,8 +51,11 @@ namespace {
 
 // The five lines of the task's own *The contract*, read at run time: every line of
 // `tasks/phase-16/04-a-session-is-a-job.md` that begins a JSON object, in the order it appears.
-// The fixtures in `host_test/fixtures/contracts-ahead/` are **those lines** until meshmaster.dk's
-// task 236 makes the server's own files (that directory's README).
+// The five fixtures were this end's copy of those lines, waiting in
+// `host_test/fixtures/contracts-ahead/` for meshmaster.dk's task 236; the sync pile's task 03
+// found all five in the copied set at `74ccc272`, byte for byte what was waiting. So what is held
+// below is the server's own file against the task's own line - the stronger check, and the one
+// that directory's README promised.
 std::vector<std::string> taskContractLines() {
   const std::string path =
       std::string(TWINOAK_REPO_ROOT) + "/tasks/phase-16/04-a-session-is-a-job.md";
@@ -66,17 +70,7 @@ std::vector<std::string> taskContractLines() {
   return lines;
 }
 
-std::string aheadFixture(const char* name) {
-  const std::string path =
-      std::string(TWINOAK_REPO_ROOT) + "/host_test/fixtures/contracts-ahead/" + name + ".json";
-  std::ifstream in(path, std::ios::binary);
-  REQUIRE_MESSAGE(in.good(), "cannot read " << path);
-  std::ostringstream out;
-  out << in.rdbuf();
-  std::string text = out.str();
-  while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
-  return text;
-}
+using bench::contractFixture;
 
 }  // namespace
 
@@ -90,15 +84,15 @@ TEST_CASE("the five fixtures of a session are the task's own five lines") {
                                 "NoiseScopeStepResult"};
   for (std::size_t i = 0; i < 5; ++i) {
     CAPTURE(names[i]);
-    CHECK(aheadFixture(names[i]) == lines[i]);
+    CHECK(contractFixture(names[i]) == lines[i]);
   }
   // And the payload the contract bounds at 384 bytes fits the bytes a claim keeps, which is the
   // same figure (walter_agent/modem_uplink.h, kExtensionPayloadBytes).
-  CHECK(aheadFixture("NoiseScopeSessionPayload").size() < agent::kExtensionPayloadBytes);
+  CHECK(contractFixture("NoiseScopeSessionPayload").size() < agent::kExtensionPayloadBytes);
 }
 
 TEST_CASE("the payload fixture is read into the six steps, and one of them is the step fixture") {
-  const std::string payload = aheadFixture("NoiseScopeSessionPayload");
+  const std::string payload = contractFixture("NoiseScopeSessionPayload");
   upd::Program program;
   long long slot = -1;
   const char* why = "nothing";
@@ -118,7 +112,7 @@ TEST_CASE("the payload fixture is read into the six steps, and one of them is th
   CHECK(upd::whyProgram(program) == nullptr);
 
   // The step fixture is the third of them, member for member.
-  const std::string step = aheadFixture("NoiseScopeSessionStep");
+  const std::string step = contractFixture("NoiseScopeSessionStep");
   CHECK(bench::member(step, "command") == "hist 869.4 869.8 25");
   CHECK(bench::member(step, "seconds") == "40");
 }
@@ -162,10 +156,10 @@ TEST_CASE("a result written from the fixture's values is the result fixture, byt
   char out[agent::kDataBytes];
   const std::size_t n = agent::writeSessionResult(result, journal, 8, out, sizeof out);
   REQUIRE(n != 0);
-  CHECK(std::string(out, n) == aheadFixture("NoiseScopeSessionResult"));
+  CHECK(std::string(out, n) == contractFixture("NoiseScopeSessionResult"));
   // And one row of it is the step fixture's shape, key for key.
   const std::string rows = bench::objectOf(std::string(out, n), "steps");
-  CHECK(bench::topKeys(objectAt(rows, 0)) == bench::topKeys(aheadFixture("NoiseScopeStepResult")));
+  CHECK(bench::topKeys(objectAt(rows, 0)) == bench::topKeys(contractFixture("NoiseScopeStepResult")));
 }
 
 TEST_CASE("the heartbeat advertises twinoak.noisescope.session as the sixth extension type") {

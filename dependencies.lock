@@ -23,6 +23,6 @@ direct_dependencies:
 - bblanchon/arduinojson
 - dptechnics/walter-modem
 - idf
-manifest_hash: 0742f09d8635aa858138e1638716ef723707f68a5c3fb5c0f2df684ffd89de61
+manifest_hash: 6205ae38e53c3170727bd9b2a81166d3f83b0b00b8517e32df7ab1e601649cf8
 target: esp32s3
 version: 2.0.0

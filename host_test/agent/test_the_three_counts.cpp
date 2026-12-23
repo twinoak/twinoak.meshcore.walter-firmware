@@ -279,12 +279,14 @@ TEST_CASE("a radio of 1.3 whose scope is dk: the flood object is the contract fi
 
   const std::string body = unit.heartbeat();
   CHECK_MESSAGE(bench::objectOf(body, "flood") == expected, body);
-  REQUIRE(body.size() > expected.size() + 9);
-  // And where the library writes it: last, after the two of an agent that paces itself, as the
-  // record has it (`AgentFlood` is `AgentHeartbeat`'s last member).
+  // And where the library writes it: after the two of an agent that paces itself, as the record
+  // has it. `AgentFlood` was `AgentHeartbeat`'s last member until the library's v0.7.19 appended
+  // `accessList` after it (the sync pile's task 03), so the tail is the two of them in that order.
+  const std::string tail = "\"flood\":" + expected + ",\"accessList\":true}";
+  REQUIRE(body.size() > tail.size());
   CHECK(has(body, "\"maxTransactionsThisWake\":"));
   CHECK(body.find("\"flood\":") > body.find("\"maxTransactionsThisWake\":"));
-  CHECK(body.substr(body.size() - expected.size() - 9) == "\"flood\":" + expected + "}");
+  CHECK_MESSAGE(body.substr(body.size() - tail.size()) == tail, body);
   // The name came off the radio over §6.5, and nothing of §6.5 went on the air.
   CHECK(std::string(unit.bench.half().mesh.floodScope()) == "dk");
   CHECK(unit.bench.world.rak.flood_scope_asks >= 1);

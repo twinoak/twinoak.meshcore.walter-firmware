@@ -59,22 +59,12 @@ std::string contract(const char* name) {
   return text;
 }
 
-// And one of the envelopes that **wait** in the copied tree (upstream's §9.1,
-// `tests/fixtures/contracts-ahead/`): a shape meshmaster.dk has agreed in words and does not
-// generate yet, written upstream from the line of its task p4.47-253. Read from the copy and not
-// transcribed here, as the contracts are - the difference is only which directory holds the
-// agreed bytes today.
-std::string ahead(const char* name) {
-  const fs::path path = fs::path(TWINOAK_REPO_ROOT) / "host_test" / "agent-core" / "tests" / "fixtures" /
-                        "contracts-ahead" / (std::string(name) + ".json");
-  std::ifstream in(path, std::ios::binary);
-  REQUIRE_MESSAGE(in.good(), "cannot read " << path.string());
-  std::ostringstream all;
-  all << in.rdbuf();
-  std::string text = all.str();
-  while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
-  return text;
-}
+// The four envelopes this file used to read from the copied tree's **waiting** directory
+// (upstream's §9.1, `tests/fixtures/contracts-ahead/`) - the claim's `transactionsLeft` and its
+// two `holding` shapes, and the result reply that says more work waits - are meshmaster.dk's own
+// files now: they came across with the fixtures' move to `d1fe99b` (the library's v0.7.9, the
+// sync pile's task 03), **the same bytes as the lines that had waited**, so the `ahead()` reader
+// this file had is gone and `contract()` answers for all four.
 
 std::vector<std::uint8_t> bytesOf(const std::string& text) {
   return std::vector<std::uint8_t>(text.begin(), text.end());
@@ -374,16 +364,16 @@ TEST_CASE("POST /agent/v1/jobs/claim: transactionsLeft and holding, as the waiti
 
   // The transactions this wake has left, and nothing held.
   const long long none[1] = {0};
-  const std::string left = ahead("ClaimRequestLeft");
+  const std::string left = contract("ClaimRequestLeft");
   CHECK(rig.uplink.claimJobs(jobs, 2, count, 17, none, 0));
   CHECK(rig.last().body == left.substr(0, left.size() - 1) + ",\"holding\":[]}");
   CHECK(rig.uplink.claimJobs(jobs, 2, count, -1, none, 0));
-  CHECK(rig.last().body == ahead("ClaimRequestHoldingNothing"));
+  CHECK(rig.last().body == contract("ClaimRequestHoldingNothing"));
 
   // And one result this end keeps and has not had taken.
   const long long holding[1] = {12345};
   CHECK(rig.uplink.claimJobs(jobs, 2, count, -1, holding, 1));
-  CHECK(rig.last().body == ahead("ClaimRequestHolding"));
+  CHECK(rig.last().body == contract("ClaimRequestHolding"));
 
   // The longest body that writer can write - eight ids, each of them long - fits the buffer and
   // goes out whole: the claim is sized from the library's own bound and not from a guess.
@@ -469,12 +459,13 @@ TEST_CASE("a wake with no room for another claim is told nothing waits, whatever
   core::cycle::WakeGuard guard{rig.clock, restart, health};
   rig.uplink.boundedBy(&guard);
   const std::string report = contract("JobResultReport");
-  rig.serve("/agent/v1/jobs/12345/result", ahead("JobResultReplyWaiting"));
+  rig.serve("/agent/v1/jobs/12345/result", contract("JobResultReplyWaiting"));
   bool waiting = false;
+  int refused = 0;  // the third answer of the seam, read by the case below that is about it
 
   SUBCASE("a fresh wake has room, and the answer is read as the server wrote it") {
     guard.arm();
-    CHECK(rig.uplink.postJobResult(12345, report.c_str(), report.size(), waiting));
+    CHECK(rig.uplink.postJobResult(12345, report.c_str(), report.size(), waiting, refused));
     CHECK(waiting);
     CHECK(rig.uplink.claimsStopped() == interfaces::Claims::kUnsaid);
   }
@@ -486,7 +477,7 @@ TEST_CASE("a wake with no room for another claim is told nothing waits, whatever
     guard.arm();
     guard.allow(core::cycle::kRaisedBoundMax);
     rig.clock.advance(core::cycle::kRaisedBoundMax - 60000u);
-    CHECK(rig.uplink.postJobResult(12345, report.c_str(), report.size(), waiting));
+    CHECK(rig.uplink.postJobResult(12345, report.c_str(), report.size(), waiting, refused));
     CHECK(rig.server().requests.size() == 1);  // the result itself went: this is not a failure
     CHECK_FALSE(waiting);
     CHECK(rig.uplink.claimsStopped() == interfaces::Claims::kNoRoom);
@@ -496,7 +487,7 @@ TEST_CASE("a wake with no room for another claim is told nothing waits, whatever
   SUBCASE("a wake something has already ended the claiming of") {
     guard.arm();
     rig.uplink.stopClaiming(interfaces::Claims::kTheRadioIsAway);
-    CHECK(rig.uplink.postJobResult(12345, report.c_str(), report.size(), waiting));
+    CHECK(rig.uplink.postJobResult(12345, report.c_str(), report.size(), waiting, refused));
     CHECK_FALSE(waiting);
     // The first reason wins: what ended the claiming is what ended it first.
     rig.uplink.stopClaiming(interfaces::Claims::kNoRoom);
@@ -516,7 +507,7 @@ TEST_CASE("a wake with no room for another claim is told nothing waits, whatever
     rig.uplink.setResultGate(&gate);
     guard.arm();
     waiting = true;
-    CHECK(rig.uplink.postJobResult(12345, report.c_str(), report.size(), waiting));
+    CHECK(rig.uplink.postJobResult(12345, report.c_str(), report.size(), waiting, refused));
     CHECK(rig.server().requests.empty());  // nothing went out
     CHECK_FALSE(waiting);
     CHECK(rig.uplink.claimsStopped() == interfaces::Claims::kNoRoom);
@@ -542,9 +533,10 @@ TEST_CASE("a wake with no room for another claim is told nothing waits, whatever
 TEST_CASE("POST /agent/v1/jobs/{id}/result, /extend and /progress: the per-job routes and their replies") {
   Rig rig;
   bool waiting = true;  // the answer's `jobsWaiting`, which this reply does not carry
+  int refused = 0;
   const std::string report = contract("JobResultReport");
   rig.serve("/agent/v1/jobs/12345/result", contract("JobResultReply"));
-  CHECK(rig.uplink.postJobResult(12345, report.c_str(), report.size(), waiting));
+  CHECK(rig.uplink.postJobResult(12345, report.c_str(), report.size(), waiting, refused));
   CHECK(rig.last().path == "/agent/v1/jobs/12345/result");
   rig.headersOn(rig.last(), true);
   CHECK(rig.last().body == report);
@@ -588,24 +580,25 @@ TEST_CASE("the answer to a result says whether more waits, and the bytes are sti
   Rig rig;
   const std::string report = contract("JobResultReport");
   bool waiting = false;
+  int refused = 0;  // the third answer of the seam, read by the case below that is about it
 
   // The waiting envelope of the copied tree: the same reply with `jobsWaiting` last.
-  rig.serve("/agent/v1/jobs/12345/result", ahead("JobResultReplyWaiting"));
-  CHECK(rig.uplink.postJobResult(12345, report.c_str(), report.size(), waiting));
+  rig.serve("/agent/v1/jobs/12345/result", contract("JobResultReplyWaiting"));
+  CHECK(rig.uplink.postJobResult(12345, report.c_str(), report.size(), waiting, refused));
   CHECK(waiting);
   // And the reply itself is gone: what the member said is in a bool, not in a buffer.
   CHECK_FALSE(holds(&rig.uplink, sizeof rig.uplink, "jobsWaiting"));
 
   // The answer of a server that has never heard of the member: nothing, which is false.
   rig.serve("/agent/v1/jobs/12345/result", contract("JobResultReply"));
-  CHECK(rig.uplink.postJobResult(12345, report.c_str(), report.size(), waiting));
+  CHECK(rig.uplink.postJobResult(12345, report.c_str(), report.size(), waiting, refused));
   CHECK_FALSE(waiting);
 
   // A 200 whose body is not JSON at all: the result is still taken - the server answered 200 and
   // a result is never re-posted for want of a reply this firmware can read - and nothing waits.
   waiting = true;
   rig.serve("/agent/v1/jobs/12345/result", "not json");
-  CHECK(rig.uplink.postJobResult(12345, report.c_str(), report.size(), waiting));
+  CHECK(rig.uplink.postJobResult(12345, report.c_str(), report.size(), waiting, refused));
   CHECK_FALSE(waiting);
 
   // And a result the gate withholds: nothing goes out, the runner is told it was taken, and
@@ -615,12 +608,78 @@ TEST_CASE("the answer to a result says whether more waits, and the bytes are sti
   } gate;
   rig.uplink.setResultGate(&gate);
   waiting = true;
-  rig.serve("/agent/v1/jobs/99/result", ahead("JobResultReplyWaiting"));
+  rig.serve("/agent/v1/jobs/99/result", contract("JobResultReplyWaiting"));
   const std::size_t sent = rig.server().requests.size();
-  CHECK(rig.uplink.postJobResult(99, report.c_str(), report.size(), waiting));
+  CHECK(rig.uplink.postJobResult(99, report.c_str(), report.size(), waiting, refused));
   CHECK_FALSE(waiting);
   CHECK(rig.server().requests.size() == sent);  // nothing went out
   rig.tokenNowhere("after the results");
+}
+
+// **The third answer of the seam** (upstream's task p1.22-72, the library's `v0.7.8`): a post has
+// *taken*, *not reached* and **refused**, and the last is the status the server's door gave its
+// verdict on the body with. Until that release there were two answers, and this firmware answered
+// such a post `taken` - a lie, because nothing was taken - to stop the library keeping the body and
+// posting it at every wake for ever (task p18-06). The library now drops it, counts it and goes on
+// to the next kept result, which is what keeps one refused result from holding every result behind
+// it. The list is `mm::resultIsTheServersVerdict`'s and no second copy of it.
+TEST_CASE("a result the door gives its verdict on comes back refused, with the status") {
+  Rig rig;
+  const std::string report = contract("JobResultReport");
+  bool waiting = true;
+  int refused = 0;
+  long long id = 1;
+  char route[48];
+
+  SUBCASE("the six statuses that are a verdict on the body") {
+    for (int status : {400, 404, 409, 410, 413, 422}) {
+      CAPTURE(status);
+      std::snprintf(route, sizeof route, "/agent/v1/jobs/%lld/result", id);
+      rig.server().statuses[route] = sim::StatusRule{status, "", ""};
+      waiting = true;
+      refused = 0;
+      CHECK_FALSE(rig.uplink.postJobResult(id, report.c_str(), report.size(), waiting, refused));
+      CHECK(refused == status);
+      CHECK_FALSE(waiting);  // a call that failed said nothing about more work
+      CHECK(agent::ModemUplink::resultIsTheServersVerdict(status));
+      id++;
+    }
+    CHECK(rig.uplink.uplinkCounters().results_not_taken == 6);
+    // And the same bytes are not posted a second time in this wake: the uplink remembers the last
+    // few jobs whose result the door refused, and answers `taken` for them without a call.
+    std::size_t sent = rig.server().requests.size();
+    waiting = true;
+    refused = 0;
+    CHECK(rig.uplink.postJobResult(id - 1, report.c_str(), report.size(), waiting, refused));
+    CHECK(refused == 0);
+    CHECK(rig.server().requests.size() == sent);
+  }
+
+  SUBCASE("and the statuses that say nothing about the body leave it owed") {
+    for (int status : {401, 403, 408, 429, 500, 503}) {
+      CAPTURE(status);
+      std::snprintf(route, sizeof route, "/agent/v1/jobs/%lld/result", id);
+      rig.server().statuses[route] = sim::StatusRule{status, "", ""};
+      waiting = true;
+      refused = 0;
+      CHECK_FALSE(rig.uplink.postJobResult(id, report.c_str(), report.size(), waiting, refused));
+      CHECK(refused == 0);
+      CHECK_FALSE(agent::ModemUplink::resultIsTheServersVerdict(status));
+      id++;
+    }
+    CHECK(rig.uplink.uplinkCounters().results_not_taken == 0);
+  }
+
+  SUBCASE("a call that never reached a server is not reached, whatever its job") {
+    rig.socket().refuse_tls = true;
+    waiting = true;
+    refused = 0;
+    CHECK_FALSE(rig.uplink.postJobResult(77, report.c_str(), report.size(), waiting, refused));
+    CHECK(refused == 0);
+    CHECK_FALSE(rig.uplink.lastCall().reachable);
+    CHECK(rig.uplink.uplinkCounters().results_not_taken == 0);
+  }
+  rig.tokenNowhere("after the verdicts");
 }
 
 // ---------------------------------------------------------------------------- what a status means
@@ -654,8 +713,9 @@ TEST_CASE("429 with Retry-After in seconds and as a date, 503 with and without, 
   rig.server().statuses["/agent/v1/jobs/7/result"] = sim::StatusRule{429, "86400", ""};
   const std::string body = "{}";
   bool waiting = true;  // false after every one of these: a call that got no answer said nothing
+  int refused = 0;
 
-  CHECK_FALSE(rig.uplink.postJobResult(1, body.c_str(), body.size(), waiting));
+  CHECK_FALSE(rig.uplink.postJobResult(1, body.c_str(), body.size(), waiting, refused));
   CHECK_FALSE(waiting);  // a call that failed said nothing about more work
   mm::IUplink::Call c = rig.uplink.lastCall();
   CHECK(c.reachable);
@@ -665,38 +725,38 @@ TEST_CASE("429 with Retry-After in seconds and as a date, 503 with and without, 
   CHECK(mm::retryAfterMs(c.retryAfterS) == 45000);
   CHECK(has(c.error, "http 429"));
 
-  CHECK_FALSE(rig.uplink.postJobResult(2, body.c_str(), body.size(), waiting));
+  CHECK_FALSE(rig.uplink.postJobResult(2, body.c_str(), body.size(), waiting, refused));
   c = rig.uplink.lastCall();
   CHECK(c.httpStatus == 429);
   CHECK(c.retryAfterS == 0);  // an HTTP date: the library's rule, and retryAfterMs makes it a minute
   CHECK(mm::actionFor(c.reachable, c.httpStatus, c.retryAfterS) == mm::ServerAction::WaitRetryAfter);
   CHECK(mm::retryAfterMs(c.retryAfterS) == mm::kRetryAfterWhenUnstatedMs);
 
-  CHECK_FALSE(rig.uplink.postJobResult(3, body.c_str(), body.size(), waiting));
+  CHECK_FALSE(rig.uplink.postJobResult(3, body.c_str(), body.size(), waiting, refused));
   c = rig.uplink.lastCall();
   CHECK(c.httpStatus == 503);
   CHECK(c.retryAfterS == 120);
   CHECK(mm::actionFor(c.reachable, c.httpStatus, c.retryAfterS) == mm::ServerAction::WaitRetryAfter);
 
-  CHECK_FALSE(rig.uplink.postJobResult(4, body.c_str(), body.size(), waiting));
+  CHECK_FALSE(rig.uplink.postJobResult(4, body.c_str(), body.size(), waiting, refused));
   c = rig.uplink.lastCall();
   CHECK(c.httpStatus == 503);
   CHECK(c.retryAfterS == 0);
   CHECK(mm::actionFor(c.reachable, c.httpStatus, c.retryAfterS) == mm::ServerAction::BackOff);
 
-  CHECK_FALSE(rig.uplink.postJobResult(5, body.c_str(), body.size(), waiting));
+  CHECK_FALSE(rig.uplink.postJobResult(5, body.c_str(), body.size(), waiting, refused));
   c = rig.uplink.lastCall();
   CHECK(c.httpStatus == 500);
   CHECK(mm::actionFor(c.reachable, c.httpStatus, c.retryAfterS) == mm::ServerAction::BackOff);
   CHECK_FALSE(has(c.error, "boom"));
 
-  CHECK_FALSE(rig.uplink.postJobResult(6, body.c_str(), body.size(), waiting));
+  CHECK_FALSE(rig.uplink.postJobResult(6, body.c_str(), body.size(), waiting, refused));
   c = rig.uplink.lastCall();
   CHECK(c.httpStatus == 403);
   CHECK(mm::actionFor(c.reachable, c.httpStatus, c.retryAfterS) == mm::ServerAction::Discard);
 
   // A day's Retry-After is believed for an hour, where the client bounds its own reading too.
-  CHECK_FALSE(rig.uplink.postJobResult(7, body.c_str(), body.size(), waiting));
+  CHECK_FALSE(rig.uplink.postJobResult(7, body.c_str(), body.size(), waiting, refused));
   c = rig.uplink.lastCall();
   CHECK(c.retryAfterS == core::net::kRetryAfterCapS);
 
@@ -956,18 +1016,19 @@ TEST_CASE("the 120-a-minute ceiling is kept on this side: the 121st call in a mi
   rig.socket().piece_ms = 0;
   const std::string body = "{}";
   bool waiting = false;
+  int refused = 0;  // the third answer of the seam, read by the case below that is about it
   for (int i = 0; i < 120; ++i) {
-    CHECK(rig.uplink.postJobResult(1, body.c_str(), body.size(), waiting));
+    CHECK(rig.uplink.postJobResult(1, body.c_str(), body.size(), waiting, refused));
   }
   CHECK(rig.server().requests.size() == 120);
-  CHECK_FALSE(rig.uplink.postJobResult(1, body.c_str(), body.size(), waiting));
+  CHECK_FALSE(rig.uplink.postJobResult(1, body.c_str(), body.size(), waiting, refused));
   CHECK(rig.server().requests.size() == 120);
   CHECK_FALSE(rig.uplink.lastCall().reachable);
   CHECK(has(rig.uplink.lastCall().error, "held back by the 120-a-minute ceiling"));
   CHECK(rig.uplink.uplinkCounters().held == 1);
   CHECK(rig.uplink.limiter().held() == 1);
   rig.clock.advance(60001);
-  CHECK(rig.uplink.postJobResult(1, body.c_str(), body.size(), waiting));
+  CHECK(rig.uplink.postJobResult(1, body.c_str(), body.size(), waiting, refused));
 }
 
 TEST_CASE("link(): the ups and downs the owner says, counted") {

@@ -1985,7 +1985,7 @@ everything in §18 needs this section first.
       own console prints for `get public.key`, character for character; the `name` is its
       `get name`; `firmware` is its `ver`'s first word and `built on` is the MeshCore tag inside
       the same reply. Nothing of it was typed on this Walter — that is what the item is for. The
-      `job types (13)` line and `server.token set` are the other two to glance at.
+      `job types (14)` line and `server.token set` are the other two to glance at.
 - [ ] **The radio block the RAK's console agrees with** (task p4-04). `agent id`'s `radio:` line
       against `rak cli get radio` on the same unit, and against `get radio` typed on the RAK's own
       console: the same four numbers, the frequency to three decimals. Then move one of them on
@@ -1995,7 +1995,8 @@ everything in §18 needs this section first.
       one. That is the `config.apply` path, walked by hand.
 - [ ] **`agent heartbeat` against the contract fixture** (task p4-04). Print it and read it beside
       meshmaster.dk's `tests/fixtures/contracts/AgentHeartbeat.json`: the field order, the
-      `transport native`, the `board walter`, the radio block, the thirteen job types, and the two
+      `transport native`, the `board walter`, the radio block, the fourteen job types, the
+      `accessList` word, and the two
       optional fields — `nextCheckInS` the band's interval in seconds and
       `maxTransactionsThisWake` the band's cap. Write the band `agent id` said beside it. Nothing
       is sent; this is an eye on the bytes before task p4-05 posts them.
@@ -2151,7 +2152,7 @@ printed **185 heartbeats, 49 jobs, 2 offers (both stored), 2 applies (1 committe
       this unit serves is offered`, and then the config, the heartbeat and the claim. Queue a
       `telemetry` for *this* unit first and it must go through the local door in that same wake —
       **`client_tx` unmoved** — where on 0.1.0 it would have flooded. `agent id` afterwards shows
-      the key and `job types (13)` without a `rak hello` of its own. **If the line says the radio
+      the key and `job types (14)` without a `rak hello` of its own. **If the line says the radio
       was not known** while `rak hello` by hand works, the wake is not opening the session and
       this is the 6 November fault again.
 - [ ] **A silent radio, and the unit still answering for itself** (task p8-04). Pull the radio's

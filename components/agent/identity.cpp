@@ -325,9 +325,13 @@ void Identity::fillHeartbeat(mm::Heartbeat* out, const mm::IMesh* mesh,
   out->hasRadio = key_known_ && radio_.known;
   if (out->hasRadio) out->radio = radio_.parameters;
 
-  // The thirteen the library has a handler for, less any the mesh says it cannot carry, then the
+  // The fourteen the library has a handler for, less any the mesh says it cannot carry, then the
   // extension's: the same loop as `AgentLoop::buildHeartbeat`, because the server routes by this
   // list and a second list that disagreed would be a job sent to a unit that refuses it.
+  // `route.flood` is the fourteenth, appended at the library's v0.7.11: a job of it that names a
+  // scope is answered `unsupported` with nothing on the air, because `LinkMesh` cannot scope one
+  // flood by a name a job gives it (§6.5 sets the radio's default scope and nothing per send),
+  // and one that names none floods in the radio's own scope and needs nothing new.
   int count = 0;
   if (mesh != nullptr) {
     for (int i = 0; i < mm::kJobTypeCount; ++i) {
@@ -376,6 +380,19 @@ void Identity::fillHeartbeat(mm::Heartbeat* out, const mm::IMesh* mesh,
   out->nextCheckInS = static_cast<int>(intent.nextCheckInS);
   out->hasMaxTransactionsThisWake = intent.maxTransactionsThisWake > 0;
   out->maxTransactionsThisWake = intent.maxTransactionsThisWake;
+
+  // **A job on the access list** (the library's v0.7.16, upstream's task p1.33-97): the library's
+  // own `buildHeartbeat` writes this word in every build of it - it is not a provider's answer and
+  // not a setting, it is what the job runner does - and the server writes `login: none` in a claim
+  // to an exit node that says it and to no other. This writer says it for the same reason and must
+  // say it: `agent heartbeat` at the console is not a second opinion, it is the body a wake sends,
+  // and `host_test/agent/test_heartbeat_body.cpp` holds the two equal byte for byte.
+  //
+  // **And this unit keeps the word.** A job the server marks `login: none` is the runner sending
+  // the job's own packet with nothing before it, which over this link is one `SEND_REQUEST` or one
+  // `SEND_CLI` inside a job that made no `SEND_LOGIN` - §6.2 asks for a job and not for a login -
+  // and the library's own cases for such a job run here through the RAK (the sync pile's task 03).
+  out->accessList = true;
 
   // The flood scope and its three counts, last as the record has them (task p14-02): the mesh's
   // §6.5 name, which is null for a radio of link 1.2 and leaves the object out, the runner's rule

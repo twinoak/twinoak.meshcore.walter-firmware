@@ -1,9 +1,11 @@
 # The agent core's host fakes, contract fixtures and own two suites, copied - never edited here.
-# source: twinoak/twinoak.meshmaster.exitnode-firmware/test/, tests/fixtures/ and platformio.ini at commit 74ccc272a68c39e3f96960799b54629332d314f5
+# source: twinoak/twinoak.meshmaster.exitnode-firmware/test/, tests/fixtures/, src/mesh/TransportScope.* and platformio.ini at commit 74ccc272a68c39e3f96960799b54629332d314f5
 # written by tools/sync-agent-core.ps1; docs/upstream.md says how and when
 #
 # sha256                                                           bytes  name
 221a846b72ea6f2d29fba471339034a3f544e000969ae654d3062e234eb743c8    41867  platformio.ini
+095a13e37b7c87daa4627b520137fdaf605dcaae3a0413fcdc55605dc15872fd     3099  src/mesh/TransportScope.cpp
+a99fe894488090ea15c06a14ad0ff592dda907d23533c504ffa780ab123e7a26     4666  src/mesh/TransportScope.h
 4a40e9552481d5ad35d41187f105c891eb5cf708244d30abd467a10ce4a70604   101864  test/support/FakeMesh.h
 3fa0f2fd8eba516f30b3ef3399b217e8531ad6316e5fa3d97d152b06599462db     5983  test/support/FakePlatform.h
 66e0fa1a31b021bed11421b6df6daec4d94ea4e6d4a3251faf64c0d9236099ed     2660  test/support/FakeRetained.h
