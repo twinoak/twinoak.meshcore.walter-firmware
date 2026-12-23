@@ -51,6 +51,13 @@ Credential class none; the unit's own uplink only; nothing on the air; one attem
 advertises the type in every heartbeat, with or without a key, and the server hands a unit
 with no key the jobs of its own types queued for the repeater it is the uplink of.
 
+**A repeater with no key is named by 64 zeros** (added 23 December 2026, after the first job
+of the first unit). A claim names its repeater by its public key, and the agent's library
+begins no job, the unit's own types included, for a key that is not 64 hex characters. So
+while the repeater has no key, the claim's `repeater.publicKey` is 64 zeros: in a claim and
+nowhere else. The unit does nothing with it, and a heartbeat that reported such a key would
+report no key.
+
 `FirmwareProvisionPayload.json`
 
 ```
