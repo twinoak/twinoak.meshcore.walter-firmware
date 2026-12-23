@@ -16,3 +16,25 @@ Items for a later task of this phase are tagged with it. Only the reviewer ticks
   for a person to clear - and the off-button is the cap, but if a bench finds this case
   common, the honest fix is a console line that writes the golden record for a radio that
   is already installed.
+
+## Review of 01 (23 December, from the report; the code was not read)
+
+The pile ended at 16:26 CET (#111), every box ticked, no deviation. `VERSION` is 0.1.16.
+
+- The rule is asked in `DutyCycle::decide()`, of the store. `status` says *next wake: 5
+  min, band … (being built)*; the heartbeat's `nextCheckInS` is 300.
+- **The wake claims again after `provisioned`.** What stopped it was the latch, not the
+  room: a provision and a first install together may hold a wake 61 min 10 s at worst
+  against a ceiling of 70; the bench of this morning took about 24.
+- A day of five-minute wakes costs about 100 mAh more than a day of hourly ones, by the
+  bench's own two readings.
+
+- [ ] **[before a rollout] A unit whose store holds no golden image wakes every five
+  minutes for good**, a radio installed at a cable or by UF2 among them (the report's
+  last decision). The unit in service was installed and updated through its Walter; its
+  Firmware tab on meshmaster.dk says whether it holds one. Looked at before 0.1.16 is
+  applied to it.
+- [ ] **[bench] The next unit built with nothing pressed on it**: whether the first
+  install ran in the provision's own wake, and the wake's `awake`.
+- [ ] **[by hand] The branch `task/p21-01-a-unit-being-built-wakes-every-five-minutes`**
+  on origin, with phase 20's three and the revert's.
