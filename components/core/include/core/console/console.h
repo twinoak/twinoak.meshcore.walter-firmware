@@ -208,6 +208,17 @@ class Console final : public ReportSource {
   const char* sectionName(int i) const override;
   bool writeSection(const char* name, interfaces::TextOut& out) override;
 
+  // ------------------------------------------------------------- the radio's base (task p20-03)
+  //
+  // **The one sequence of S-5a this build has.** It is a member of this object because it is
+  // ~11 KB and the console has static storage; since S-5a gained its second way (2026-12-22) the
+  // job `twinoak.fw.provision` runs the same seven steps, and main/ hands it this one - a second
+  // Provision would be 11 KB more of .bss for a sequence that holds the slot either way, and the
+  // slot lock is what makes *one at a time* true of the two callers together. The grant is still
+  // the caller's to make, and this console is still the only place a **typed** verb becomes one
+  // (rail R3b).
+  provision::Provision& theRadiosBase() { return provision_; }
+
  private:
   // One name of the table above and the printer behind it. The printers are private members, so
   // the table is a member too.

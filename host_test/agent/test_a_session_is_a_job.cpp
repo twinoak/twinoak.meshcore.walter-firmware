@@ -178,7 +178,7 @@ TEST_CASE("the heartbeat advertises twinoak.noisescope.session as the sixth exte
   const std::string body = bench.server().heartbeats.back();
   INFO(body);
   CHECK(has(body, std::string("\"") + agent::kSessionType + "\""));
-  CHECK(bench.half().firmware.typeCount() == 6);
+  CHECK(bench.half().firmware.typeCount() == agent::kFirmwareJobTypes);
   CHECK(std::string(bench.half().firmware.type(5)) == agent::kSessionType);
   // The server routes by what the heartbeat advertised, so a session can be claimed at all.
   bool offered = false;

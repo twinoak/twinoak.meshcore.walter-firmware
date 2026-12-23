@@ -1185,6 +1185,51 @@ not a first install. It is the exception the update machine itself has always ma
 kind, and the one a person at the console has in `rak update --first-install`
 ([`power.md`](power.md), *The bands*).
 
+## The radio's base as a job (task p20-03)
+
+`spec/SYSTEM.md` S-5a has said since 20 October that a radio which has never had our base gets it
+**from a person's command and from nothing else**, and that the command is typed on this unit's
+console. Since 22 December 2026 it has a second way for that command to arrive — one job,
+`twinoak.fw.provision` — and the job can do strictly less than the typed line.
+
+It is not a new sequence. It is `core/provision/`'s own seven steps, on the console's own object,
+behind the console's own checks and the one door of `core/nrf52/provision_door` — and rail R3b now
+names two callers of it instead of one. What makes it safe is not the server: it is five conditions
+**this unit asks of what it finds**, in this order, where what the server knows is a courtesy and
+decides nothing.
+
+| `refusal` | the condition |
+|---|---|
+| `golden` | this unit holds no golden image for the slot: it has never installed this radio |
+| `answers` | nothing answered a `HELLO` on the slot's link in this wake |
+| `closed` | the access port reads **open** at attach. A closed radio is the cable's: a job can carry no `locked` and no `locked:<key16>`, because the maker of its grant takes no text at all — only the two words of `FICR.DEVICEID` |
+| `held` | the chip does not hold this base already. One that does is left exactly as it is: it needs an image, not a base, so a job run twice erases once |
+| `radio` | the device id in the payload is this chip's. It is the one a person typed on meshmaster.dk, and the door compares it with `FICR` itself |
+
+**Where `golden` or `answers` refuses, the debug port is not opened at all** — not a transfer, not
+a reset, nothing. A radio in service is not so much as read by this job, and that holds for a check
+as well. The other words a refusal may carry are the sequence's own step 1 and step 2, mapped one
+for one: `no-base`, `other-base`, `base-refused`, `battery`, `busy`, `not-nrf52840`, `variant`,
+`swd`.
+
+**A payload with no `radio` is a check**: the unit reads the radio, writes nothing, and reports what
+a provision would be refused with now — which is where the device id on the server's page comes
+from. `held` is answered by reading the base back off the chip and comparing it, with nothing
+written, by the very compare step 6 already has.
+
+The outcomes are `checked`, `provisioned`, `held`, `refused` and `failed`; `failed` carries the
+last step that ended and whether the chip was erased, and what is left after one is the cable's.
+The lease asked for before the sequence is the server's whole ceiling and the wake's bound is
+raised to ten minutes, because the seven steps are one call this end cannot interrupt — the same
+reason a flash asks for the ceiling. Afterwards the slot *awaits its first install* exactly as
+after the typed command, the supervisor leaves the silent radio alone, and the ordinary first
+install (above) is what ends it.
+
+**The unit keeps its own line.** S-5a gives the typed command no journal — a failure leaves the
+radio erased and the command simply starts again from erased — but a command that arrived from
+somewhere else leaves a journal entry here: that a job asked, its id, the device id and how it
+ended, so that a person reading the unit and a person reading meshmaster.dk see the same event.
+
 ## What is not here
 
 Downloading the image (phase 3's uplink; today `walterctl.py push --as self`), deciding when to

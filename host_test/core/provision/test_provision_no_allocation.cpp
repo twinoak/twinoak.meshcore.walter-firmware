@@ -17,8 +17,8 @@ const char* const kProvisionDirectories[] = {
 
 // What core/provision/ may include: the freestanding headers and cstdio (the line to type is
 // formatted with snprintf into a fixed buffer); the pins and the slot; the base's reader and
-// the store; the link client; the nRF52 layer, the door and the grant (rail R3b: this is the
-// door's one caller); the board profile; the supervisor (told that the slot awaits its first
+// the store; the link client; the nRF52 layer, the door and the grant (rail R3b: this is one of
+// the door's two callers, the other being the agent's job); the board profile; the supervisor (told that the slot awaits its first
 // install); the battery and the update machine (step 1 refuses while either holds the radio);
 // the debug port and the wire; and the clock.
 const char* const kProvisionIncludes[] = {

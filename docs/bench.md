@@ -564,6 +564,12 @@ session, line for line, is `provisioning.md` *A factory radio*, and what the hos
 every factory state, every refusal with nothing written, a power cut at every operation — is
 `tasks/phase-5/reports/03.md`.
 
+**The same command has a second way in since 22 December 2026** (task p20-03): the device id typed
+on meshmaster.dk and carried by the job `twinoak.fw.provision`, which runs this same sequence on an
+open access port only. Walk this section first, with the cable, on the first radio: §18's own item
+(*The radio's base from meshmaster.dk, with no cable at all*) is the job, and it is the one that
+proves a factory radio on a mast needs no visit.
+
 - [ ] **The base into the store with no `walterctl` at all** (task p20-02): `lte up`, then
   `fetch <base-url> base` with the repeater release's base URL. Expected: *into the base of slot 0
   … checks 1 to 4 and 5p, the provision file*, both 5p lines passing, and
@@ -2556,6 +2562,33 @@ printed **185 heartbeats, 49 jobs, 2 offers (both stored), 2 applies (1 committe
       battery figure at all, and whether that is safe on a half-empty pack is a measurement and
       not a rule. A reading that is low must still refuse it: `set wake.interval`, let the pack
       fall into `saving`, and the same job must come back `refused` with `battery`.
+- [ ] ★ **The radio's base from meshmaster.dk, with no cable at all** (task p20-03;
+      `spec/SYSTEM.md` S-5a's second way). ⚠ **erases the radio whole** — phase 6 only, and only on
+      a radio `bench.local.json` names `"radio": "disposable"`. A factory RAK4630 with RUI3 on the
+      production chain and the base in the store (§4a's first items, by `fetch` or by `walterctl`),
+      the unit asleep on its battery and no cable on its console. From the exit node's page:
+      1. **a check first** — `twinoak.fw.provision` with no device id. Expected `checked`, with
+         `deviceId` the sixteen digits this unit read, `variant` the chip's four characters,
+         `port: open`, `golden: false`, `answers: false`, `holdsBase: false` and an **empty**
+         `refusal`. **Write the device id down here: ______** and hold it against what `rak swd id`
+         says at the cable afterwards — they are the same sixteen digits or something is wrong.
+         Nothing was written: the chip is as it was.
+      2. **then the provision**, with that device id typed on the page. Expected `provisioned`,
+         `step: 7`, `erased: true`, and **`ms` written down here: ______** — the host suite cannot
+         give it, the typed command on this bench took about a minute and a half (§4a), and the job
+         adds one compare pass, so anything over five minutes is a finding against
+         `kProvisionBoundMs`. The unit's own `journal` must carry the line that a job asked, with
+         that id.
+      3. **the same job once more.** Expected `held`, with nothing written — `image verify base`
+         and the chip's own contents unchanged. A job run twice erases once.
+      4. **then the first install by job** (the item above), and then, for the record,
+         `rak provision check` at a cable: the device id the page showed, and the slot no longer
+         *awaiting its first install*.
+      Then the two refusals that must **not** touch the port, each on a radio that has something
+      to lose: offer the job to a slot **with a golden image** (`refusal: golden`, `port: unread`)
+      and to a slot whose radio **answers a HELLO** (`refusal: answers`, `port: unread`). In both,
+      `rak events` and the supervisor's counts must show **no reset pulse and no SWD traffic at
+      all** — that is the whole promise, and the only place it can be seen on silicon.
 - [ ] ★ **The stall, with the trace on** (task p10-06). The one item of this pile that is meant
       to come back with a *paste* rather than a tick, and the reason the pile exists: with a backlog
       of adverts the answer to an observations POST is lost almost every time, and the server's log

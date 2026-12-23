@@ -100,8 +100,12 @@ Two ways in, and the first time it is always the cable:
   place — on the repeater's page, *Offer a release* — and no cable is needed on the mast.
 - **A factory radio** (RUI3 out of the box, no MeshCore and no identity) needs its base first:
   `rak provision check` says what it would do and `rak provision <DEVICEID> confirm` does it. **It
-  erases that radio whole**, so it is a typed command and nothing else in the firmware can reach it
-  ([`provisioning.md`](provisioning.md), *A factory radio*; `spec/SYSTEM.md` S-5a).
+  erases that radio whole**, so it takes a person's command and nothing automatic in the firmware
+  can reach it. Since 22 December 2026 that command has a second way in — the device id typed on
+  meshmaster.dk and carried by the one job `twinoak.fw.provision`, which can reach an open access
+  port only and refuses a radio this unit has installed or that answered in the wake, so **a
+  factory radio on a mast needs no cable either** ([`provisioning.md`](provisioning.md), *A factory
+  radio*; [`update.md`](update.md), *The radio's base as a job*; `spec/SYSTEM.md` S-5a).
 
 The repeater needs none of this to repeat: it boots, repeats and answers mesh administration with
 the Walter asleep, dead or absent ([`field.md`](field.md)).
