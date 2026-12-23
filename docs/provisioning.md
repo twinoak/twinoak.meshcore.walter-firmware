@@ -223,8 +223,10 @@ agent probe: /agent/v1/config -> http 200 ok,...
   the unit has never been seen, the 200 above was a different unit's token.
 
 What happens next needs no cable: the unit wakes on its own interval, heartbeats, claims the jobs
-the server has for it and sleeps again ([`field.md`](field.md)). `docs/bench.md` §§17–18 is the
-walk that watches it the first time. **And if nothing of this was typed at all**, the first wake
+the server has for it and sleeps again ([`field.md`](field.md)) — and while it is being built, with
+a token and no golden image in its radio's slot, that interval is **five minutes**
+([`power.md`](power.md), *A unit being built*). `docs/bench.md` §§17–18 is the walk that watches it
+the first time. **And if nothing of this was typed at all**, the first wake
 after the cable is the first thing the server hears — within ten minutes of the cable going
 (*After it*, step 6).
 
@@ -256,6 +258,16 @@ agreed 22 December 2026; task p20-03):
 
 After either, the slot *awaits its first install* and the ordinary first install ends it
 ([`update.md`](update.md), *The radio's base as a job*).
+
+**Nothing is pressed on the unit between those steps.** A unit that has a token and whose radio's
+slot holds no golden image — which is every unit from the moment the token is typed until its
+radio's first install has committed — wakes **every five minutes**, so each thing pressed on
+meshmaster.dk is picked up within five minutes of the press and not within the hour that a radio
+with no battery reading used to sleep ([`power.md`](power.md), *A unit being built*). And the
+**first install runs in the provision's own wake** where the server has it queued: the wake used to
+end after a provision, which is what cost the two units of 23 December 2026 three presses of the
+reset button each. The interval goes back to the battery's by itself once the first install has
+committed; there is nothing to clear and the off-button is how a half-built unit is put away.
 
 **The session below is a host test too**, replayed by
 `host_test/core/provision/test_provision_console.cpp` against the firmware's console over a

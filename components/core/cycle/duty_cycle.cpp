@@ -9,11 +9,12 @@ DutyCycle::DutyCycle(interfaces::Sleeper& sleeper, board::RadioPins& pins,
                      interfaces::Restart& restart, interfaces::Retained& retained,
                      supervisor::Supervisor* supervisor, update::RadioUpdate* update,
                      update::SelfUpdate* self, update::Journal* journal,
-                     settings::Settings* settings)
+                     settings::Settings* settings, image::Store* store)
     : sleeper_(sleeper),
       radio_(radio),
       health_(health),
       settings_(settings),
+      store_(store),
       reason_(retained, clock),
       progress_(retained, clock),
       guard_(clock, restart, health),
@@ -92,6 +93,28 @@ std::uint32_t DutyCycle::intervalSetting() const {
   return settings_ != nullptr ? settings_->wakeIntervalMinutes() : 0;
 }
 
+// **A unit being built** (task p21-01, core/power/interval_policy.h): a token, and no golden image
+// in the radio's slot. Two questions and no state of its own, so the wake after the first install
+// has committed answers false with nothing to clear - which is the whole reason it is asked of the
+// store rather than remembered.
+//
+// **The token and not the URL**, because `server.url` has a default and every unit has one
+// (task p20-01): with no token the agent makes no call at all, so waking such a unit every five
+// minutes buys nothing and costs the pack twelve times the wakes.
+//
+// `read()` is one header sector of the `rakfw` partition and `Record` is on this call's stack
+// (rail R22). An unreadable store answers *not being built*: a unit whose store cannot be read is
+// not a unit to wake more often on a guess.
+bool DutyCycle::beingBuilt() const {
+  if (store_ == nullptr || settings_ == nullptr) return false;
+  if (!settings_->isSet(settings::Key::kServerToken)) return false;
+  image::Record golden{};
+  if (store_->read(image::Which::kGolden, radio_.slot(), &golden) != image::StoreError::kNone) {
+    return false;
+  }
+  return !golden.present;
+}
+
 bool DutyCycle::lineWillArm() const {
   const bool setting = settings_ == nullptr || settings_->wakeOnRadio();
   return reason_.lineMayArm(setting);
@@ -105,6 +128,7 @@ power::Decision DutyCycle::decide() {
   in.radio_attention = wake().attention.reason;
   in.radio_detail = wake().attention.detail;
   in.wake_interval_minutes = intervalSetting();
+  in.being_built = beingBuilt();
   decision_ = battery_.decide(in);
   decided_ = true;
   reason_.bandDecided(decision_.band);

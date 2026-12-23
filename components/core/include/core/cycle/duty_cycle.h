@@ -24,6 +24,7 @@
 #include "core/cycle/wake_progress.h"
 #include "core/cycle/wake_reason.h"
 #include "core/health/health.h"
+#include "core/image/store.h"
 #include "core/link/client/client.h"
 #include "core/power/interval_policy.h"
 #include "core/settings/settings.h"
@@ -52,7 +53,8 @@ class DutyCycle {
             interfaces::WallClock& wall, interfaces::Restart& restart,
             interfaces::Retained& retained, supervisor::Supervisor* supervisor = nullptr,
             update::RadioUpdate* update = nullptr, update::SelfUpdate* self = nullptr,
-            update::Journal* journal = nullptr, settings::Settings* settings = nullptr);
+            update::Journal* journal = nullptr, settings::Settings* settings = nullptr,
+            image::Store* store = nullptr);
 
   // At boot, after `health.begin()` and after the pins are safe: what this wake means. For a
   // wake on the radio's line this listens for up to `kAttentionWindowMs` (§8's whole repeat
@@ -90,6 +92,15 @@ class DutyCycle {
   // `wake.interval` in minutes, 0 for `auto`.
   std::uint32_t intervalSetting() const;
 
+  // **Is this unit being built?** (task p21-01, `core/power/interval_policy.h`'s
+  // `kBeingBuiltMinutes`): it has a server token and its radio's slot holds no golden image. Asked
+  // here because this is where the interval is chosen, and asked **of the store** - one header
+  // sector read - and not of a flag somebody has to clear: the wake after the first install has
+  // committed finds a golden image and sleeps by the battery again. A build with no store or no
+  // settings answers false, which is the band's own interval and what every wake did before this
+  // task. `status`, `power`, `wake` and the journal's line read it.
+  bool beingBuilt() const;
+
   // The one way out of a wake: decide(), then sleep for the interval it chose. **On the board
   // this does not return.**
   SleepResult sleepNow(bool by_hand = false);
@@ -119,6 +130,9 @@ class DutyCycle {
   link::client::Client& radio_;
   health::Health& health_;
   settings::Settings* settings_ = nullptr;
+  // The image store, for the one question `beingBuilt()` asks of it. A pointer because a build can
+  // be without one (`main/main.cpp` runs with no store where the partition is not there).
+  image::Store* store_ = nullptr;
   WakeReason reason_;
   WakeProgress progress_;
   power::IntervalPolicy battery_;

@@ -574,9 +574,12 @@ extern "C" void app_main() {
   // is the only object in this firmware that sleeps**, and task p3-05's wake cycle below is what
   // drives it; the console's `sleep now`, `sleep <seconds>`, `wake`, `power` and `stay` still
   // reach it directly.
+  // The store is handed over for one question: whether this unit is being built - a token, and no
+  // golden image in the radio's slot - which is what puts five minutes between its wakes
+  // (task p21-01, docs/power.md).
   static core::cycle::DutyCycle duty(g_sleeper, radio_pins, radio, uplink, health, g_clock, g_wall,
                                      g_restart, g_retained, &supervisor, g_update,
-                                     self_update_ptr, g_journal, &settings);
+                                     self_update_ptr, g_journal, &settings, g_store);
   // What this wake means, before anything is done about it. For a wake on the radio's line this
   // listens for up to §8's whole repeat window (about eleven seconds), which is why it is here -
   // after the link's port is open - and not at the top of this function.

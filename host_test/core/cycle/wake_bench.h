@@ -378,6 +378,20 @@ struct WakeWorld {
   }
 #endif
 
+  // **A unit that has finished being built**: a golden image in the radio's slot (task p21-01,
+  // `core/power/interval_policy.h`). A unit with a token and no golden image is *being built* and
+  // wakes every five minutes whatever its band says, so a test that is about the band's own
+  // interval - a quarter of an hour in `plenty`, the hour in `normal` - says this first.
+  //
+  // Opt-in and not the default, because a slot with a golden image is a slot an offer, an apply
+  // and a provision all answer differently about, and because a golden image cannot be taken back
+  // out (`StoreError::kNeverGolden`). Any time before the wake: the question is asked of the store
+  // at the wake's own step 5 and at every `power`.
+  void inService(core::board::Slot slot = core::board::Slot{0}) {
+    const Candidate golden("update-candidate");
+    REQUIRE(images.put(core::image::Which::kGolden, slot, golden) == core::image::StoreError::kNone);
+  }
+
   void powerCut() {
     retained.powerCut();
     rak.forgetPending();
@@ -497,7 +511,7 @@ struct WakeWalter {
     supervisor->begin();
     duty.reset(new cyc::DutyCycle(sleeper, board, link, uplink, health, clock, wall, restart,
                                   w.retained, supervisor.get(), &update, &self, &journal,
-                                  &settings));
+                                  &settings, &w.images.store));
     // The scripted backend outlives a life of the Walter and the duty cycle does not: a hanging
     // exchange writes into *this* life's record and ticks *this* life's guard (task p15-06).
     w.backend.duty = duty.get();

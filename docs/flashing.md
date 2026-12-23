@@ -105,7 +105,10 @@ Two ways in, and the first time it is always the cable:
   meshmaster.dk and carried by the one job `twinoak.fw.provision`, which can reach an open access
   port only and refuses a radio this unit has installed or that answered in the wake, so **a
   factory radio on a mast needs no cable either** ([`provisioning.md`](provisioning.md), *A factory
-  radio*; [`update.md`](update.md), *The radio's base as a job*; `spec/SYSTEM.md` S-5a).
+  radio*; [`update.md`](update.md), *The radio's base as a job*; `spec/SYSTEM.md` S-5a). Since
+  task p21-01 **nothing is pressed on the unit between the steps**: a unit with a token and no
+  golden image in its radio's slot wakes every five minutes, and the first install runs in the
+  provision's own wake ([`power.md`](power.md), *A unit being built*).
 
 The repeater needs none of this to repeat: it boots, repeats and answers mesh administration with
 the Walter asleep, dead or absent ([`field.md`](field.md)).
@@ -539,8 +542,9 @@ On the exit node's page, after that wake:
   carrying a key the server knows links the exit node to that repeater by itself.
 
 After the cable comes out the unit runs one wake and sleeps; from then on it checks in on its own
-interval — a quarter of an hour on a full battery, once a day at the floor
-([`power.md`](power.md)) — and **cannot be reached between wakes at all**. That is normal, and
+interval — a quarter of an hour on a full battery, once a day at the floor, and **every five
+minutes while it is being built**, which is a unit with a token whose radio's slot holds no golden
+image ([`power.md`](power.md)) — and **cannot be reached between wakes at all**. That is normal, and
 [`field.md`](field.md) is what to expect of a unit on a mast.
 
 ## When it does not

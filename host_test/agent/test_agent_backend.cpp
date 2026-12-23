@@ -19,6 +19,10 @@ using core::cycle::Step;
 
 TEST_CASE("a wake with nothing waiting: one heartbeat with the intent, and sleep by the policy's interval") {
   AgentBench bench(nullptr, false);
+  // **A unit that has finished being built**, so the battery is what chooses the interval here
+  // (task p21-01): a unit with a token and no golden image in its radio's slot wakes every five
+  // minutes whatever its band says, and this case is about the band's own quarter of an hour.
+  bench.world.inService();
   bench.modemWorks();
   const Pass& pass = bench.oneWake();
   CHECK(pass.ending == Ending::kSlept);
@@ -48,6 +52,7 @@ TEST_CASE("a wake with nothing waiting: one heartbeat with the intent, and sleep
 
 TEST_CASE("the server's accepted interval is honoured only when it is longer: the battery wins") {
   AgentBench bench(nullptr, false);
+  bench.world.inService();  // the band's interval and not a unit being built's (task p21-01)
   bench.modemWorks();
   bench.server().accept(7200);
   Pass pass = bench.oneWake();
@@ -63,6 +68,7 @@ TEST_CASE("the server's accepted interval is honoured only when it is longer: th
 
 TEST_CASE("the loop's state round-trips through the key-value store across a simulated deep sleep") {
   AgentBench bench(nullptr, false);
+  bench.world.inService();  // the band's interval and not a unit being built's (task p21-01)
   bench.modemWorks();
   CHECK_FALSE(bench.half().backend.stateSurvived());  // the first boot of the unit: nothing to restore
   (void)bench.oneWake();
@@ -205,6 +211,7 @@ std::uint32_t believedMs(std::uint32_t slept_s) {
 
 TEST_CASE("a failed call and a quarter of an hour's sleep: the next wake heartbeats") {
   AgentBench bench(nullptr, false);
+  bench.world.inService();  // the band's interval and not a unit being built's (task p21-01)
   bench.modemWorks();
   bench.server().failWith(503);
   Pass pass = bench.oneWake();
@@ -238,6 +245,7 @@ TEST_CASE("a failed call and a quarter of an hour's sleep: the next wake heartbe
 
 TEST_CASE("the same at the hour the normal band sleeps") {
   AgentBench bench(nullptr, false);
+  bench.world.inService();  // the band's interval and not a unit being built's (task p21-01)
   // A pack between the lower and the upper threshold: the `normal` band, an hour between wakes -
   // this unit's usual interval, and the one that made one failed call six hours of silence.
   bench.world.rak.battery_mv = 3800;

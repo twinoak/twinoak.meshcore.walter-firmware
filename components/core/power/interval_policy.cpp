@@ -273,6 +273,28 @@ Decision IntervalPolicy::decide(const Inputs& in) const {
     d.overridden = true;
   }
 
+  // **A unit being built wakes every five minutes** (task p21-01): it has a token and its radio's
+  // slot holds no golden image, so every one of the four things a person presses on meshmaster.dk
+  // while building it - the check, the device id, the base, the first install - is waited for by
+  // the interval and nothing else. A floor and not an override: it only ever shortens.
+  //
+  // Three things it leaves alone, and each is deliberate:
+  //
+  //   `wake.interval`   a person said how often, and a person outranks this.
+  //   `saving`          a reading below the lower threshold. The pack is on the steep part of the
+  //   `critical`        curve, and a half-built unit is not a reason to spend twelve times the
+  //                     attaches on it. `no-reading` is the band a radio with no application
+  //                     gives, and that one is *not* a reading - it is the absence of the one
+  //                     thing that could report it (docs/power.md, *The one exception*).
+  //
+  // The faults below still double it, from five rather than from sixty: a Walter that panics on
+  // every wake is met with time whatever it is in the middle of.
+  if (in.being_built && !d.overridden && d.band != Band::kSaving && d.band != Band::kCritical &&
+      minutes > kBeingBuiltMinutes) {
+    minutes = kBeingBuiltMinutes;
+    d.being_built = true;
+  }
+
   // A run of crashes or watchdogs lengthens it, and never past the longest interval there is.
   if (in.faults_in_a_row != 0) {
     d.fault_doublings =

@@ -3011,6 +3011,11 @@ bool FirmwareJobs::runProvision(const mm::ClaimedJob& job, const char* payload,
   // spent is asked for too, as an apply does it.
   extendLease(job.id, ctx, kLeaseFlashSeconds);
   if (parts_.guard != nullptr) parts_.guard->allow(parts_.guard->awakeMs() + kProvisionBoundMs);
+  // **The exchange's own deadline is put back where this job ends in a radio that awaits its first
+  // install** (task p21-01). The ten minutes below are this job's and are far shorter than the
+  // exchange's ceiling, and a wake that claims again after a provision needs that ceiling back for
+  // the claim and the calls after it - a first install sets its own the moment it starts.
+  const std::uint64_t exchange_deadline_ms = server_.deadline();
   server_.setDeadline(clock_.nowMs() + kProvisionBoundMs);
 
   // ---- steps 1 and 2, with nothing written, and step 6's compare over the chip -----------------
@@ -3142,10 +3147,30 @@ bool FirmwareJobs::runProvision(const mm::ClaimedJob& job, const char* payload,
   }
   ctx.log(result.reason);
 
-  // **The radio was taken away for the length of this job** (task p18-02): it is in its
-  // bootloader with no application now, which is exactly what *awaiting its first install* means,
-  // so no further claim is made in this wake whatever the outcome was.
-  theRadioAfterAJob(false);
+  // **A radio that has just been given its base is waiting for exactly what the next claim would
+  // bring** (task p21-01). Until this task the line below ended the wake's claiming whatever
+  // happened - *the radio is away* (task p18-02) - and the first install queued seconds later
+  // waited for the next wake: on 23 December 2026 that was an hour, and a hand on the reset
+  // button is what the two units of that day actually got.
+  //
+  // So `provisioned` claims once more, and the arithmetic says it can: the wake's own bound is
+  // five minutes, this job raised it to ten more, and a first install raises it to
+  // `core::update::kWholeRunMs` from where it then stands - 15 min + 46 min 10 s = 61 min 10 s
+  // against `core::cycle::kRaisedBoundMax`'s seventy, worst case and whatever this job took
+  // (tasks/phase-21/reports/01.md has the whole of it). The claim itself needs
+  // `kLeastCallMs + roomForCallsAfter(kClaimMax)`, 1 min 35 s, which `WakeRoom::couldHold` is
+  // asked for before the claim is made.
+  //
+  // **Every other outcome still ends the claiming.** A run that failed or was refused after step 4
+  // leaves a chip erased or half written, and that radio is away in the sense task p18-02 meant
+  // it: nothing a claim could hand this wake would help it, and the next boot is where it is
+  // looked at again. `held` and a check never reach this line - they return above, having written
+  // nothing - so both have claimed on since task p18-02 and go on doing so.
+  if (result.outcome == ProvisionOutcome::kProvisioned) {
+    server_.setDeadline(exchange_deadline_ms);
+  } else {
+    theRadioAfterAJob(false);
+  }
   return endProvision(job, out, result, done.identified ? done.identity.device_id : named);
 }
 

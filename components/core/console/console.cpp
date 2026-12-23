@@ -867,9 +867,13 @@ void Console::status() {
            static_cast<unsigned long>(w.wakes),
            w.line_disarmed ? "; the radio's line is disarmed ('wake')" : "");
     if (duty_->decided()) {
-      printf("next wake: %lu min, band %s%s; line %s ('power', 'wake')\n",
+      // **And why, when the five minutes of a unit being built are what chose it** (task p21-01):
+      // the same shape `wake.interval` has had here, because a person reading `status` on a
+      // half-built unit is looking for exactly this.
+      printf("next wake: %lu min, band %s%s%s; line %s ('power', 'wake')\n",
              static_cast<unsigned long>(d.interval_minutes), power::name(d.band),
              d.overridden ? " (wake.interval)" : "",
+             d.being_built ? " (being built)" : "",
              duty_->lineWillArm() ? "armed" : "not armed");
     } else {
       // No reading has been taken this wake, and `status` does not spend a POWER_GET to take
@@ -4609,6 +4613,15 @@ void Console::wake() {
     printf("faults in a row: %lu (a crash or a watchdog lengthens the next sleep, it does not "
            "shorten it)\n", static_cast<unsigned long>(w.faults_in_a_row));
   }
+  // **Why this unit wakes every five minutes** (task p21-01). Asked of the store here and not read
+  // off the last decision, so it answers in a wake that has not decided yet - which is every wake
+  // a person types `wake` in before the sleep. It stops saying it of its own accord: the wake
+  // after the first install has committed finds a golden image in the slot.
+  if (duty_->beingBuilt()) {
+    printf("%s: this unit wakes every %lu min while that is so, whatever the band says ('power', "
+           "docs/power.md)\n", power::kBeingBuiltWhy,
+           static_cast<unsigned long>(power::kBeingBuiltMinutes));
+  }
   // Staying awake: a USB host, or `stay`.
   const cycle::GuardStatus& g = duty_->guard().status();
   printf("awake %lu s: %s\n", static_cast<unsigned long>(g.awake_ms / 1000u),
@@ -4782,6 +4795,11 @@ void Console::printPower(const power::Decision& d, bool asked, bool had) {
          static_cast<unsigned long>(d.interval_seconds));
   if (d.overridden) {
     printf(", from wake.interval and not the band's %lu min",
+           static_cast<unsigned long>(d.band_minutes));
+  }
+  // **Why the five minutes**, in the words the journal and `wake` use (task p21-01).
+  if (d.being_built) {
+    printf(", from %s and not the band's %lu min", power::kBeingBuiltWhy,
            static_cast<unsigned long>(d.band_minutes));
   }
   if (d.fault_doublings != 0) {
@@ -5005,6 +5023,10 @@ void Console::printSleepEntry(std::size_t number, const update::Entry& entry,
   }
   if ((p.flags & cycle::kFlagBandChanged) != 0) print("; the band changed");
   if ((p.flags & cycle::kFlagOverridden) != 0) print("; wake.interval");
+  // **The five minutes of a unit being built, named** (task p21-01). A wake at that interval is
+  // not worth a line on its own - a line every five minutes wraps the journal's 1024 entries in
+  // three and a half days - so this is the clause on the lines the wake had other news for.
+  if ((p.flags & cycle::kFlagBeingBuilt) != 0) printf("; %s", power::kBeingBuiltWhy);
   if ((p.flags & cycle::kFlagByHand) != 0) print("; a person's command");
   print("\n");
 }

@@ -248,6 +248,9 @@ TEST_CASE("a timer wake with no attention keeps the figure and the behaviour it 
   // The one path this task did not touch: the timer's own measure, which is the seconds the last
   // sleep asked for less `kTimerErrorPercent`. The radio is not asked anything about it.
   AgentBench bench(nullptr, false);
+  // A unit in service, so the sleep is the band's quarter of an hour and not the five minutes of a
+  // unit being built (task p21-01): the figure below is read off the seconds the sleep asked for.
+  bench.world.inService();
   bench.modemWorks();
   bench.world.rak.override_uptime = true;
   bench.world.rak.uptime_s = kUptimeBeforeSleep;
@@ -277,6 +280,7 @@ TEST_CASE("agent state names the source of the time away, and a wait that was se
     CHECK_FALSE(has(said, "was laid aside"));
   }
   SUBCASE("the timer") {
+    bench.world.inService();  // the band's quarter of an hour, not a unit being built's five
     bench.modemWorks();
     (void)bench.oneWake();
     (void)bench.oneWake();

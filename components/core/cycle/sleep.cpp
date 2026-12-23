@@ -146,7 +146,8 @@ void Sleep::journal(Wrote what, const SleepResult& r, const power::Decision& d, 
   p.flags = static_cast<std::uint8_t>(
       (d.changed ? kFlagBandChanged : 0) | (d.overridden ? kFlagOverridden : 0) |
       (r.radio_line_armed ? kFlagLineArmed : 0) | (d.charging ? kFlagCharging : 0) |
-      (r.notice_sent ? kFlagNoticeSent : 0) | (by_hand ? kFlagByHand : 0));
+      (r.notice_sent ? kFlagNoticeSent : 0) | (by_hand ? kFlagByHand : 0) |
+      (d.being_built ? kFlagBeingBuilt : 0));
   if (d.interval_minutes * 60u != r.seconds) p.flags |= kFlagIntervalChanged;
   p.interval_s = r.seconds;
   p.median_mv = d.median_mv;

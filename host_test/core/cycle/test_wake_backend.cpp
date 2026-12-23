@@ -216,7 +216,11 @@ TEST_CASE("what crosses the seam: both firmwares, the store, the wake, the signa
   // This wake, with its letters.
   CHECK(known.wake.steps[0] != 0);
   CHECK(known.wake.band == static_cast<std::uint8_t>(core::power::Band::kPlenty));
-  CHECK(known.wake.next_interval_s == core::power::kPlentyMinutes * 60u);
+  // **Five minutes and not the band's quarter of an hour** (task p21-01): this wake put a token
+  // into the settings three lines above and the store below is empty, which is a unit being built
+  // - and a unit being built wakes every five minutes whatever band it is in. The band itself is
+  // untouched, which is the two lines together.
+  CHECK(known.wake.next_interval_s == core::power::kBeingBuiltMinutes * 60u);
   // The uplink, with the signal and **nothing that identifies a subscription**.
   CHECK(known.uplink.up);
   CHECK(known.uplink.signal_known);

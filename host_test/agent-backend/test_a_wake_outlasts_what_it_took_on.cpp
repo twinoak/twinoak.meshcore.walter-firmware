@@ -104,6 +104,11 @@ void theNight(MeshBench& bench) {
   bench.agent.modemWorks();
   bench.agent.world.modem.registers_after_ms = kSlowAttachMs;
   bench::seedNeighbourConfig(bench.repeater());
+  // **A unit in service**, which is what the night of 17 November was: a golden image in the
+  // radio's slot, so the interval below is the band's quarter of an hour and not the five minutes
+  // of a unit being built (task p21-01). Nothing else of these cases turns on it - the question is
+  // asked of the store at step 5 and of nothing a claim or a bound does.
+  bench.agent.world.inService();
 }
 
 // **One route's receive hangs for the modem's command timeout**, as a failing observations post

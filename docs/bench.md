@@ -2092,7 +2092,11 @@ printed **185 heartbeats, 49 jobs, 2 offers (both stored), 2 applies (1 committe
       activated, `agent url` says `https://meshmaster.dk` and `server.token set`, and
       `agent probe` says whether the token is this unit's. (The host test of the same is
       `host_test/agent/test_a_token_is_enough.cpp`; what it cannot show is an attach, which is
-      most of those ten minutes.)
+      most of those ten minutes.) **And the wakes after it are five minutes apart** (task p21-01):
+      with a token set and no golden image in the radio's slot the unit is *being built*, so the
+      page's *asleep until about HH:MM UTC* should be about five minutes ahead at every wake until
+      the first install has committed. `status` at a cable says `next wake: 5 min, band
+      no-reading (being built)` and `wake` says the same in a line of its own.
 - [ ] ★ **`agent wake` with the cable in, once — the first heartbeat recognised.** `lte up` first,
       then `agent wake`: it runs one pass of the loop through step 8's seam and prints each part —
       the config call (the first boot only), the heartbeat with this wake's intent, the offline
@@ -2562,7 +2566,10 @@ printed **185 heartbeats, 49 jobs, 2 offers (both stored), 2 applies (1 committe
       what the pack read before and after**: this is the one flash the firmware makes with no
       battery figure at all, and whether that is safe on a half-empty pack is a measurement and
       not a rule. A reading that is low must still refuse it: `set wake.interval`, let the pack
-      fall into `saving`, and the same job must come back `refused` with `battery`.
+      fall into `saving`, and the same job must come back `refused` with `battery`. **And the wake
+      it is claimed in is at most five minutes after the press** (task p21-01), because the slot
+      still holds no golden image — and once it is `committed` the unit's next `status` says a
+      band's own interval again, with no `(being built)` after it and nothing typed to end it.
 - [ ] ★ **The radio's base from meshmaster.dk, with no cable at all** (task p20-03;
       `spec/SYSTEM.md` S-5a's second way). ⚠ **erases the radio whole** — phase 6 only, and only on
       a radio `bench.local.json` names `"radio": "disposable"`. A factory RAK4630 with RUI3 on the
@@ -2585,6 +2592,13 @@ printed **185 heartbeats, 49 jobs, 2 offers (both stored), 2 applies (1 committe
       4. **then the first install by job** (the item above), and then, for the record,
          `rak provision check` at a cable: the device id the page showed, and the slot no longer
          *awaiting its first install*.
+      **Nothing is pressed on the unit between 1, 2, 3 and 4** (task p21-01): a unit with a token
+      and no golden image in its radio's slot wakes every **five minutes**, so each press on the
+      page is picked up inside five minutes — **write down how long each actually took** — and the
+      first install of 4 should run in the **provision's own wake**, seconds after 2 and not an
+      interval later. If 4 waits for a wake of its own, read the unit's `wake`: the line *being
+      built: a token and no golden image* must be there, and the job's page says whether the server
+      had the first install queued when the provision's result came in.
       Then the two refusals that must **not** touch the port, each on a radio that has something
       to lose: offer the job to a slot **with a golden image** (`refusal: golden`, `port: unread`)
       and to a slot whose radio **answers a HELLO** (`refusal: answers`, `port: unread`). In both,
@@ -3117,8 +3131,8 @@ with.
 ## What to bring back
 
 Every named constant this firmware carries that **no measurement has settled** - the ones the
-reports listed as *to be set on the bench*, and the ones the source marks `PLACEHOLDER`. 122 of
-them, in 21 files. Each has a sentence beside it where it is declared; **change the number and the
+reports listed as *to be set on the bench*, and the ones the source marks `PLACEHOLDER`. 128 of
+them, in 22 files. Each has a sentence beside it where it is declared; **change the number and the
 sentence together**, and nowhere else - the host tests, the console's help and the documents all
 follow the constant.
 
@@ -3308,8 +3322,11 @@ spurious.
 |---|---:|---|
 | `kSpuriousPerWindow` | `3` | |
 
-**`power/interval_policy.h`** (14) - **§15** measures the pack's voltage against its state of
-charge, and the energy of one wake.
+**`power/interval_policy.h`** (15) - **§15** measures the pack's voltage against its state of
+charge, and the energy of one wake. Since task p21-01 one of them is not about the pack at all:
+`kBeingBuiltMinutes` is how often a unit that has its token and no golden image wakes while it is
+being built, and what §18's own items measure is whether five minutes is short enough that nothing
+is pressed on the unit between the steps and long enough that the pack lasts the build.
 
 | Constant | Now | Measured |
 |---|---:|---|
@@ -3327,6 +3344,7 @@ charge, and the energy of one wake.
 | `kMaxFaultDoublings` | `4` | |
 | `kSamplesKept` | `5` | |
 | `kMedianOf` | `3` | |
+| `kBeingBuiltMinutes` | `5` | |
 
 **`cycle/telemetry_ring.h`** (1) - **§16** measures how many wakes of readings a quiet day has to
 hold.
