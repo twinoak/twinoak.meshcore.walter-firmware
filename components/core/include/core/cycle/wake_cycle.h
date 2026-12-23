@@ -408,7 +408,8 @@ std::size_t describeWhere(const WakeWhere& where, char* out, std::size_t cap);
 //   14  asks        u8   what the backend asked for, as askBit() bits
 //   15  carried     u8   the Ask that was carried out
 //   16  awake_s     u32
-//   20  interval_s  u32  what the next sleep was asked for
+//   20  interval_s  u32  the interval to the next wake; the sleep itself is the duty cycle's
+//                        entry's (core/cycle/sleep.h), and is this less the wake (task p22-01)
 //   24  at_epoch    u32  0 when there was no time of day
 //   28  wakes       u32  wakes counted since the retained record began
 //   32  reached     u8   an interfaces::Reached (task p10-02): who was reached, or why nobody was

@@ -1850,6 +1850,11 @@ repeater's own console, and a battery you can charge and discharge.
       window, and `wake` says *the radio's line: it raised attention* with *a person asked for
       the walter*, the detail and which repeat it heard. Try it with the Walter two minutes into
       a six-hour sleep, so that the wake is unambiguous.
+- [ ] **A wake keeps its beat** (task p22-01). A unit in service on an hour, left alone for a week:
+      its telemetry check-ins on meshmaster.dk stay at one minute of the hour. Bring back the first
+      and the last, and the `band` of a wake between them - in `plenty` the hour is the server's and
+      not the battery's. What the host cannot show is the second or so a boot takes before its clock
+      starts, and the sleep timer's own error; both add to every interval.
 - [ ] **A line that chatters does not keep it awake.** Unplug the RAK's UART (or hold its TX low)
       while the Walter sleeps: it either does not wake at all, or wakes at most three times and
       then says *the radio's line is NOT armed as a wake source* at the boot and in `wake`. Plug

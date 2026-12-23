@@ -145,6 +145,11 @@ SleepResult DutyCycle::sleepFor(std::uint32_t seconds, bool by_hand) {
   return sleep_.goFor(seconds, decision_, lineWillArm(), by_hand);
 }
 
+std::uint32_t DutyCycle::sleepIfNow() const {
+  return Sleep::keepsBeat(decision_) ? sleep_.dueIn(decision_.interval_seconds)
+                                     : decision_.interval_seconds;
+}
+
 bool DutyCycle::tick() {
   guard_.usbHostIs(sleeper_.usbHost());
   // The wake is still going, at this second of it (task p15-06): the one place that is asked as

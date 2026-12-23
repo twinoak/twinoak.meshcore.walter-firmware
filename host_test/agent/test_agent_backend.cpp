@@ -34,8 +34,12 @@ TEST_CASE("a wake with nothing waiting: one heartbeat with the intent, and sleep
   CHECK(bench.server().configs == 1);
   CHECK(bench.server().claims == 0);
   const std::string& hb = bench.server().heartbeats[0];
-  // The intent: the policy's own interval (plenty, a quarter of an hour) and the band's cap.
-  CHECK(hb.find("\"nextCheckInS\":900") != std::string::npos);
+  // The intent: what is left of the policy's own interval (plenty, a quarter of an hour, counted
+  // from the wake's start: task p22-01) and the band's cap.
+  const std::uint32_t proposed = bench.server().lastAccepted();
+  CHECK(proposed < 900);
+  CHECK(proposed > 870);
+  CHECK(hb.find("\"nextCheckInS\":" + std::to_string(proposed) + ",") != std::string::npos);
   CHECK(hb.find("\"maxTransactionsThisWake\":" + std::to_string(agent::intent::kPlenty)) != std::string::npos);
   CHECK(hb.find(std::string("\"companionPublicKey\":\"") + bench::kOwnKeyHex + "\"") != std::string::npos);
   CHECK(hb.find("\"transport\":\"native\"") != std::string::npos);
@@ -45,7 +49,6 @@ TEST_CASE("a wake with nothing waiting: one heartbeat with the intent, and sleep
   // The sleep is the policy's: the server accepted what was proposed, so nothing is longer.
   CHECK(pass.interval_s == 900);
   CHECK_FALSE(pass.lengthened);
-  CHECK(bench.server().lastAccepted() == 900);
   // The heartbeat is the trial's third condition, told.
   CHECK(bench.v().trial.reached());
 }
@@ -81,7 +84,7 @@ TEST_CASE("the loop's state round-trips through the key-value store across a sim
   const mm::WakeState s = bench.half().loop.state();
   CHECK(s.everHeartbeated);
   CHECK(s.counters.heartbeats == 2);
-  CHECK(s.pollIntervalS == 900);
+  CHECK(s.pollIntervalS == static_cast<int>(bench.server().lastAccepted()));
   // A power cut takes the key-value store with it only when it is RTC memory; NVS keeps it.
   CHECK(bench.world.kv.has("agent_state"));
 }
@@ -219,6 +222,7 @@ TEST_CASE("a failed call and a quarter of an hour's sleep: the next wake heartbe
   // than the hold, so it is what the timer is asked for.
   CHECK(pass.outcomeOf(Step::kBackend) == Outcome::kFailed);
   CHECK(pass.interval_s == 900);
+  const std::uint32_t slept_s = bench.v().sleeper.last().seconds;
   CHECK(bench.half().loop.state().consecutiveFailures > 0);
 
   // The next wake, on the timer, with the server answering again. **It heartbeats**: the sleep
@@ -230,7 +234,7 @@ TEST_CASE("a failed call and a quarter of an hour's sleep: the next wake heartbe
   const std::size_t before = bench.server().heartbeats.size();
   pass = bench.oneWake();
   CHECK(bench.half().backend.stateSurvived());
-  CHECK(bench.half().backend.timeAwayMs() == believedMs(900));
+  CHECK(bench.half().backend.timeAwayMs() == believedMs(slept_s));
   const std::uint32_t owed_ms = bench.half().backend.holdOwedBeforeSleepMs();
   CHECK(owed_ms > 0);
   CHECK(owed_ms < bench.half().backend.timeAwayMs());  // which is why nothing is owed now
@@ -254,11 +258,12 @@ TEST_CASE("the same at the hour the normal band sleeps") {
   Pass pass = bench.oneWake();
   REQUIRE(pass.band == core::power::Band::kNormal);
   REQUIRE(pass.interval_s == 3600);
+  const std::uint32_t slept_s = bench.v().sleeper.last().seconds;
 
   bench.server().answerAgain();
   const std::size_t before = bench.server().heartbeats.size();
   pass = bench.oneWake();
-  CHECK(bench.half().backend.timeAwayMs() == believedMs(3600));
+  CHECK(bench.half().backend.timeAwayMs() == believedMs(slept_s));
   CHECK(bench.half().backend.holdOwedBeforeSleepMs() > 0);
   CHECK(bench.half().backend.holdOwedBeforeSleepMs() < bench.half().backend.timeAwayMs());
   CHECK(bench.server().heartbeats.size() == before + 1);

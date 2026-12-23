@@ -875,6 +875,7 @@ void Console::status() {
              d.overridden ? " (wake.interval)" : "",
              d.being_built ? " (being built)" : "",
              duty_->lineWillArm() ? "armed" : "not armed");
+      printSleepIfNow();
     } else {
       // No reading has been taken this wake, and `status` does not spend a POWER_GET to take
       // one: `power` is the command that decides. So this says what is known - the band the
@@ -4622,6 +4623,7 @@ void Console::wake() {
            "docs/power.md)\n", power::kBeingBuiltWhy,
            static_cast<unsigned long>(power::kBeingBuiltMinutes));
   }
+  if (duty_->decided()) printSleepIfNow();
   // Staying awake: a USB host, or `stay`.
   const cycle::GuardStatus& g = duty_->guard().status();
   printf("awake %lu s: %s\n", static_cast<unsigned long>(g.awake_ms / 1000u),
@@ -4732,6 +4734,15 @@ void Console::wake() {
       printf("       it was in: %s\n", where);
     }
   }
+}
+
+// The interval and the sleep, where they differ (task p22-01): one line, for `status` and `wake`.
+void Console::printSleepIfNow() {
+  const std::uint32_t interval_s = duty_->decision().interval_seconds;
+  const std::uint32_t sleep_s = duty_->sleepIfNow();
+  if (sleep_s == interval_s) return;
+  printf("  interval %lu s, counted from this wake's start: a sleep now would be %lu s\n",
+         static_cast<unsigned long>(interval_s), static_cast<unsigned long>(sleep_s));
 }
 
 // `power`: the band, the readings behind it, what a wake in that band may do, and the interval.
@@ -5012,8 +5023,12 @@ void Console::printSleepEntry(std::size_t number, const update::Entry& entry,
   if (p.what == cycle::Wrote::kRefused) {
     printf(": %s", cycle::describe(p.refusal));
   } else if (p.what == cycle::Wrote::kSleeping) {
-    printf(" for %lu s, band %s", static_cast<unsigned long>(p.interval_s),
-           power::name(p.band));
+    printf(" for %lu s", static_cast<unsigned long>(p.interval_s));
+    // The sleep and the interval it was cut from, where they differ (task p22-01).
+    if (p.every_s != p.interval_s) {
+      printf(" of an interval of %lu s", static_cast<unsigned long>(p.every_s));
+    }
+    printf(", band %s", power::name(p.band));
   }
   printf("; woke by %s, awake %lu s", cycle::name(p.wake), static_cast<unsigned long>(p.awake_s));
   if (p.median_mv != 0) {

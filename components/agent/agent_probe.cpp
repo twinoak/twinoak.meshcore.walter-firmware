@@ -40,7 +40,7 @@ IdentityProbe::IdentityProbe(Identity& identity, LinkMesh& mesh, Observations& o
 
 mm::WakeIntent IdentityProbe::intent() const {
   if (duty_ == nullptr) return intentFor(core::power::Band::kUnknown, core::power::kUnknownMinutes * 60u);
-  if (duty_->decided()) return intentFor(duty_->decision());
+  if (duty_->decided()) return intentFor(duty_->decision().band, duty_->sleepIfNow());
   // No reading has been taken in this wake and asking for one costs a POWER_GET, which `agent
   // id` does not spend (`status` does not either): the band the last wake ended in, and that
   // band's own interval.

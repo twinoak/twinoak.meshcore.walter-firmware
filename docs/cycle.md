@@ -564,7 +564,20 @@ be made to do something nobody asked for twice.
 
 ## The sleep, and when it is shortened
 
-The interval is step 5's (`docs/power.md`). It is **shortened to five minutes when a download is
+The interval is step 5's (`docs/power.md`). **A wake is due one interval after the wake before it
+began, so the sleep is the interval less the wake, and a minute at the least** (task p22-01): a wake
+that outlasted its interval sleeps that minute and the beat is taken up from there, and nothing is
+caught up. Slept from the wake's end, an hour was 60.5 minutes on the unit in service and its
+hourly reading stepped over a clock hour about every two days.
+
+Counted from the wake's **end**, and the whole of what they say: a sleep a person typed, the
+shortened one below, a wait the server asked for, a fault's doubled interval, and the five minutes
+of a unit being built. `status`, `wake` and the journal's duty-cycle line give both figures where
+they differ. The heartbeat's `nextCheckInS` is the sleep as it would be if the wake ended when the
+heartbeat is made: it says when the next wake is due, and the sleep itself is shorter than it by
+whatever the wake still does.
+
+It is **shortened to five minutes when a download is
 half done and the band is `plenty`**, so that a release arrives in a morning rather than in a day —
 and **never in `saving` or `critical`**, where the wakes are what the pack can pay for.
 

@@ -1414,7 +1414,9 @@ void WakeCycle::stepSleep() {
   bool lengthened = false;
   if (pass_.exchanged != interfaces::Exchanged::kFailed || answer_.sleep_at_least_s != 0) {
     const std::uint32_t at_least = answer_.sleep_at_least_s < kSleepAtMostS ? answer_.sleep_at_least_s : kSleepAtMostS;
-    if (at_least > seconds) {
+    // Against the sleep and not the interval (task p22-01): what is left of an hour can be
+    // shorter than a wait the hour would have covered.
+    if (at_least > (pass_.shortened ? seconds : duty_.sleepIfNow())) {
       seconds = at_least;
       lengthened = true;
     }

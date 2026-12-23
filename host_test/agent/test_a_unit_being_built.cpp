@@ -115,7 +115,9 @@ TEST_CASE("the wake after the first install has committed sleeps by the battery 
   CHECK(after.interval_s == core::power::kPlentyMinutes * 60u);
   CHECK_FALSE(after.decision.being_built);
   CHECK_FALSE(bench.duty().beingBuilt());
-  CHECK(has(bench.server().heartbeats.back(), "\"nextCheckInS\":900"));
+  // ... and what is left of it from this wake's start, which is the beat (task p22-01).
+  CHECK(bench.server().lastAccepted() < after.interval_s);
+  CHECK(bench.server().lastAccepted() > after.interval_s - 30u);
 }
 
 TEST_CASE("a set wake.interval wins over the five minutes, through a whole wake") {
