@@ -619,6 +619,70 @@ TEST_CASE("after a provision by job the slot awaits its first install, and the f
   CHECK(u.bench.walter->supervisor->health() != core::supervisor::Health::kAwaitingFirstInstall);
 }
 
+// --------------------------------- the first install in the provision's own wake (task p21-01)
+
+TEST_CASE("a wake whose provision ended `provisioned` claims again, and the first install runs in it") {
+  // Until task p21-01 the provision ended the wake's claiming - *the radio is away* - and the first
+  // install the server queued seconds later waited for the next wake: on 23 December 2026 that was
+  // an hour, and a hand on the reset button is what the two units of that day actually got. A radio
+  // that has just been given its base is waiting for exactly what the next claim would bring.
+  FactoryUnit u;
+  u.bench.world.chip->wholeArray();
+  const Candidate first("update-candidate");
+  REQUIRE(u.bench.world.images.put(Which::kCandidate, bench::Slot{0}, first) == bench::StoreError::kNone);
+
+  // **Two claims' worth and not one**: the scripted server hands one queued batch per claim, which
+  // is how meshmaster.dk queues the first install after the provision's result comes in.
+  u.bench.server().queue(bench::ownJob(60, agent::kProvisionType,
+                                       provisionPayload(u.sha(), kDeviceId)).json());
+  u.bench.server().queue(
+      bench::ownJob(61, agent::kApplyType,
+                    bench::applyPayload(bench::sha256Hex(first.file), agent::kProductRepeater, true))
+          .json());
+
+  const core::cycle::Pass& pass = u.bench.oneWake();
+
+  // Both jobs, in the one wake, in that order.
+  CHECK(bench::member(bench::objectOf(u.bench.lastResult(60), "data"), "outcome") == "provisioned");
+  CHECK(bench::member(bench::objectOf(u.bench.lastResult(61), "data"), "outcome") == "committed");
+  CHECK(u.bench.world.chip->chipHolds(first));
+  // **Two claims and not one**: the provision did not end the asking, which is the whole of the
+  // change. (What ends it is the *apply* at the end of the wake, by the rule it has had since task
+  // p18-02 - the radio it just flashed is not back by the supervisor's word in this life - so
+  // `claimsEnded()` is `the radio is away` all the same, one job later than it used to be.)
+  CHECK(u.bench.server().claims >= 2);
+  CHECK(pass.ending == core::cycle::Ending::kSlept);
+
+  // **And no bound was passed**: the wake's own five minutes were raised by the provision to ten
+  // more and by the apply to `core::update::kWholeRunMs` from where it then stood, which is inside
+  // the seventy minutes a wake may ever be raised to (`core::cycle::kRaisedBoundMax`). The
+  // arithmetic is in tasks/phase-21/reports/01.md; this is the figure the bench reached.
+  CHECK(pass.bound_ms <= core::cycle::kRaisedBoundMax);
+  CHECK(u.bench.v().restart.asked == 0);
+  MESSAGE("the base and the first install in one wake: " << pass.awake_s << " s awake of a bound of "
+                                                         << pass.bound_ms / 1000u << " s");
+}
+
+TEST_CASE("a provision that failed after the erase still ends the wake's claiming") {
+  // Every other outcome is *the radio is away* as task p18-02 meant it: a chip left erased or half
+  // written is not helped by anything a claim could hand this wake, and the next boot is where it
+  // is looked at again.
+  FactoryUnit u;
+  // One word of the base that will not take its write: step 6's verify finds it and the radio is
+  // left erased, which is `failed` and the cable's to finish.
+  u.chip().stuck_addr = u.bench.world.chip->profile.bootloader_start + 8;
+  u.chip().stuck_mask = 0x00000001;
+  u.bench.server().queue(bench::ownJob(62, agent::kProvisionType,
+                                       provisionPayload(u.sha(), kDeviceId)).json());
+  u.bench.server().queue(bench::ownJob(63, agent::kStateType, "{}").json());
+  (void)u.bench.oneWake();
+  const std::string data = bench::objectOf(u.bench.lastResult(62), "data");
+  INFO(data);
+  CHECK(bench::member(data, "outcome") == "failed");
+  CHECK(u.bench.half().backend.claimsEnded() == interfaces::Claims::kTheRadioIsAway);
+  CHECK(u.bench.lastResult(63).empty());  // the second claim was never made
+}
+
 // ------------------------------------------------------------------- the type is advertised
 
 TEST_CASE("twinoak.fw.provision is advertised in every heartbeat, with and without a key, and claimed whole") {

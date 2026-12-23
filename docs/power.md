@@ -60,6 +60,10 @@ the one job a new radio needs.
 | `critical` | below **3400 mV** | **1440 min** (a day) | check the radio. **No modem, no flash, no power cycle** |
 | `no-reading` | the radio did not answer `POWER_GET` | **60 min** | the modem and the supervisor's own rules; no update, no flash — **except a first install**, which is the one thing a radio with no gauge needs (below) |
 
+Three things change the interval in that column and nothing changes the allowance: a set
+`wake.interval`, the five minutes of **a unit being built** (below), and a run of faults. The
+allowance is the band's and the band's alone.
+
 ### Hysteresis
 
 Leaving a band needs **60 mV beyond the threshold that entered it**, in the direction of travel:
@@ -91,6 +95,36 @@ without waiting for a reading of our own: the radio has the gauge and it has alr
 Walter whose own reading is below the floor leaves it below the floor — and when we have no
 reading at all, the millivolts the event carried are used as one.
 
+### A unit being built wakes every five minutes
+
+A unit that **has a token** and whose radio's slot **holds no golden image** sleeps **5 min**
+between wakes, whatever band it is in, for as long as both are true and with **no cap**
+(task p21-01). It is the state a unit is in from the moment its token is typed until its radio's
+first install has committed, and in it every one of the four things a person presses on
+meshmaster.dk — the check, the device id, the base, the first install — is waited for by this
+interval and by nothing else. Before it, a radio with no application gave the band `no-reading` and
+`no-reading` sleeps an hour: on 23 December 2026 two units were built from the server with no cable
+after the token, and each took three presses of the reset button to get through it.
+
+**It is asked of the store, not of a flag.** The two questions are *is `server.token` set* — with
+no token the agent makes no call at all, so waking such a unit buys nothing — and *does the slot
+hold a golden image*. So the wake after the first install has committed finds one and sleeps by the
+battery again, and there is nothing for anybody to clear.
+
+**What it does not override:**
+
+| | |
+|---|---|
+| a set `wake.interval` | a person said how often, and a person outranks this |
+| `saving` and `critical` | a reading below the lower threshold. The pack is on the steep part of the curve and a half-built unit is not a reason to spend twelve times the attaches on it. `no-reading` is *not* a reading — it is the absence of the one thing that could report it (*The one exception*, above) — so that band does take the five minutes |
+| the faults below | a run of crashes still doubles the interval, from five minutes rather than from sixty |
+
+`status` says `next wake: 5 min, band no-reading (being built)`, `power` says
+*from being built: a token and no golden image and not the band's 60 min*, `wake` says it in a line
+of its own, and the journal's duty-cycle line carries the same words where the wake had other news
+to write. **The off-button is the cap**: a half-built unit is put away by switching it off, not by
+leaving it to a timer.
+
 ### `wake.interval`
 
 The setting (`docs/console.md`, *Settings*) overrides the first three bands' interval and
@@ -120,12 +154,39 @@ actually does with the modem is the wake cycle's business (task p3-05) and the u
 thins the attempts out when there is no coverage (`core/uplink/failure.h`). `tasks/phase-3/reports/
 04.md` has the simulated month's own counts.
 
+### What a day of five minutes costs
+
+**288 wakes a day** where `no-reading`'s hour is 24, and this is what that comes to on the two
+readings this firmware has actually taken off a board — **about 41 mA awake and about 8 mA asleep**
+(`docs/bench.md` §18, the cable item, read on 23 October and again on 7 November 2026) and **a
+timer wake of about 40 seconds** (`docs/ARCHITECTURE.md`, task p15-05: "the others are about 40",
+measured on the unit in service in the night of 16 to 17 November 2026):
+
+| | Wakes | Awake | At 41 mA awake, 8 mA asleep |
+|---|---|---|---|
+| `no-reading`, an hour | 24 | 16 min | **≈ 201 mAh** |
+| being built, five minutes | 288 | 3 h 12 min | **≈ 298 mAh** |
+
+So a day of it costs **about 100 mAh more** — half as much again, and the dearest reading of a wake
+applied to the whole of every wake, which is why it is an upper bound and not a figure. A unit
+being built is a unit on a desk or at the foot of a mast with a person near it, for an afternoon
+and not for a season; the four jobs of *Prepare* ran in one wake, the base took 3 min 57 s and the
+first install 18 min 48 s on the two units of 23 December 2026, so what this buys is those minutes
+happening when they are pressed for rather than on the hour.
+
+**There is no cap, and the switch is the cap.** A unit left half built is put away by turning it
+off: *"No need for a cap....it has an off-button, so it will not sit on the shelf turned on"*
+(23 December 2026). Both figures above are placeholders of the same kind as the rest of this page —
+8 mA asleep is a bench session's reading and not a deep-sleep measurement, which is §15's first
+item and still open.
+
 ## Where the numbers are
 
 | | |
 |---|---|
 | the thresholds, the margin, the charging current | `components/core/include/core/power/interval_policy.h` |
 | the four intervals, `saving`'s Nth, the fault doublings | the same file |
+| the five minutes of a unit being built, and the words it is said in | the same file (`kBeingBuiltMinutes`, `kBeingBuiltWhy`); the two questions are `components/core/cycle/duty_cycle.h`'s `beingBuilt()` |
 | the bound on a wake, `stay`'s bound, the USB grace | `components/core/include/core/cycle/wake_guard.h` |
 | the spurious-wake limit, the attention window | `components/core/include/core/cycle/wake_reason.h` |
 | what has to be measured, and how | `docs/bench.md` §15 |

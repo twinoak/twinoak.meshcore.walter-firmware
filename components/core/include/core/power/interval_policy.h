@@ -107,6 +107,35 @@ constexpr std::uint32_t kUnknownMinutes = kNormalMinutes;
 // which is about what a pack at a quarter of a charge in a Danish December can pay for.
 constexpr std::uint32_t kSavingModemEveryNth = 4;
 
+// -- a unit being built (task p21-01) -----------------------------------------------------------
+//
+// **Five minutes while a unit is being built.** On 23 December 2026 two units were given their
+// radios' base and first image from meshmaster.dk with no cable after the token, and it took three
+// presses of the reset button on each: a radio with no application has no gauge, so the band is
+// `no-reading`, and that band sleeps an hour. Each thing pressed on the page waited up to an hour
+// for the unit or for a hand. Thomas, that day: *"when powered on and while not fully provisioned,
+// it pulls from meshmaster every 5min instead of every hour"*, and - asked whether it should stop
+// after a day - *"No need for a cap....it has an off-button, so it will not sit on the shelf turned
+// on"*.
+//
+// Five minutes is the shortest interval `wake.interval` itself allows (`core/settings/keys.cpp`:
+// "five minutes is the shortest interval worth a wake"), so it is the shortest this firmware has a
+// number for anywhere, and no cap: the switch is how a half-built unit is put away.
+constexpr std::uint32_t kBeingBuiltMinutes = 5;
+static_assert(kBeingBuiltMinutes < kPlentyMinutes, "being built wakes more often than plenty does");
+
+// **What `being_built` means, asked of the store and not of a flag**: a unit that has a server
+// token - so a wake can reach meshmaster.dk and is worth making - and whose radio slot holds no
+// golden image, which is a radio this unit has never installed. The wake after the first install
+// has committed holds a golden image and sleeps by the battery again, with nothing to clear.
+// `core/cycle/duty_cycle.h` is where the two questions are asked; this is a pure function and
+// takes the answer.
+//
+// The words `status`, `power`, `wake` and the journal's own line say it in. One constant, because
+// three documents carry the sentence (`docs/power.md`, `docs/console.md`, `docs/cycle.md`) and a
+// test reads it from here.
+inline constexpr const char* kBeingBuiltWhy = "being built: a token and no golden image";
+
 // A wake that ended in a crash or a watchdog lengthens the next sleep rather than shortening it
 // (the task: "too many in a row lengthen the sleep rather than shorten it"). Each consecutive
 // fault doubles the interval, up to this many doublings and never past kCriticalMinutes: a
@@ -160,6 +189,12 @@ struct Inputs {
   // `wake.interval` (core/settings/keys.h): 0 is `auto` - the battery chooses. Set to minutes it
   // overrides the first three bands' interval and **never** `critical`.
   std::uint32_t wake_interval_minutes = 0;
+  // **This unit is being built** (task p21-01, kBeingBuiltMinutes above): it has a token and its
+  // radio's slot holds no golden image. The interval is floored at five minutes for as long as
+  // that is so. It does not override a `wake.interval` a person set, and it does not touch
+  // `saving` or `critical` - those are readings, and a pack that is sinking is not woken more
+  // often because the unit is half built.
+  bool being_built = false;
 };
 
 struct Decision {
@@ -183,8 +218,12 @@ struct Decision {
   bool from_radio = false;  // the only reading was the attention's own millivolts
   // Why this band and not another, in words, for the console and the journal.
   const char* why = "";
-  std::uint32_t band_minutes = kUnknownMinutes;  // before the two things that may change it
+  std::uint32_t band_minutes = kUnknownMinutes;  // before the three things that may change it
   bool overridden = false;                       // `wake.interval` is in force
+  // The five minutes of a unit being built are in force: `kBeingBuiltWhy` is the reason in words
+  // (task p21-01). False where `wake.interval` was set, where the band is `saving` or `critical`,
+  // and where the band's own interval was already this short or shorter.
+  bool being_built = false;
   std::uint32_t fault_doublings = 0;             // faults that lengthened it
 };
 

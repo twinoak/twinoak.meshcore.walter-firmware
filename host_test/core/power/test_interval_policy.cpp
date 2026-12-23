@@ -357,6 +357,130 @@ TEST_CASE("faults in a row lengthen the next sleep, and never past the longest i
   CHECK(flat.decide(many).interval_minutes == core::power::kCriticalMinutes);
 }
 
+// --------------------------------------------- a unit being built wakes every five minutes
+
+namespace {
+
+// One decision with `being_built` set, from one voltage. The band is reached the way the table
+// test reaches it, so that only the interval is the question. `mv` 0 is no sample at all, which is
+// the band a radio with no application gives.
+Decision whileBuilding(std::uint16_t mv, Band was = Band::kUnknown, std::uint32_t setting = 0,
+                       std::int16_t ma = -20) {
+  IntervalPolicy policy;
+  if (mv != 0) policy.addSample(mv, ma);
+  Inputs in{};
+  in.was = was;
+  in.wake_interval_minutes = setting;
+  in.being_built = true;
+  return policy.decide(in);
+}
+
+}  // namespace
+
+TEST_CASE("a unit being built wakes every five minutes in no-reading, plenty and normal") {
+  // The three bands a unit being built is ever in: `no-reading` (a radio with no application has
+  // no gauge - which is the state the task was written for), and the two a pack with charge in it
+  // gives once the radio answers.
+  struct Row {
+    std::uint16_t mv;  // 0: no sample at all
+    Band band;
+    std::uint32_t was_minutes;
+  };
+  const Row rows[] = {
+      {0, Band::kUnknown, core::power::kUnknownMinutes},
+      {4100, Band::kPlenty, core::power::kPlentyMinutes},
+      {3800, Band::kNormal, core::power::kNormalMinutes},
+  };
+  for (const Row& row : rows) {
+    const Decision built = whileBuilding(row.mv);
+    CHECK_MESSAGE(built.band == row.band, core::power::name(built.band));
+    CHECK_MESSAGE(built.interval_minutes == core::power::kBeingBuiltMinutes,
+                  core::power::name(built.band));
+    CHECK_MESSAGE(built.interval_seconds == core::power::kBeingBuiltMinutes * 60u,
+                  core::power::name(built.band));
+    CHECK_MESSAGE(built.being_built, core::power::name(built.band));
+    // The band's own interval is reported beside it, as `wake.interval`'s override reports it.
+    CHECK_MESSAGE(built.band_minutes == row.was_minutes, core::power::name(built.band));
+    // Nothing else moved: the band, what the wake may do, and the reading are the band's own.
+    if (row.mv != 0) {
+      const Decision ordinary = fromOne(row.mv, -20);
+      CHECK_MESSAGE(ordinary.band == built.band, core::power::name(built.band));
+      CHECK_MESSAGE(ordinary.may.modem == built.may.modem, core::power::name(built.band));
+      CHECK_MESSAGE(ordinary.may.update == built.may.update, core::power::name(built.band));
+      CHECK_MESSAGE(ordinary.may.flash == built.may.flash, core::power::name(built.band));
+      CHECK_MESSAGE(ordinary.interval_minutes == row.was_minutes, core::power::name(built.band));
+      CHECK_FALSE_MESSAGE(ordinary.being_built, core::power::name(built.band));
+    }
+  }
+  // Five minutes is the shortest interval this firmware has a number for anywhere, and the
+  // shortest `wake.interval` itself allows (core/settings/keys.cpp).
+  CHECK(core::power::kBeingBuiltMinutes == 5);
+  CHECK(core::power::kBeingBuiltWhy[0] != 0);
+}
+
+TEST_CASE("a unit that is not being built decides what it decided before") {
+  // The whole of the change is one bool: with it clear, every band's interval is the band's. This
+  // is the unit whose slot holds a golden image, and the unit with no token.
+  const std::uint16_t volts[] = {0, 4200, 4100, 3800, 3500, 3300};
+  for (std::uint16_t mv : volts) {
+    IntervalPolicy policy;
+    if (mv != 0) policy.addSample(mv, -20);
+    const Decision d = policy.decide(Inputs{});
+    CHECK_MESSAGE(d.interval_minutes == core::power::minutesFor(d.band), mv);
+    CHECK_FALSE_MESSAGE(d.being_built, mv);
+  }
+}
+
+TEST_CASE("a set wake.interval wins over the five minutes, and saving and critical keep their own") {
+  // A person said how often, and a person outranks this. Both directions: longer than five
+  // minutes and the five minutes do not shorten it; shorter is impossible (the setting's own floor
+  // is five), and equal is the setting's all the same.
+  const Decision longer = whileBuilding(3800, Band::kUnknown, /*setting=*/720);
+  CHECK(longer.interval_minutes == 720);
+  CHECK(longer.overridden);
+  CHECK_FALSE(longer.being_built);
+  const Decision equal = whileBuilding(3800, Band::kUnknown, core::power::kBeingBuiltMinutes);
+  CHECK(equal.interval_minutes == core::power::kBeingBuiltMinutes);
+  CHECK(equal.overridden);
+  CHECK_FALSE(equal.being_built);
+
+  // And a reading below the lower threshold is a reading: the pack is on the steep part of the
+  // curve, and a half-built unit is not a reason to spend twelve times the attaches on it.
+  // `no-reading` is not a reading, which is why it takes the five minutes above.
+  const Decision saving = whileBuilding(3500);
+  CHECK(saving.band == Band::kSaving);
+  CHECK(saving.interval_minutes == core::power::kSavingMinutes);
+  CHECK_FALSE(saving.being_built);
+  const Decision critical = whileBuilding(3300);
+  CHECK(critical.band == Band::kCritical);
+  CHECK(critical.interval_minutes == core::power::kCriticalMinutes);
+  CHECK_FALSE(critical.being_built);
+  // The radio's own attention puts the band there without a reading of ours, and the same holds.
+  IntervalPolicy blind;
+  Inputs low{};
+  low.being_built = true;
+  low.radio_attention = 2;
+  low.radio_detail = 3500;
+  const Decision said = blind.decide(low);
+  CHECK(said.band == Band::kSaving);
+  CHECK(said.interval_minutes == core::power::kSavingMinutes);
+  CHECK_FALSE(said.being_built);
+}
+
+TEST_CASE("a fault doubles the five minutes rather than the band's hour") {
+  // A Walter that panics on every wake is met with time whatever it is in the middle of, and the
+  // doubling starts from the interval that is actually in force.
+  Inputs in{};
+  in.being_built = true;
+  in.faults_in_a_row = 2;
+  IntervalPolicy policy;
+  const Decision d = policy.decide(in);  // no sample at all: `no-reading`
+  CHECK(d.band == Band::kUnknown);
+  CHECK(d.being_built);
+  CHECK(d.fault_doublings == 2);
+  CHECK(d.interval_minutes == core::power::kBeingBuiltMinutes * 4);
+}
+
 TEST_CASE("every threshold and interval is a number somebody chose") {
   // The same rail as the uplink's table test (host_test/core/uplink/test_uplink_table.cpp): a
   // placeholder is a number with a reason, not a zero nobody noticed.
@@ -368,6 +492,10 @@ TEST_CASE("every threshold and interval is a number somebody chose") {
   CHECK(core::power::kHysteresisMv < (core::power::kLowerMv - core::power::kFloorMv) / 2);
   CHECK(core::power::kChargingMa > 0);
   CHECK(core::power::kPlentyMinutes >= 5);
+  // A unit being built wakes more often than any band does, and never more often than five
+  // minutes - the floor `wake.interval` itself has (core/settings/keys.cpp).
+  CHECK(core::power::kBeingBuiltMinutes >= 5);
+  CHECK(core::power::kBeingBuiltMinutes <= core::power::kPlentyMinutes);
   CHECK(core::power::kCriticalMinutes <= 7 * 24 * 60);
   CHECK(core::power::kSavingModemEveryNth >= 2);
   CHECK(core::power::kMaxFaultDoublings >= 1);

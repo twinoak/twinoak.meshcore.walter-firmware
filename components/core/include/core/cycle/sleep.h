@@ -139,6 +139,11 @@ constexpr std::uint8_t kFlagLineArmed = 0x08;
 constexpr std::uint8_t kFlagCharging = 0x10;
 constexpr std::uint8_t kFlagNoticeSent = 0x20;   // SLEEP_NOTICE was answered
 constexpr std::uint8_t kFlagByHand = 0x40;       // `sleep now` or `sleep <seconds>`
+// **The five minutes of a unit being built were in force** (task p21-01,
+// `core/power/interval_policy.h`'s `kBeingBuiltWhy`): the unit has a token and its radio's slot
+// holds no golden image, so the interval is five minutes rather than the band's. The last bit of
+// the byte; the next flag needs one more byte, and the payload has room for it (32 of 48).
+constexpr std::uint8_t kFlagBeingBuilt = 0x80;
 
 struct Payload {
   Wrote what = Wrote::kNone;
