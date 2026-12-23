@@ -121,8 +121,8 @@ inline void serveBaseRelease(sim::ScriptedServer& server, const BaseFile& base,
 // The four payloads, as FirmwareOfferPayload.json, FirmwareApplyPayload.json, FirmwareStatePayload.json
 // and PowerCyclePayload.json have them.
 // `into` is the member task p16-02 added, at the end of the payload and left out by default:
-// `FirmwareOfferPayloadScanner.json` of host_test/fixtures/contracts-ahead/ is
-// `FirmwareOfferPayload.json` with exactly that much more.
+// `FirmwareOfferPayloadScanner.json` of the copied contract set is `FirmwareOfferPayload.json`
+// with exactly that much more.
 inline std::string offerPayload(const Candidate& image, const char* product = agent::kProductRepeater,
                                 const std::string& base = kBase, const std::string* expected = nullptr,
                                 const char* into = nullptr) {

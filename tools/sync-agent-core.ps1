@@ -94,11 +94,21 @@ $trees = @(
     @{
         Dest  = 'host_test/agent-core'
         What  = "The agent core's host fakes, contract fixtures and own two suites, copied - never edited here."
-        From  = 'test/, tests/fixtures/ and platformio.ini'
+        From  = 'test/, tests/fixtures/, src/mesh/TransportScope.* and platformio.ini'
         Strip = ''
         Paths = @('test/support', 'test/test_runner', 'test/test_loop',
             'tests/fixtures/contracts', 'tests/fixtures/contracts-ahead',
-            'tests/fixtures/companion', 'platformio.ini')
+            'tests/fixtures/companion', 'platformio.ini',
+            # **Two files of upstream's own firmware, not of the library** (the sync pile's task
+            # 03). `test/support/FakeMesh.h` includes `mesh/TransportScope.h` since the library's
+            # v0.7.11, for the region-name rules `IMesh::scopeTheNextFloodAs` takes a name by, and
+            # calls `isFloodScopeValue` and `floodScopeBareName` out of its .cpp. Upstream's
+            # [env:native] builds `src/` beside its tests (`test_build_src = yes`) and so has them
+            # already; a consumer that copies `test/` alone has a fake that cannot compile. They
+            # come across at upstream's own paths like everything else here and are hashed in the
+            # manifest like everything else; host_test/CMakeLists.txt compiles the one .cpp and
+            # gives it the SHA-256 it asks of rweather/Crypto (host_test/shim/crypto/SHA256.h).
+            'src/mesh/TransportScope.h', 'src/mesh/TransportScope.cpp')
     }
 )
 

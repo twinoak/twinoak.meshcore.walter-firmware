@@ -1985,7 +1985,7 @@ everything in §18 needs this section first.
       own console prints for `get public.key`, character for character; the `name` is its
       `get name`; `firmware` is its `ver`'s first word and `built on` is the MeshCore tag inside
       the same reply. Nothing of it was typed on this Walter — that is what the item is for. The
-      `job types (13)` line and `server.token set` are the other two to glance at.
+      `job types (14)` line and `server.token set` are the other two to glance at.
 - [ ] **The radio block the RAK's console agrees with** (task p4-04). `agent id`'s `radio:` line
       against `rak cli get radio` on the same unit, and against `get radio` typed on the RAK's own
       console: the same four numbers, the frequency to three decimals. Then move one of them on
@@ -1995,7 +1995,8 @@ everything in §18 needs this section first.
       one. That is the `config.apply` path, walked by hand.
 - [ ] **`agent heartbeat` against the contract fixture** (task p4-04). Print it and read it beside
       meshmaster.dk's `tests/fixtures/contracts/AgentHeartbeat.json`: the field order, the
-      `transport native`, the `board walter`, the radio block, the thirteen job types, and the two
+      `transport native`, the `board walter`, the radio block, the fourteen job types, the
+      `accessList` word, and the two
       optional fields — `nextCheckInS` the band's interval in seconds and
       `maxTransactionsThisWake` the band's cap. Write the band `agent id` said beside it. Nothing
       is sent; this is an eye on the bytes before task p4-05 posts them.
@@ -2151,7 +2152,7 @@ printed **185 heartbeats, 49 jobs, 2 offers (both stored), 2 applies (1 committe
       this unit serves is offered`, and then the config, the heartbeat and the claim. Queue a
       `telemetry` for *this* unit first and it must go through the local door in that same wake —
       **`client_tx` unmoved** — where on 0.1.0 it would have flooded. `agent id` afterwards shows
-      the key and `job types (13)` without a `rak hello` of its own. **If the line says the radio
+      the key and `job types (14)` without a `rak hello` of its own. **If the line says the radio
       was not known** while `rak hello` by hand works, the wake is not opening the session and
       this is the 6 November fault again.
 - [ ] **A silent radio, and the unit still answering for itself** (task p8-04). Pull the radio's
@@ -3064,6 +3065,54 @@ for any of it: the server's `jobsWaiting` in a result's reply is what a wake cla
       waiting* after a session is the radio back and the supervisor calling it healthy. Either is
       a reading and not a step; what must **not** happen is a session or a flash begun twice in
       one night, which the exit node's page shows as two results for one job.
+
+## 30. The agent core at 0.7.19
+
+From the sync pile's task 03, the bump of the copied agent core from `v0.7.7` to **`v0.7.19`** -
+twelve releases in one. **Two** of them change what a person can see on this unit without
+anything here asking for it: every heartbeat now says `accessList`, so meshmaster.dk may mark a
+claim `login: none` and such a job logs in to nobody; and a result the server answers with a
+verdict - 400, 404, 409, 410, 413 or 422 - is now dropped instead of being sent again at every
+wake for ever. Everything below was tested against a scripted meshmaster.dk and a simulated RAK
+only; nothing of it has been on a board, and the two things no simulator settles are what a real
+repeater does with a request that carries no login and what the server really answers a bad result
+with.
+
+- [ ] ★ **A job the server marks `login: none`, on a real repeater.** Put this unit's key in the
+      repeater's ACL (`setperm` on its console, which is what the server reads `accessList` as
+      permission to rely on), then ask the exit node's page for a status of that repeater. What
+      to read on the job's page: `login: none`, **one** packet sent and no login at all, and an
+      answer. Before this bump every job of every type began with a login. The failure this item
+      exists for is a repeater that answers a bare request with nothing: the unit then reports
+      `unreachable` after three tries, which is three packets spent on a repeater that was never
+      going to answer - and if that is what happens, `accessList` is a word this unit should stop
+      saying (`components/agent/identity.cpp`).
+
+- [ ] **The three tries, and `client_tx`.** The same job, read at the cable: `rak mesh status`
+      before and after, or `agent jobs`. A `none` job's one command may go out **three** times
+      where a job that logs in sends it twice, and the radio's `client_tx` must move by exactly
+      as many as the job's log says went out - one per try, never two. That is rail R16 on a real
+      radio; the host suite holds it over a simulated month.
+
+- [ ] **A route survey.** From the exit node's page, a `route.flood` for a neighbouring repeater:
+      **one** flooded login and nothing else on the air, and the route its reply came back by in
+      the result. A survey that names a **region** comes back `unsupported` with nothing sent -
+      that is the link protocol and not a fault (§6.5 has three modes and none that names a
+      region; `tasks/phase-18/FOLLOWUPS.md`), and it is here so that a person reading the page
+      does not take it for one.
+
+- [ ] **A result the server will not take.** Only the server can refuse one for real. If the
+      exit node's page ever shows a job whose result was **rejected**, the unit's `agent calls`
+      must show that post **once** and the result must be gone from what it holds: `agent jobs`
+      says nothing is owed, and no later wake posts it again. Before this bump such a body was
+      re-posted at every wake until the unit was reflashed.
+
+- [ ] **The heap went up by about eight kilobytes.** `heap` at the cable, or the `heap:` line of
+      the boot, against the release before this one: `sizeof(mm::JobRunner)` fell from 66 472 to
+      60 496 bytes and the allocator's block with it, so the board should report **about 8 kB
+      more free** than it did. A reading and not a step - and the one number that says whether
+      the figure QEMU prints (54 816 bytes at the main task's creation, an upper bound) tracks a
+      real board at all.
 
 ## What to bring back
 

@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "agent/agent_bench.h"
+#include "agent/meshmaster_script.h"
 #include "core/console/report_source.h"
 
 using bench::AgentBench;
@@ -207,20 +208,11 @@ bool wholeJson(const std::string& text) {
   return depth == 0 && !in_string;
 }
 
-// The two shapes of the contract, as `host_test/fixtures/contracts-ahead/` holds them: this
-// firmware's reading of a contract agreed in words, until meshmaster.dk's task 216 makes the
-// server's own file (that directory's README, and the follow-up that replaces them).
-std::string aheadFixture(const char* name) {
-  const std::string path =
-      std::string(TWINOAK_REPO_ROOT) + "/host_test/fixtures/contracts-ahead/" + name + ".json";
-  std::ifstream in(path, std::ios::binary);
-  REQUIRE_MESSAGE(in.good(), "cannot read " << path);
-  std::ostringstream out;
-  out << in.rdbuf();
-  std::string text = out.str();
-  while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
-  return text;
-}
+// The two shapes of the contract, read from **meshmaster.dk's own files**: they waited in
+// `host_test/fixtures/contracts-ahead/` while the server's task 216 was unwritten, and the sync
+// pile's task 03 found them in the copied set at `v0.7.19`, byte for byte what this end had
+// written down. `bench::contractFixture` is the reader every other contract shape uses.
+using bench::contractFixture;
 
 // A unit with a wake behind it and the uplink up, for the console's sake.
 void awake(AgentBench& bench) {
@@ -248,14 +240,14 @@ TEST_CASE("twinoak.report: the contract's shape, out of a claimed job") {
   CHECK(data.size() <= agent::kReportDataBytes);
   // The shape, against the contract's own two blocks: the top-level keys in their order, and a
   // section object's three.
-  CHECK(bench::topKeys(data) == bench::topKeys(aheadFixture("UnitReportResult")));
+  CHECK(bench::topKeys(data) == bench::topKeys(contractFixture("UnitReportResult")));
   const std::string fixture_one =
-      firstObject(bench::objectOf(aheadFixture("UnitReportResult"), "sections"));
+      firstObject(bench::objectOf(contractFixture("UnitReportResult"), "sections"));
   CHECK(bench::topKeys(fixture_one) == std::vector<std::string>{"name", "text", "cut"});
   CHECK(bench::topKeys(firstObject(bench::objectOf(data, "sections"))) ==
         bench::topKeys(fixture_one));
   // And the payload this job was given is the payload's own shape.
-  CHECK(bench::topKeys(aheadFixture("UnitReportPayload")) == std::vector<std::string>{"sections"});
+  CHECK(bench::topKeys(contractFixture("UnitReportPayload")) == std::vector<std::string>{"sections"});
   // The order asked is the order written. `calls` was in `unknown` until task p13-02; it is a
   // section now, and the one the 13 November question asked for first.
   const std::vector<Section> sections = sectionsOf(data);

@@ -22,7 +22,7 @@
 //   board                     `walter`
 //   maxTransactionsThisWake   the band's own cap (walter_agent/identity.h's table)
 //
-// Everything else is the fixture's, byte for byte: the thirteen job types in the server's order,
+// Everything else is the fixture's, byte for byte: the first thirteen job types in the server's order,
 // the radio block - whose four numbers the specification's own `cli response` fixture answers
 // with - the default budget, `companionConnected`, `queueDepth`, and `nextCheckInS`, which at the
 // `normal` band is the 3600 the fixture carries.
@@ -46,7 +46,6 @@
 #include "fakes/fake_heap.h"
 #include "fakes/fake_pins.h"
 #include "fakes/fake_retained.h"
-#include "fixtures/heartbeat_no_key.h"
 #include "sim/scripted_radio.h"
 #include "walter_agent/identity.h"
 #include "walter_agent/modem_uplink.h"
@@ -149,8 +148,9 @@ class CapturingUplink final : public mm::IUplink {
     count = 0;
     return true;
   }
-  bool postJobResult(long long, const char*, std::size_t, bool& jobsWaiting) override {
+  bool postJobResult(long long, const char*, std::size_t, bool& jobsWaiting, int& refusedWith) override {
     jobsWaiting = false;
+    refusedWith = 0;
     return true;
   }
   bool extendLease(long long, int, std::uint32_t&) override { return false; }
@@ -206,7 +206,7 @@ struct FirmwareRig : Rig {
     REQUIRE(identity.refresh());
     // The key handed to the mesh, as `AgentBackend` hands it over before every wake (task
     // p8-04): `LinkMesh::supports()` carries no mesh job until this end knows which repeater is
-    // its own, so the thirteen types below are a heartbeat of a unit whose radio *is* identified.
+    // its own, so the fourteen types below are a heartbeat of a unit whose radio *is* identified.
     mesh.setOwnKey(identity.publicKey());
   }
 };
@@ -248,10 +248,25 @@ TEST_CASE("the heartbeat body is the contract fixture's, with the six fields tha
   expected = substitute(expected, "\"maxTransactionsThisWake\":12",
                         "\"maxTransactionsThisWake\":" + std::to_string(agent::intent::kNormal),
                         "the `normal` band's own cap");
+  // **The fourteenth job type** (the library's v0.7.11): `route.flood` was appended to
+  // `mm::kJobTypes`, so every exit node built on that library and later advertises it. The
+  // server's own fixture was written at thirteen and meshmaster.dk has not regenerated it; the
+  // list is a sample of what an exit node may say and not a bound on it, and EXIT-NODES §9's rule
+  // runs the other way - the server routes **by** what the heartbeat said.
+  expected = substitute(expected, "\"acl.set\",\"reboot\"]", "\"acl.set\",\"reboot\",\"route.flood\"]",
+                        "the fourteenth job type, appended at agent-core 0.7.11");
+  // **And the word that turns `login: none` on** (its v0.7.16): the library writes `accessList` in
+  // every heartbeat it builds, because it is what the job runner does, and the server sends such a
+  // claim only to an exit node that says it. The fixture predates the member.
+  expected = substitute(expected, "\"maxTransactionsThisWake\":" + std::to_string(agent::intent::kNormal),
+                        "\"maxTransactionsThisWake\":" + std::to_string(agent::intent::kNormal) +
+                            ",\"accessList\":true",
+                        "the access-list word, written since agent-core 0.7.16");
 
   CHECK_MESSAGE(ours == expected, ours);
-  // And the fields the fixture and this unit share were not substituted: the thirteen job types
-  // in the server's order, and the radio block the specification's own CLI fixture answers with.
+  // And the fields the fixture and this unit share were not substituted: the first thirteen job
+  // types in the server's order, and the radio block the specification's own CLI fixture answers
+  // with.
   CHECK(ours.find("\"radio\":{\"freqMHz\":869.618,\"bwKHz\":62.5,\"sf\":8,\"cr\":8}") !=
         std::string::npos);
   CHECK(ours.find("\"jobTypes\":[\"status\",\"telemetry\",\"neighbours\"") != std::string::npos);
@@ -312,10 +327,20 @@ TEST_CASE("a unit before its repeater: no key, no radio block, no job types - an
   REQUIRE(written != 0);
   const std::string ours(body, written);
 
-  // meshmaster.dk's own example of this heartbeat (its task p4.16-132), with the three fields
-  // that are this unit's substituted: see host_test/fixtures/heartbeat_no_key.h for where those
-  // bytes come from and why they are not in the copied fixture set.
-  std::string expected = fixtures::kAgentHeartbeatNoKey;
+  // meshmaster.dk's own example of this heartbeat (its task p4.16-132), with the fields that are
+  // this unit's substituted. The bytes waited in `host_test/fixtures/heartbeat_no_key.h` while
+  // the copied set was older than the fixture; the sync pile's task 03 brought the set to
+  // `v0.7.19`, which carries it, and that file's own note said it would go then. It did, and the
+  // bytes compared equal before it went.
+  std::string expected = readFixture("AgentHeartbeatNoKey.json");
+  // The word the library's loop says in every heartbeat since v0.7.19, whether or not this unit's
+  // radio is identified: a job on the access list. It is written last of all and the fixture is
+  // older than the member, so it is appended rather than swapped (the server reads an absent
+  // `accessList` as a heartbeat from before the member existed). The brace is named with the
+  // member before it so the substitution cannot land on the budget's closing brace instead.
+  expected = substitute(expected, "\"maxTransactionsThisWake\":12}",
+                        "\"maxTransactionsThisWake\":12,\"accessList\":true}",
+                        "the fixture's last member, which `accessList` goes after");
   expected = substitute(expected, "\"at\":\"2026-09-23T14:00:00Z\"",
                         std::string("\"at\":\"") + kEpochIso + "\"", "this unit's own clock");
   expected = substitute(expected, "\"errors\":{\"uplink\":0}", kZeroErrors,

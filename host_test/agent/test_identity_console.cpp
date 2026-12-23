@@ -134,7 +134,7 @@ TEST_CASE("agent id: every field, its source, and never the token") {
   CHECK(holds(text, "board rak4630-single"));
   CHECK(holds(text, "built on repeater-v1.17.1+d9296435"));
   CHECK(holds(text, "radio: 869.618 MHz, bw 62.5 kHz, sf 8, cr 8"));
-  CHECK(holds(text, "job types (13): status, telemetry, neighbours"));
+  CHECK(holds(text, "job types (14): status, telemetry, neighbours"));
   CHECK(holds(text, "heap: 176880 free, 160224 the least ever"));
   // The token is *set* or *unset*, as `get server.token` says it, and its value is nowhere.
   CHECK(holds(text, "server.token set"));

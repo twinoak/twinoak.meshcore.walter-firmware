@@ -29,7 +29,7 @@
 namespace agent {
 
 // The most a heartbeat body may be here, as `ModemUplink` sizes its own (task p4-03): the
-// contract fixture is 544 bytes and a unit with thirteen job types, a board, the two optional
+// contract fixture is 544 bytes and a unit with fourteen job types, a board, the two optional
 // fields and six error counters fits inside this with room.
 constexpr std::size_t kHeartbeatBodyMax = 1536;
 

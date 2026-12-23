@@ -161,6 +161,27 @@ inline std::vector<std::string> keysOf(const std::string& json) {
 
 // `json` has the members of `fixtureJson`, in its order, and no others. Missing members are
 // allowed (an absent optional field is what a null is on the wire); extra ones are not.
+// **The members of a result that go last of all**: the three of task p1.34-99 - `pathHome`,
+// `pathHomeFrom` and `air` - and, since task p1.37-104, `firmwareLevel` after them. They come after
+// `login` and after every other member of every variant, because that is where
+// `JobResultReport`'s own parameter order puts them. Every one of them is **absent by contract**,
+// so the copied tree carries them on named second samples - `JobResultReportPaths.json` and
+// `JobResultReportFirmwareLevel.json` - and not on `JobResultReport.json`, which is byte for byte
+// what it was.
+//
+// A run therefore follows its variant's shape **with these appended**, which says both things at
+// once: the variant's own order, and that these come after all of it. That the appended order is
+// the contract's is not a claim of this header's -
+// `WaitingFixtures.ThePathsOfAJobAreTheResultsOwnMembersAfterEverythingElse` and
+// `WaitingFixtures.TheResultsFirmwareLevelIsTheResultWithTheMemberLast` hold the two samples to
+// `JobResultReport.json` plus exactly these, in this order.
+inline std::string withTheLastMembers(std::string fixtureJson) {
+  while (!fixtureJson.empty() && fixtureJson.back() != '}') fixtureJson.pop_back();
+  EXPECT_FALSE(fixtureJson.empty()) << "a result fixture ends in a closing brace";
+  if (!fixtureJson.empty()) fixtureJson.pop_back();
+  return fixtureJson + ",\"pathHome\":[],\"pathHomeFrom\":\"\",\"air\":{},\"firmwareLevel\":0}";
+}
+
 inline ::testing::AssertionResult followsShapeOf(const std::string& json, const std::string& fixtureJson) {
   const std::vector<std::string> want = keysOf(fixtureJson);
   const std::vector<std::string> got = keysOf(json);

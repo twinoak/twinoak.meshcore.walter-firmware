@@ -1650,8 +1650,12 @@ bool FirmwareJobs::postOwedResult() {
   if (len == 0) return false;
   // The answer's `jobsWaiting` (the library's `v0.7.6`): read and let go here, because a result
   // owed from before a restart is posted outside the wake's claim step and nothing claims on it.
+  // `refusedWith` (the library's `v0.7.8`) is let go for the same reason the line below is there:
+  // this road reads the uplink's own record of a refusal, which also covers a body refused earlier
+  // in this very wake - the call is then not made at all and there is no status to hand back.
   bool jobs_waiting = false;
-  if (!server_.postJobResult(owed.job_id, body_, len, jobs_waiting)) return false;
+  int refused_with = 0;
+  if (!server_.postJobResult(owed.job_id, body_, len, jobs_waiting, refused_with)) return false;
   // **Taken is not the same as kept** (task p18-06): the uplink answers `taken` for a body the
   // server's door has given its verdict on, so that nothing posts it again, and `resultNotTaken`
   // has already settled the entry with the status. Nothing was posted and nothing is owed.
@@ -2552,8 +2556,12 @@ bool FirmwareJobs::postOwedSessionResult(const JobEntry& owed) {
   if (len == 0) return false;
   // The answer's `jobsWaiting` (the library's `v0.7.6`): read and let go here, because a result
   // owed from before a restart is posted outside the wake's claim step and nothing claims on it.
+  // `refusedWith` (the library's `v0.7.8`) is let go for the same reason the line below is there:
+  // this road reads the uplink's own record of a refusal, which also covers a body refused earlier
+  // in this very wake - the call is then not made at all and there is no status to hand back.
   bool jobs_waiting = false;
-  if (!server_.postJobResult(owed.job_id, body_, len, jobs_waiting)) return false;
+  int refused_with = 0;
+  if (!server_.postJobResult(owed.job_id, body_, len, jobs_waiting, refused_with)) return false;
   // The same as an apply's (task p18-06): a body the door gave its verdict on is settled by
   // `resultNotTaken` and was never taken, so this posted nothing.
   if (server_.resultWasRefused(owed.job_id)) return false;

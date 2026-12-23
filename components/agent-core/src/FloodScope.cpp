@@ -31,12 +31,19 @@ FloodMode FloodPolicy::modeForNextFlood(const char* scope) const {
 }
 
 void FloodPolicy::sent(bool flooded, FloodMode mode) {
+  // A send nobody opened a transaction for is in no count and advances no flood number: it is
+  // the one flood of a `route.flood`, which goes out in the scope a job named and measures
+  // nothing about this board's own (task p1.29-86). `end()` is what moves a count, and only a
+  // transaction reaches it - this keeps the transaction's own arithmetic clean as well, so the
+  // next one that does begin starts from its first flood.
+  if (depth_ == 0) return;
   lastFlooded_ = flooded;
   lastMode_ = mode;
   if (flooded) floods_++;
 }
 
 void FloodPolicy::answered() {
+  if (depth_ == 0) return;  // as `sent` above: outside a transaction there is nothing to count
   if (!lastFlooded_) return;  // a direct send was answered: this measures floods
   answered_ = true;
   answeredMode_ = lastMode_;

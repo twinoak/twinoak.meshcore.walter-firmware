@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "agent/agent_bench.h"
+#include "agent/meshmaster_script.h"
 #include "core/cycle/wake_guard.h"
 #include "core/flasher/flasher.h"
 #include "core/update/radio_update.h"
@@ -88,20 +89,14 @@ const Pass& wakeFlashing(AgentBench& bench, SlowFlash& slow) {
   return bench.v().run();
 }
 
-// The contract's own shape, as `host_test/fixtures/contracts-ahead/` holds it: this firmware's
-// reading of a contract agreed in words, until meshmaster.dk's task 227 makes the server's file
-// (that directory's README, and the follow-up that replaces it).
-std::string aheadFixture(const char* name) {
-  const std::string path =
-      std::string(TWINOAK_REPO_ROOT) + "/host_test/fixtures/contracts-ahead/" + name + ".json";
-  std::ifstream in(path, std::ios::binary);
-  REQUIRE_MESSAGE(in.good(), "cannot read " << path);
-  std::ostringstream out;
-  out << in.rdbuf();
-  std::string text = out.str();
-  while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
-  return text;
-}
+// The contract's own shape, read from meshmaster.dk's own files. It waited in
+// `host_test/fixtures/contracts-ahead/` for the server's task 227; the sync pile's task 03 found
+// `FirmwareApplyProgress.json` in the copied set at `v0.7.19` and the two files name **different
+// levels of the same body**: this end's waiting file was the whole progress report (`data` and
+// `note`), the server's file is the `data` alone, and the bytes inside are identical. So the two
+// halves are held to the two files the server has - the envelope to `ProgressReport.json`, whose
+// `data` is a different job's, and the `data` to `FirmwareApplyProgress.json`.
+using bench::contractFixture;
 
 // The first object of a JSON array, braces and all.
 std::string firstObject(const std::string& array) {
@@ -258,17 +253,19 @@ TEST_CASE("the journal as it is written: one progress report a line, the last on
   CHECK(bench.half().firmware.counters().progress_posted == reports.size());
   CHECK(bench.half().firmware.counters().progress_refused == 0);
 
-  // The contract's shape, against the fixture and not a transcription of it.
-  const std::string fixture = aheadFixture("FirmwareApplyProgress");
+  // The contract's shape, against the server's own files and not a transcription of them: the
+  // envelope's two members are every progress report's, and the `data` is an apply's own.
+  const std::string envelope = contractFixture("ProgressReport");
+  const std::string data_shape = contractFixture("FirmwareApplyProgress");
+  REQUIRE_FALSE(envelope.empty());
+  REQUIRE_FALSE(data_shape.empty());
   REQUIRE_FALSE(reports.empty());
   for (const std::string& report : reports) {
     INFO(report);
-    CHECK(bench::topKeys(report) == bench::topKeys(fixture));
-    CHECK(bench::topKeys(bench::objectOf(report, "data")) ==
-          bench::topKeys(bench::objectOf(fixture, "data")));
+    CHECK(bench::topKeys(report) == bench::topKeys(envelope));
+    CHECK(bench::topKeys(bench::objectOf(report, "data")) == bench::topKeys(data_shape));
     const std::string one = firstObject(bench::objectOf(bench::objectOf(report, "data"), "journal"));
-    CHECK(bench::topKeys(one) ==
-          bench::topKeys(firstObject(bench::objectOf(bench::objectOf(fixture, "data"), "journal"))));
+    CHECK(bench::topKeys(one) == bench::topKeys(firstObject(bench::objectOf(data_shape, "journal"))));
   }
 
   // The journal grows a line at a time, oldest first, and the note is the newest line's step.

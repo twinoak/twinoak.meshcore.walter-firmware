@@ -18,19 +18,6 @@ namespace {
 
 json::Value whole(const std::string& text, const char* name) { return json::member(text.c_str(), text.size(), name); }
 
-// A shape this end has and meshmaster.dk has not yet (host_test/fixtures/contracts-ahead/README.md).
-std::string aheadFixture(const char* name) {
-  const std::string path =
-      std::string(TWINOAK_REPO_ROOT) + "/host_test/fixtures/contracts-ahead/" + name + ".json";
-  std::ifstream in(path, std::ios::binary);
-  REQUIRE_MESSAGE(in.good(), "cannot read " << path);
-  std::ostringstream out;
-  out << in.rdbuf();
-  std::string text = out.str();
-  while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
-  return text;
-}
-
 }  // namespace
 
 TEST_CASE("the offer's payload, field for field, out of the fixture's bytes") {
@@ -58,13 +45,13 @@ TEST_CASE("the offer's payload, field for field, out of the fixture's bytes") {
 }
 
 TEST_CASE("the offer's payload with `into`: the server's own line and one member more") {
-  // `FirmwareOfferPayloadScanner.json` waits in host_test/fixtures/contracts-ahead/ until
-  // meshmaster.dk's task 235 makes the server's own file (that directory's README, and the
-  // follow-up of tasks/phase-16 that replaces it). It is held here to the one thing the two
-  // piles agreed in words: **the candidate's payload with `into` at its end**, and nothing else
-  // moved - so a transcription error in either file is a failing test and not a wrong download.
+  // `FirmwareOfferPayloadScanner.json` waited in host_test/fixtures/contracts-ahead/ until
+  // meshmaster.dk's task 235 made the server's own file; the sync pile's task 03 found it in the
+  // copied set at `v0.7.19`, byte for byte what this end had written down, and both files are
+  // read from that set now. What is held is the one thing the two piles agreed in words: **the
+  // candidate's payload with `into` at its end**, and nothing else moved.
   const std::string candidate = bench::contractFixture("FirmwareOfferPayload");
-  const std::string scanner = aheadFixture("FirmwareOfferPayloadScanner");
+  const std::string scanner = bench::contractFixture("FirmwareOfferPayloadScanner");
   REQUIRE(candidate.size() > 1);
   REQUIRE(candidate.back() == '}');
   CHECK(scanner == candidate.substr(0, candidate.size() - 1) + ",\"into\":\"scanner\"}");

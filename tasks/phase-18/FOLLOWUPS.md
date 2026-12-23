@@ -36,8 +36,39 @@ Items for a later task of this phase are tagged with it. Only the reviewer ticks
   defaulted member and tells none, and §6.3's reply record cannot say how a reply arrived
   (`via_path` is a path return, not a flood), so the job's log reads *route unknown*. Taking it
   would be a request in §6 and a field in §6.3, which is the design repository's and then a task
-  here. Eleven of the library's own cases are not run through the link shim for want of it
-  (`host_test/CMakeLists.txt`, `LINK_SHIM_SKIPPED`), which is the cost measured.
+  here. **Thirty** of the library's own cases are not run through the link shim for want of it
+  (`host_test/CMakeLists.txt`, `LINK_SHIM_SKIPPED`), which is the cost measured: eleven at
+  `agent-core` v0.7.7, nineteen more at v0.7.19, where the way home a flood proved, a claim's
+  `path.home` and the way back a job with no login tells all ride the same defaulted member.
+- [ ] **[later] A Walter hears its own packets relayed and cannot say so.** The library asks
+  `IMesh::relayHeard()` whether this board's radio heard its first hop forward a packet it had
+  just sent, and reports it as a job's `air` (its task p1.34-99: job 83257 of 17 December 2026,
+  twelve packets in three attempts for one answer, ten of them relayed, and seven hours of a feed
+  read by hand to find out). The RAK hears all of it. The link protocol has no word for a frame
+  the RAK merely overheard: its observation feed is the mesh's own chat and rail R9 keeps that
+  out of everything this end writes down, so the word would have to be a counted answer and not a
+  line. Three of the library's cases are not run through the link shim for it.
+- [ ] **[later] A route survey this unit advertises cannot be scoped.** `route.flood` is the
+  fourteenth job type and this unit advertises it (`LinkMesh::supports` answers for the whole
+  list), and a survey that names **no** region is run here exactly as the library means it: one
+  flooded login in the RAK's own default scope and nothing else on the air. A survey that **names
+  a region** - which is what a survey comparing exit nodes does, choosing the smallest scope that
+  covers them - is reported `unsupported` with nothing sent, because `IMesh::scopeTheNextFloodAs`
+  is the library's defaulted member here. It is not a shortcut: §6.5's `FLOOD_SCOPE` has three
+  modes - *ask*, *the default scope*, *no transport code* - and **none that names another region**,
+  and the section says in so many words that the RAK derives no key and computes no code of its
+  own. So a Walter can send a flood in its repeater's scope or in none, and in no third. Taking a
+  name would be a fourth mode in §6.5 and a region key the RAK can derive, which is the design
+  repository's and then a task here. Nothing of the library's own suite is skipped for it - not
+  one of its cases names a scope - so the cost is not measured by a test but by what a survey of
+  meshmaster.dk gets back from this unit.
+- [ ] **[later] A `none` job cannot report the repeater's clock.** A CLI reply carries the
+  repeater's clock in its leading four bytes and the library reads `MeshReply::tag` for it since
+  `agent-core` v0.7.18 (upstream's task p1.36-102), so that a job which made no login still says
+  `repeaterClockS`. The link protocol says *0 - a CLI reply carries no tag* for `SEND_CLI` (§6.2)
+  and §6.3's `tag` for a text reply is the awaited tag, so what a Walter has is the RAK's
+  correlation tag. Taking it is a field in §6.3, which is the design repository's and then a task
+  here; one of the library's cases is not run through the link shim for it.
 - [ ] **[later] A claim the wake's own room refuses is asked twice.** Since the bump a claim
   whose answer *was lost* is made once more (the library's `mm::answerWasLost`, which reads
   `reachable` false with `httpStatus` 0 as lost), and a call this firmware never began - no room

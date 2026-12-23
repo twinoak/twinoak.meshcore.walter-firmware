@@ -85,7 +85,7 @@ constexpr std::size_t kSmallReplyBytes = 2048;
 constexpr std::size_t kClaimReplyBytes = 6144;
 
 // The heartbeat's body, written here from the struct the loop filled: the reference agent's is
-// 1024 and the contract fixture is 544 bytes; a unit with thirteen job types, a board, the two
+// 1024 and the contract fixture is 544 bytes; a unit with fourteen job types, a board, the two
 // optional fields and a few error counters fits with room.
 constexpr std::size_t kHeartbeatBodyBytes = 1536;
 
@@ -342,10 +342,17 @@ class ModemUplink final : public mm::IUplink {
   bool postObservations(const char* body, std::size_t len, int& accepted, bool& duplicate) override;
   bool claimJobs(mm::ClaimedJob* jobs, int max, int& count, int transactionsLeft,
                  const long long* holding, int holdingCount) override;
-  bool postJobResult(long long jobId, const char* body, std::size_t len, bool& jobsWaiting) override;
-  // **Whether a status is the server's verdict on the body** (task p18-06): a 400, a 404 or a 409
-  // from the result door, which the same bytes would be answered with at every wake. Static and
-  // public, so that a test holds the rule rather than a copy of it.
+  bool postJobResult(long long jobId, const char* body, std::size_t len, bool& jobsWaiting,
+                     int& refusedWith) override;
+  // **Whether a status is the server's verdict on the body** (task p18-06): a status the same
+  // bytes would be answered with at every wake from now on. Static and public, so that a test
+  // holds the rule rather than a copy of it.
+  //
+  // It is **`mm::resultIsTheServersVerdict` and nothing else** since the library's v0.7.8 (the
+  // sync pile's task 03), which is where that rule now lives: one dialect, one list. It was
+  // 400, 404 and 409 here, written from meshmaster.dk's own door at p18-06; the library's list is
+  // those three and 410, 413 and 422, read at the same door, and the three that were missing are
+  // answers this firmware would have gone on posting a dead body against for ever.
   static bool resultIsTheServersVerdict(int status);
   // Whether this wake has already had such an answer for this job's result.
   bool resultWasRefused(long long jobId) const;

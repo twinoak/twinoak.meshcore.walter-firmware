@@ -33,12 +33,51 @@
 
 namespace mm {
 
-// The sizes a reply is held in. These are MeshCore's at the pin (MeshCore.h at 81dbae59:
+// The sizes a reply is held in. These are MeshCore's at the pin (MeshCore.h at a2921870:
 // MAX_PACKET_PAYLOAD 184, MAX_PATH_SIZE 64) written as the library's own numbers, and the link
 // protocol's too - LINK-PROTOCOL §6.1 caps a path at 64 bytes. AgentMesh.h asserts that
 // MeshCore's fit inside them.
 constexpr size_t kMeshReplyDataCap = 184;  // a RESPONSE after its four-byte tag is never longer than a payload
 constexpr size_t kMeshPathCap = 64;        // a path's hashes, a trace's hashes and its per-hop SNRs
+
+// **The path-hash width this project chooses, in bytes** - meshmaster.dk's D-33, and the one
+// place in this tree the number is written. Everything that states a width of its own takes it
+// from here: the default of `floodPathHashSize()` below, the width `AgentMesh` floods at
+// (`src/mesh/AgentMesh.h`, which is what D-33 names), and the `path_len` of the advert the
+// observer publishes (`src/observer/Advert.h`). A width read from the air is never this one -
+// a learned path keeps the width it was learned at. The why is at `floodPathHashSize()`.
+constexpr uint8_t kFloodPathHashSize = 2;
+
+// **The widest way back this interface hands back to its caller**, in bytes: `kMaxClaimPathHops`
+// (8) hops of three, which is the widest path a claim can carry and therefore the widest this
+// library holds anywhere. `agent/Sessions.h`'s `kWayBackPathCap` is this same number and a
+// static_assert there holds the two together.
+constexpr size_t kWayBackPathBytes = 24;
+
+// **How long after a way back its relay still counts** (task p1.34-99), in milliseconds -
+// meshmaster.dk's task p4.65-297: *within the wait for its answer, or within 5 seconds for a way
+// back*. A way back awaits no answer, so it has no wait of its own to be heard inside; five
+// seconds is the longest a hop holds a frame before it retransmits it, at the slowest preset this
+// project uses, with room over. Every other send is held to the wait the runner gave it.
+constexpr uint32_t kWayBackRelayWindowMs = 5000;
+
+// **Where the way back told came from** (task p1.34-98) - meshmaster.dk's task p4.65-297's
+// `pathHomeFrom`, in its own three words.
+//
+// `Reversed` is the way out read backwards, which is what every mesh told before this task and
+// what a way home of one-byte hashes still earns (D-33). `Flood` is the own path of a flooded
+// reply of this job - the hops it came home by, in the order travelled, which is the one way home
+// anything has proved. `Claim` is the claim's `path.home`.
+enum class WayHome : uint8_t { Reversed, Flood, Claim };
+
+inline const char* wayHomeName(WayHome from) {
+  switch (from) {
+    case WayHome::Flood: return "flood";
+    case WayHome::Claim: return "claim";
+    case WayHome::Reversed: break;
+  }
+  return "reversed";
+}
 
 struct MeshCounters {
   uint32_t rx = 0;             // every frame that parsed
@@ -51,7 +90,7 @@ struct MeshCounters {
 // **How a reply came home** (task p1.21-71): the shape of the packet it arrived in, which is
 // whether the repeater answered along a way back it holds or flooded the reply at every repeater
 // that could hear it. A repeater answers a direct request along the `out_path` it has stored for
-// that client and floods when it has none - `examples/simple_repeater/MyMesh.cpp` at 81dbae59: a
+// that client and floods when it has none - `examples/simple_repeater/MyMesh.cpp` at a2921870: a
 // login's reply ~L596-619 through `mesh::chooseReplyRoute`, a request's ~L684-697, a console
 // reply ~L744-756 - and it stores one only from a PATH packet the client sends it, which is what
 // `IMesh::tellTheWayBack()` below is.
@@ -92,6 +131,9 @@ struct MeshReply {
   uint8_t len = 0;
 
   // A TXT_MSG: the CLI reply's text, as CommonCLI wrote it (at most 160 characters), untrimmed.
+  // `tag` carries the reply's own four bytes here too (task p1.36-102), which for a text reply are
+  // the **repeater's clock** and no tag of ours: a console reply is matched by the prefix the
+  // firmware reflects and never by these bytes. A mesh that cannot say leaves it 0.
   char text[kMaxCliReplyLen + 1] = {0};
 
   // A TRACE, as Mesh::onTraceRecv delivers it. `traceFinalSnr` is what this board measured on
@@ -106,12 +148,30 @@ struct MeshReply {
   // How this reply came home (task p1.21-71). Set by the mesh at every reply it hands over;
   // `NotKnown` for a mesh that cannot say.
   ReplyRoute route = ReplyRoute::NotKnown;
+
+  // **The hops this reply came home by** (task p1.34-99), so that the job's log can name them:
+  // the packet's own path as it arrived, in the order travelled, which is the order a repeater
+  // sends along and is never reversed. A **flooded** reply carries the hops that forwarded it,
+  // appended one at a time (`routeRecvPacket`, src/Mesh.cpp ~L344-356 at the pin); a **direct**
+  // one has had each hop take itself off the front and names none by the time it is here, so this
+  // is 0 hops for every direct reply.
+  //
+  // `homeLen` is MeshCore's own byte - six bits of hop count, two of hop width - and 0 is *no hops
+  // named*, which a flooded reply means two ways: it was heard with no hop between, or its path is
+  // longer than this library holds. A path that does not fit is left out **whole**, because half a
+  // path names the wrong hops; at `kWayBackPathBytes` that is a flood home by more than twelve
+  // two-byte hops, which no flood of this project's scope has ever come back by.
+  //
+  // It is **evidence for the log**, and the way home a `tellTheWayBack()` tells is still task
+  // p1.34-98's: `wayHome()` and nothing here.
+  uint8_t homeLen = 0;
+  uint8_t home[kWayBackPathBytes] = {};
 };
 
 // What a send came to. The words are MeshCore's MSG_SEND_* and mean the same thing.
 enum class SendResult : uint8_t { Failed, Flood, Direct };
 
-// The request types of examples/simple_repeater/MyMesh.cpp at 81dbae59 that the runner sends.
+// The request types of examples/simple_repeater/MyMesh.cpp at a2921870 that the runner sends.
 // kReqTypeGetAccessList (0x05) is beside its parser in mesh/ReplyCodec.h.
 constexpr uint8_t kReqTypeGetStatus = 0x01;
 constexpr uint8_t kReqTypeGetTelemetry = 0x03;
@@ -143,7 +203,7 @@ class IMesh {
   // its link.
   virtual void loop() = 0;
 
-  // What this mesh cannot do (task p1.6-23). Asked for each of the thirteen core job types
+  // What this mesh cannot do (task p1.6-23). Asked for each of the fourteen core job types
   // (JobEnvelopes.h's kJobTypes) when the heartbeat is built, and once more before a job of one
   // of them is run: a type answered false is **not advertised**, so the server routes none of it
   // here (EXIT-NODES §9 - routing requires the type advertised), and a job of it that arrives all
@@ -151,7 +211,7 @@ class IMesh {
   // The extension's types (IJobExtension.h) are not asked: those are the consumer's own.
   //
   // The default is *everything*, which is what every mesh was until now and what the in-process
-  // mesh is: MeshCore on this board can send every packet the thirteen need. A link client
+  // mesh is: MeshCore on this board can send every packet the fourteen need. A link client
   // answers from what its link carries - the Walter's UART link cannot carry a trace, so it
   // answers false for "trace" and the unit never advertises it. Cheap, const, never blocks, and
   // `jobType` is one of the static strings of kJobTypes, so a `strcmp` is the whole of it.
@@ -170,10 +230,34 @@ class IMesh {
   virtual const char* floodScope() const { return nullptr; }
 
   // Scoped or unscoped for the **next** flood, told per send and never per job (the companion's
-  // own `send_unscoped`, examples/companion_radio/MyMesh.cpp at 81dbae59). A direct send ignores
+  // own `send_unscoped`, examples/companion_radio/MyMesh.cpp at a2921870). A direct send ignores
   // it, and so does a mesh whose scope is `*` or nullptr - there is nothing to drop. The rule
   // that decides which send gets which is agent/FloodScope.h's and lives in the job runner.
   virtual void setFloodMode(FloodMode mode) { (void)mode; }
+
+  // **One flood in a scope a job named** (task p1.29-86; meshmaster.dk's task p4.58-282). The
+  // region every flood of this mesh goes out in is `floodScope()` above and is its owner's; a
+  // `route.flood` may name another for **the next flood and that one only**, because a route
+  // survey chooses the smallest scope that covers the exit nodes it is comparing and that choice
+  // is the survey's rather than this board's. `flood.scope`, the stored setting and what
+  // `get flood.scope` and the heartbeat say are untouched by it.
+  //
+  // `region` is a **public** region's name as `flood.scope` may carry one - never `*`, never a
+  // private `$name`, at most `kFloodScopeNameCap` characters of the firmware's own name
+  // alphabet. **`nullptr` drops a name already given**, which is what the end of such a job does
+  // whether its flood went out or not; a mesh that takes names answers `true` to that.
+  //
+  // `false` is *this mesh cannot send in a scope it is given* - **the default**, which is what a
+  // firmware built on this library has until it implements this, and the answer for a name the
+  // mesh will not take. The job is then reported `unsupported` with **nothing on the air**: a
+  // measurement made in the wrong scope is worse than no measurement, so nothing is sent at all.
+  //
+  // A mesh that takes one forgets it **when the send is over, sent or not**: the name is for one
+  // flood, and a flood that never happened must not scope the next job's.
+  virtual bool scopeTheNextFloodAs(const char* region) {
+    (void)region;
+    return false;
+  }
 
   // ------------------------------------------------------------------ the path-hash width
 
@@ -183,15 +267,15 @@ class IMesh {
   // repeater's key - and this is the number it chooses. Everywhere else it passes through the
   // width the claim's path carried, because the extra byte of a narrow hop belongs to no node.
   //
-  // The default is **2**, which is the rail of this repository and meshmaster.dk's D-33: path
-  // hashes are two bytes or more, never one, because two repeaters that share a first byte both
-  // repeat a packet addressed to that byte - the first bench showed exactly that, and so did job
-  // 20005 of 5 November 2026, a trace whose `86` could have been any of three repeaters. A mesh
-  // that overrides nothing floods no narrower than the rail allows. Override it only to say
-  // *wider*: 1, 2, 4 and 8 are what a trace packet can state (`isTraceableHashSize`), and a mesh
-  // answering anything else makes a trace to a direct neighbour `unsupported` rather than a frame
-  // nothing on the path can follow.
-  virtual uint8_t floodPathHashSize() const { return 2; }
+  // The default is `kFloodPathHashSize` above, **2**, which is the rail of this repository and
+  // meshmaster.dk's D-33: path hashes are two bytes or more, never one, because two repeaters
+  // that share a first byte both repeat a packet addressed to that byte - the first bench showed
+  // exactly that, and so did job 20005 of 5 November 2026, a trace whose `86` could have been
+  // any of three repeaters. A mesh that overrides nothing floods no narrower than the rail
+  // allows. Override it only to say *wider*: 1, 2, 4 and 8 are what a trace packet can state
+  // (`isTraceableHashSize`), and a mesh answering anything else makes a trace to a direct
+  // neighbour `unsupported` rather than a frame nothing on the path can follow.
+  virtual uint8_t floodPathHashSize() const { return kFloodPathHashSize; }
 
   // ------------------------------------------------------------------ the local door
 
@@ -285,6 +369,19 @@ class IMesh {
     How how = How::NotTold;
     uint8_t hops = 0;      // the hops the way back names; 0 is the empty path of a direct pair
     uint32_t clearMs = 0;  // how long the packet needs to clear those hops, by this mesh's figures
+    // **Which of the three ways home this telling named** (task p1.34-98). `Reversed` for every
+    // mesh that chooses none, which is what the default below is.
+    WayHome from = WayHome::Reversed;
+    // **A way home was known and is one byte a hop, so the way out reversed went instead** (D-33:
+    // a path narrower than two bytes is kept as evidence and used for nothing). Only ever true
+    // with `from == WayHome::Reversed`, and what the job's log says the reason by.
+    bool narrowHomeIgnored = false;
+    // **The path exactly as it went out**: the encoded `path_len` byte (6 bits of hop count, 2 of
+    // hop width) and its bytes, so that the caller can remember what this repeater was told
+    // without knowing how the mesh chose it - which is what the table of task p1.33-97 holds. A
+    // `pathLen` of 0 with `how == Told` is the empty path of a direct pair.
+    uint8_t pathLen = 0;
+    uint8_t path[kWayBackPathBytes] = {};
   };
 
   // **Tell this job's repeater the way back to this exit node** (task p1.21-71), so that the
@@ -292,7 +389,7 @@ class IMesh {
   // flooded at every repeater that can hear them.
   //
   // A repeater stores a way back only from a PATH packet the client sends it (`onPeerPathRecv`,
-  // `examples/simple_repeater/MyMesh.cpp` ~L766-782 at 81dbae59), and this firmware sent none
+  // `examples/simple_repeater/MyMesh.cpp` ~L766-782 at a2921870), and this firmware sent none
   // until now: so every reply to an exit node was a flood, and a trace - which goes out and back
   // along the hops it names - said nothing about the way a reply would take. On 22 November 2026
   // a trace of TwinOak Ebeltoft through Risskov read 7 to 12 dB on all six receptions and two
@@ -320,6 +417,93 @@ class IMesh {
   // exactly as it did, and the library says one sentence about it in the job's log.
   virtual WayBack tellTheWayBack() { return WayBack(); }
 
+  // ------------------------------------------------ the way home a flood proved (task p1.34-98)
+  //
+  // **The reply to a flooded request carries two paths.** Its payload names the hops the request
+  // went **out** by, which is what `describePath()` above answers and what `hasPath()` becomes
+  // true from. The packet itself arrives with the hops it came **home** by, in the order
+  // travelled - the order a repeater sends along - and it is **not** to be reversed. Stock
+  // MeshCore answers a flooded path return with `createPathReturn(..., pkt->path, pkt->path_len,
+  // ...)`, which is that second path (`src/Mesh.cpp` ~L174-178 at the pin); this library told the
+  // first one reversed and threw the second away, so the way out was proven by the flood and the
+  // way home was assumed to be the same hops backwards.
+  //
+  // These three are that second path. `wayHome()` says whether one is held and where it came
+  // from; `Reversed` is "nothing proved one", which is every mesh that overrides nothing.
+  // `describeWayHome()` is the hops as hex, in the order travelled - **zero** of them with
+  // `wayHome() != Reversed` is a reply heard with no hop between, which is a way home and not the
+  // absence of one. A mesh that keeps one makes `tellTheWayBack()` tell it instead of the way
+  // out reversed, and says so in `WayBack::from`.
+  virtual WayHome wayHome() const { return WayHome::Reversed; }
+  virtual int describeWayHome(char hops[][8], int max) const {
+    (void)hops;
+    (void)max;
+    return 0;
+  }
+
+  // **The way home a claim named** (`path.home`), set once before the job's first send, in the
+  // hop hashes the claim carries and at their own width. A mesh keeps it exactly as
+  // `beginJob`'s path is kept and tells it in place of the way out reversed; a flooded reply of
+  // the job itself replaces it, because that one is proved and this one is told. Called only
+  // where the claim carried the member, so the default needs to do nothing at all.
+  virtual void setClaimWayHome(const uint8_t* hashes, uint8_t hopCount, uint8_t hashSize) {
+    (void)hashes;
+    (void)hopCount;
+    (void)hashSize;
+  }
+
+  // ------------------------------------------- the relay this exit node hears (task p1.34-99)
+  //
+  // **An exit node that sends direct through a hop hears that hop send the packet on.** The hop's
+  // radio is the one this board is in earshot of, and a relayed copy of a direct packet is the
+  // same packet: `Packet::calculatePacketHash` is taken over the payload type and the payload
+  // (`src/Packet.cpp` ~L41-50 at the pin), and a hop changes neither - it takes its own hash off
+  // the front of the path and retransmits. So a frame carrying the hash of a packet this board
+  // has just sent **is** that packet, one hop further on.
+  //
+  // Job 83257 of 17 December 2026 is why this is here: twelve packets in three attempts for one
+  // answer, and that ten of the twelve had been relayed took MeshView's seven hours of the Kibaek
+  // exit node's own observer feed read by hand. The board had heard all of it with its own radio
+  // and said nothing.
+  //
+  // It is **evidence and nothing else**: nothing waits, is sent again or fails because a relay
+  // was or was not heard, no credential is marked by it and no routing reads it.
+
+  // Which of the two sends a mesh is asked about. **Two at most are held** - a way back and the
+  // send after it - because that is the pair one exchange of this library puts on the air: the
+  // way back goes first, inside the command's own slot, and the command follows it.
+  enum class AirSend : uint8_t { WayBack, Command };
+
+  // What the air heard of one send.
+  struct RelayHeard {
+    // **This mesh held that send's hash and watched for it**: the send went out direct through
+    // one hop or more and this mesh listens. False is *nothing to say* - a send that flooded, one
+    // to a pair of no hops, a slot nothing has been sent in, and **every mesh that does not
+    // listen at all**, which is what the default below is. A job whose mesh never says true
+    // reports no `air` at all, rather than an `air` of zeroes that would read as *nothing was
+    // relayed*.
+    bool listened = false;
+    // A frame carrying that packet's own hash came back. The **first** one: a packet two hops
+    // away is relayed twice and the figure is about the first hop.
+    bool heard = false;
+    // How long after the send it was heard, in milliseconds. The caller holds this against its
+    // own window - the wait for the send's answer, or `kWayBackRelayWindowMs` for a way back -
+    // because the window is the library's to choose and not the radio's.
+    uint32_t afterMs = 0;
+  };
+
+  // **Was this exit node's own packet heard again, from its first hop?** Cheap, const, never
+  // blocks, and read by nothing but the job's `air` and its log.
+  //
+  // The default says **nothing was watched**, which is what a mesh that overrides nothing is: a
+  // host's, and the repeater-v2 unit's Walter, whose link protocol has no word for a frame its
+  // RAK merely overheard. Such a mesh's jobs carry no `air`, exactly as every job of every exit
+  // node built before this task does.
+  virtual RelayHeard relayHeard(AirSend which) const {
+    (void)which;
+    return RelayHeard();
+  }
+
   // A login as ourselves (EXIT-NODES §7). With `password` empty or nullptr it is the ACL login,
   // which offers the repeater our own key and no secret at all; with one it is the guest or
   // admin login, and the plaintext that carried the password is wiped as soon as the packet is
@@ -332,7 +516,7 @@ class IMesh {
 
   // One CLI line as a TXT_MSG datagram of type CLI data, on the admin session. The mesh draws
   // the sender timestamp - the one the repeater judges replays by, which must be strictly above
-  // the last one it saw from this key (MyMesh::onPeerDataRecv at 81dbae59 answers an equal one
+  // the last one it saw from this key (MyMesh::onPeerDataRecv at a2921870 answers an equal one
   // with nothing and does not run the command) - from its unique-time series, puts it in the
   // packet and hands it back in `timestamp`; a retry calls again and gets a fresh one. The reply
   // is a TXT_MSG of the repeater's own and is awaited with awaitText(). `sensitive` is a line

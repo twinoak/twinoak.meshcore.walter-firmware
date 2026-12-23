@@ -992,7 +992,7 @@ agent: version 0.4.0+1a2b3c4, board walter, transport native
 repeater: 7f3a9c02e1b44d9a0f6c2b7d8e9a1c3f5d7b9e0a2c4e6f8a0b1c2d3e4f5a6b7c
   name "TwinOak Risskov", firmware 0.1.0, board rak4630-single, built on repeater-v1.17.1+d9296435, boot id 0x1a2b3c4d
 radio: 869.618 MHz, bw 62.5 kHz, sf 8, cr 8
-job types (13): status, telemetry, neighbours, config.read, config.apply, cli, trace, discover, advert.request, clock.sync, password.set, acl.set, reboot
+job types (14): status, telemetry, neighbours, config.read, config.apply, cli, trace, discover, advert.request, clock.sync, password.set, acl.set, reboot, route.flood
 local door: open: a job naming this radio is answered here; 2 job(s), 3 request(s), 1 answered with silence, 0 with no request to make
   from LOCAL_REQUEST: status, access list, neighbours, owner info (telemetry stays LPP_GET)
 intent: next check-in 3600 s, at most 37 transaction(s) and 4 claim(s) this wake (band normal)

@@ -27,6 +27,7 @@
 #include <agent/ConfigApply.h>
 #include <agent/ConfigRead.h>
 #include <agent/Credentials.h>
+#include <agent/FloodScope.h>
 #include <agent/ReplyCodec.h>
 
 namespace mm {
@@ -36,12 +37,16 @@ namespace mm {
 enum class Outcome : uint8_t { Ok, Failed, Unreachable, Unauthorized, Unsupported, Timeout };
 const char* outcomeName(Outcome o);
 
-// The thirteen types this firmware has a handler for - every type of API §3 - in the order
+// The fourteen types this firmware has a handler for - every type of API §3 - in the order
 // JobTypes.All lists them: the four reads of task 03, the three of task 04 that carry a password
-// (discover, acl.set, config.read), and since task 05 the six that change a repeater
-// (config.apply, cli, advert.request, clock.sync, password.set, reboot). The heartbeat sends
-// exactly this list, and routing sends nothing else (task p3-53).
-constexpr int kJobTypeCount = 13;
+// (discover, acl.set, config.read), since task 05 the six that change a repeater
+// (config.apply, cli, advert.request, clock.sync, password.set, reboot), and since task p1.29-86
+// `route.flood` - **one** flooded login and nothing else on the air, which is what a route survey
+// asks for and which no other type does (meshmaster.dk's task p4.58-282). The heartbeat sends
+// exactly this list, and routing sends nothing else (task p3-53): the server asks for a
+// `route.flood` only from an exit node that lists it, so a board on an older release is never
+// asked to do something it would do differently.
+constexpr int kJobTypeCount = 14;
 extern const char* const kJobTypes[kJobTypeCount];
 bool isKnownJobType(const char* type);
 
@@ -98,6 +103,44 @@ struct ClaimedJob {
   // one a password.set sets: a fixed buffer, wiped when the job ends.
   JobCredential credential;
 
+  // **A region load may be open on this repeater** (task p1.33-96; meshmaster.dk's task
+  // p4.64-294), beside the credential on the wire: `true` or absent, never `false`. It is the
+  // server saying so - the repeater carries its mark, or somebody ticked *Close a region load
+  // first* on the console form - and what it asks for is the line that ends a load before this
+  // job's **first console line**, after its login where it has one. On a job that sends no console
+  // line it is ignored, which here is nothing to do: such a job reaches `cliLine` never.
+  bool closeRegionLoad = false;
+
+  // **This job logs in to nobody** (task p1.33-97; meshmaster.dk's task p4.64-296): the claim's
+  // `login`, whose one value is `none` - *send the request or the line and nothing before it*.
+  // A value this firmware does not know is read as **absent**, which is what every claim said
+  // before the member existed and what every claim says to an exit node whose heartbeat does not
+  // carry `accessList`.
+  //
+  // The repeater answers a request from any key its access list holds with no login at all and
+  // runs a console line for a key at admin with none (`handleRequest` and `onPeerDataRecv`,
+  // examples/simple_repeater/MyMesh.cpp at a2921870), so the word costs nothing to obey - but
+  // only where the level beside it meets what the type needs, which is `entryMeetsTheNeed` below.
+  bool loginNone = false;
+
+  // **The repeater's firmware level, as the server knows it** (task p1.36-103; meshmaster.dk's
+  // task p4.66-301): `firmwareLevel`, beside the credential, a number or absent. It is
+  // MeshCore's `FIRMWARE_VER_LEVEL` as the repeater's **last answered login** carried it, kept
+  // with the pair on the server and handed back in the claim.
+  //
+  // A job that makes no login never sees a login reply, so until this task it never learned the
+  // level and its console lines went bare - unprotected on exactly the paths a `none` job is
+  // marked for. Such a job now takes the claim's level **for what a login would have told it**,
+  // which is what `cliLineTakesPrefix` and `kCliPrefixVerLevel` are then weighed against
+  // (agent/CliReplies.h). A job that **logs in** takes its own login's answer whatever the claim
+  // says: that answer is the level of the firmware now, where the claim's is the level of the
+  // firmware at the last login the server saw answered.
+  //
+  // Absent is what every claim said before the member existed, and reads as *nothing is known*:
+  // a job that makes no login then sends its lines bare, as before.
+  bool hasFirmwareLevel = false;
+  uint8_t firmwareLevel = 0;
+
   // `credential.candidate` (task p4-55): `new` or `old` when the material is one of the two
   // candidates of an unverified credential. The job then logs in afresh whatever the cache
   // holds, because the server reads its outcome as the verdict on exactly this material. A
@@ -106,8 +149,8 @@ struct ClaimedJob {
 
   // The payload, for the types whose payload says something: a config.read's `keys` (none
   // means the default list), an acl.set's `publicKey` and `level`, a config.apply's plan, a
-  // cli's `command`, an advert.request's `flood`, a status's `version` and a password.set's
-  // `field`.
+  // cli's `command`, an advert.request's `flood`, a status's `version`, a password.set's
+  // `field` and a route.flood's `scope`.
   bool hasConfigKeys = false;
   int configKeyCount = 0;
   char configKeys[kMaxConfigKeys][kMaxConfigKeyLen + 1] = {};
@@ -133,11 +176,33 @@ struct ClaimedJob {
   bool statusVersion = true;
   PasswordField passwordField = PasswordField::None;
 
+  // RouteFloodPayload.Scope (task p1.29-86): the region **this one flood** goes out in, or
+  // nothing at all for the exit node's own scope as it is set. A region's name as
+  // `flood.scope` may carry one; `*` is never one here, and neither is a name no region has -
+  // both arrive as a name all the same and both are `unsupported` at the mesh
+  // (IMesh::scopeTheNextFloodAs), with nothing sent, rather than quietly read as *absent* and
+  // flooded in this board's own scope. The name is kept as the claim wrote it.
+  bool hasFloodScope = false;
+  char floodScope[kFloodScopeNameCap + 1] = {0};
+
   // What reachability knows for this (agent, repeater): the hops to set as the contact's
   // out-path before sending. Absent while nothing has been learned, and then the mesh floods.
   bool hasPath = false;
   int pathCount = 0;
   char pathHops[kMaxClaimPathHops][kMaxHopHexLen + 1] = {};
+
+  // **`path.home`: the way back this claim names** (task p1.34-98; meshmaster.dk's task
+  // p4.65-297). `pathHops` above is the way **out**; this is the way **home**, in the order
+  // travelled - the order a repeater sends along - and it is **not** to be reversed. Where a claim
+  // carries it, it is what the repeater is told the way back is; where it does not, the way out
+  // reversed, as before this task. An **empty** list is a way home of no hops at all and is not
+  // the absence of one, which is why `hasPathHome` is a member of its own.
+  //
+  // This server writes it in no claim yet (that task's deliverable 5 is a test that it does not),
+  // so every claim on the air today reads exactly as it read before this task.
+  bool hasPathHome = false;
+  int pathHomeCount = 0;
+  char pathHomeHops[kMaxClaimPathHops][kMaxHopHexLen + 1] = {};
 
   char idempotencyKey[kMaxIdempotencyKeyLen + 1] = {0};
 
@@ -207,6 +272,51 @@ bool servedWholeAtGuest(const char* type);
 // Every other class and every other type is judged as before, with `writeLoginBelowClassResult`.
 bool guestIsEnough(const char* type, CredentialClass credentialClass, uint8_t grantedRole);
 
+// ------------------------------------------------- a job on the access list (task p1.33-97)
+
+// **The level a job of this type needs on the repeater's own access list** (MeshCore: read-only
+// 1, read-write 2, admin 3), or **0** for a type that is never sent without a login. The same
+// table as `AccessListJobs.LevelNeeded` on the server (meshmaster.dk's task p4.64-296), read off
+// `MyMesh` at the pin rather than off a list of names:
+//
+//   `status`, `telemetry`, `neighbours`     **any entry**: `handleRequest` answers these three to
+//                                           any key the access list holds and checks no level for
+//                                           them, so read-only - the lowest an entry can be
+//                                           granted at - is the whole bar
+//   `config.read`, `config.apply`, `cli`,   **admin**: every one of them is a console line, and
+//   `advert.request`, `reboot`,             `onPeerDataRecv` drops a text message from anybody
+//   `clock.sync`, `acl.set`                 below admin without a word
+//   everything else                         **0**: a `discover` and a `route.flood` **are** a
+//                                           login, a `password.set` changes what the login is
+//                                           made with, a `trace` never had one - and a type this
+//                                           firmware does not know is 0 too
+//
+// **`clock.sync` and `acl.set` joined the second row in task p1.36-102** (meshmaster.dk's task
+// p4.66-301). A `clock.sync` is the console line `time <secs>` and nothing else: task p1.33-97
+// held it back because the repeater's clock used to be read off a login reply, and a job that
+// makes none now reads it off its **first console reply** instead (`JobRunner`'s
+// `noteRepeaterClock`), so the login it was kept for buys nothing. An `acl.set` is `setperm`, a
+// console line too - but only the one form of it that takes **this exit node's own key off** may
+// be run with no login, which is the level clause `entryMeetsTheNeed` adds below. `password.set`
+// changes the very secret a login is made with and stays where it was.
+uint8_t levelNeededOnTheEntry(const char* type);
+
+// **Whether this claim may be run with no login at all**: it says `login: none` and the level it
+// carries - the claim's `credential.acl`, which is the level the repeater's access list grants
+// this exit node's own key - meets what the type needs. False for a claim that said nothing, for
+// a type that is never sent without a login, for a claim that carries no level, and for a level
+// below the need; the last of those ends the job `unauthorized` with nothing sent, because the
+// server said a word this pair cannot keep.
+//
+// **And for an `acl.set` that is not the removal of this exit node's own key** (task p1.36-102).
+// `setperm` is a console line and the type needs admin for one, but only one form of it may be
+// sent with no login: `setperm <our own key> 0`, which the server claims `none` for a revoke.
+// Any other key is somebody else's grant or revoke, and our own key at any level **but** 0 is the
+// one line that cannot be asked twice (task p1.10-48) - both log in as they always did, whatever
+// a claim says. `ownKeyHex` is this board's own public key; a caller that passes none cannot
+// judge that clause and every `acl.set` is refused the word, which is where it was.
+bool entryMeetsTheNeed(const ClaimedJob& job, const char* ownKeyHex = nullptr);
+
 // Whether the lease this job was claimed under has run out (task 06). A claim's jobs are run one
 // at a time and a job is minutes of airtime, so a server that went away under a claim - or a
 // board that spent an hour on the one before - can reach a job the server has long since given
@@ -255,6 +365,28 @@ size_t writeClaimRequest(int max, char* out, size_t cap, int transactionsLeft = 
 // them.
 bool resultReplySaysJobsWaiting(const char* json, size_t len);
 
+// **Whether this status is the server's verdict on the body that was posted** (task p1.22-72):
+// the server answered, and its answer is about *this result* - the same bytes posted again at
+// every wake for ever would be refused again. A result refused this way is dropped rather than
+// kept (`JobRunner::flushResults`), which is what keeps the one result the server will not take
+// from holding every result behind it; 24 November 2026 cost a repeater three hours of readings
+// that way.
+//
+// The list, which is API §3's door as it answers a result: **400** (the envelope or the type's
+// own contract), **404** (no such job, or this exit node never attempted it), **409** (the
+// `clientId` belongs to another job), **410**, **413** (larger than the server will read) and
+// **422**. And the ones that are **not**, each for the same reason - they say something about the
+// caller, the clock or the server and nothing about the body: **401** (the token), **403** (an
+// exit node its owner paused, which is answered again the moment the owner unpauses), **408**,
+// **429** and every **5xx**. A status no server of ours has sent is not a verdict either: keeping
+// a result is what this firmware has always done and dropping one cannot be undone.
+//
+// It is **not** `actionFor`'s `ServerAction::Discard` (agent/ServerPolicy.h), which is the same
+// list **and 403**: that question is "retry this call now, or back off?", and a paused exit node
+// should do neither. This one is "is this body finished?", and a pause is not an answer about a
+// body. test_envelopes holds the two sets against each other so neither moves alone.
+bool resultIsTheServersVerdict(int httpStatus);
+
 // Reads the claim's answer. At most `max` jobs are kept - the server sends at most what was
 // asked for, and a reply that says otherwise is not a reason to overrun a buffer. `count` is how
 // many were read; `serverTime` is the claim's own clock. On refusal, `err` says why.
@@ -268,6 +400,25 @@ bool parseClaimResponse(char* json, size_t len, ClaimedJob* jobs, int max, int& 
 
 // The bound API §3 puts on a result's free text.
 constexpr size_t kMaxJobLogChars = 4000;
+
+// **What a job heard of its own packets** (task p1.34-99; meshmaster.dk's task p4.65-297's
+// `JobAir`). An exit node that sends direct through a hop hears that hop relay the packet on,
+// because the hop's own radio is the one it is in earshot of - and until now it said nothing
+// about it. Job 83257 of 17 December 2026 sent twelve packets in three attempts for one answer,
+// and that ten of the twelve had been relayed took MeshView read by hand.
+//
+// It is **evidence and nothing else**: nothing waits, is sent again or fails because a relay was
+// or was not heard. Absent from a job that sent nothing through a hop, and from every job of a
+// mesh that does not listen (`IMesh::relayHeard`), which is what `has()` below answers.
+struct JobAir {
+  int sent = 0;        // packets sent direct through one hop or more, the ways back included
+  int relayHeard = 0;  // those whose first hop was then heard sending them on, inside the window
+  int asked = 0;       // those of `sent` that expect an answer - a way back expects none
+  int answered = 0;    // the answers that came
+
+  // Nothing was sent through a hop, so there is nothing to say and the member is left out.
+  bool has() const { return sent > 0; }
+};
 
 struct JobReport {
   const char* clientId = "";
@@ -327,12 +478,99 @@ struct JobReport {
   bool hasClock = false;
   uint32_t repeaterClockS = 0;
   uint32_t agentClockS = 0;
+
+  // **What the line that ends a region load came to** (task p1.33-96; meshmaster.dk's task
+  // p4.64-294), last of all as `JobResultReport`'s own parameter order has it. Written whenever
+  // that line was sent, **except** by an apply whose own load ended `OK - loaded` at the first
+  // try, and absent from every other result and from every result of an exit node built before
+  // this. agent/ConfigApply.h is the contract and the reading of the firmware.
+  RegionLoadReport regionLoad;
+
+  // **What this job did about logging in, when the claim told it to do nothing** (task p1.33-97;
+  // meshmaster.dk's task p4.64-296), last of all as `JobResultReport`'s own parameter order has
+  // it - after `regionLoad`. One of the two static strings below, or nullptr to leave the field
+  // out, which is every job that logged in as before and every result of an exit node built
+  // before this.
+  const char* login = nullptr;
+
+  // **Which way back this job told the repeater to send its replies along** (task p1.34-99;
+  // meshmaster.dk's task p4.65-297), last of all as `JobResultReport`'s own parameter order has
+  // it - after `login`, with `air` after these two. `pathUsed` above is the way **out**; this is
+  // the way **home**, in the order travelled homewards, and nothing that reads it reverses it. An
+  // empty list with `hasPathHome` true is *direct*, a way home of no hops at all.
+  //
+  // The two go **together or not at all**, which is what the one flag is for: a `pathHome` with no
+  // `pathHomeFrom` is a result the server refuses. `pathHomeFrom` is `wayHomeName()`'s word for
+  // where the hops came from - `reversed`, `flood` or `claim` - and where a job told more than one
+  // way back, both are the **last** one it told.
+  //
+  // **Absent** from a job that told no way back: every job whose sends all flooded, every job of a
+  // mesh that tells none, and every result of an exit node built before task p1.21-71.
+  bool hasPathHome = false;
+  const char* const* pathHome = nullptr;
+  int pathHomeCount = 0;
+  const char* pathHomeFrom = nullptr;
+
+  // **What this job heard its first hop do with its own packets** (task p1.34-99). Written
+  // whenever something went out direct through a hop and this mesh listens for the relay; absent
+  // otherwise, which is `JobAir::has()`.
+  JobAir air;
+
+  // **The level this job's own answered login carried** (task p1.37-104; meshmaster.dk's task
+  // p4.66-301), last of all as `JobResultReport`'s own parameter order has it - after `air`.
+  // MeshCore's `FIRMWARE_VER_LEVEL`, the ninth byte of a login reply, which this firmware has read
+  // since meshmaster.dk's task p4.30-181 and until now kept to itself.
+  //
+  // The server keeps it with the pair and hands it back in a claim's `firmwareLevel`, so that a
+  // job which makes **no** login can still send its console lines with the prefix the repeater
+  // reflects (task p1.36-103). Nothing had ever put one there: a claim can only say what a result
+  // once said.
+  //
+  // **Absent** from a job that made no login of its own - a `none` job, a job on a session an
+  // earlier job opened - from a login nobody answered, and from an answer that carried no level at
+  // all, which is the legacy repeater's two letters `OK` and nothing else: a reply is zero-padded
+  // to the cipher block, so a reply of the nine bytes less the last one is read as a level of 0 and
+  // not as no level (`parseLoginReply`). A `none` job's **claim** may have told
+  // this job the level (`JobRunner::Context::firmwareLevel` is filled from it); that is the
+  // server's own reading handed back and is not written out again. It rides in the same place
+  // `repeaterClockS` does - the reading of a login's answer - and is not held to it: a reply may
+  // carry one and not the other.
+  bool hasFirmwareLevel = false;
+  uint8_t firmwareLevel = 0;
 };
+
+// The two words `JobReport::login` may carry, and the one a claim's `login` may (the server's
+// `JobLogins`). Static strings, so a report can carry one without a buffer of its own.
+extern const char kJobLoginNone[];  // no login was made at all: the first packet went out
+// **What an older agent sends** (task p1.36-102). Until that task a packet of a `none` job that
+// went unanswered earned one blank login to learn why, and the word said so. On a path that
+// answers one exchange in seven that login was another packet to be lost, and a login that is not
+// answered says nothing, so it is not made any more and this firmware never writes this word. It
+// stays because the server still reads it from an agent built before the task, and because the
+// waiting fixture `JobResultReportLoginAfterSilence.json` is its bytes.
+extern const char kJobLoginAfterSilence[];
 
 // The two words `JobReport::failedAt` may carry (the server's `JobFailedAt`). Static strings, so
 // a report can carry one without a buffer of its own.
 extern const char kFailedAtLogin[];    // no login was answered: silence to the password, or a refusal
 extern const char kFailedAtRequest[];  // a login was answered and the request after it was not
+
+// **The longest envelope this writes before the result's `data`** (task p1.32-93), which is what
+// lets a caller keep the data *inside* `out` - JobRunner::Scratch does, in its tail, and a V3 has
+// 8 192 bytes back for it. The sum, over the bounds the runner's own report is made of:
+//
+//   `{"clientId":"..."`           a client id is `<job id>-<24 hex>` in a 48-byte buffer:  49 + 13
+//   `,"outcome":"..."`            the longest of the five outcome words:                   11 + 14
+//   `,"startedAt":"...."`         `formatUtc` into a 24-byte buffer:                       23 + 15
+//   `,"finishedAt":"...."`        the same:                                                23 + 16
+//   `,"pathUsed":[...]`           kMaxClaimPathHops hops, each a 7-character hex in quotes: 80 + 13
+//   `,"hops":n,"rttMs":n`         two integers:                                             22 + 17
+//   `,"transactions":n`           one more:                                                 11 + 17
+//   `,"data":`                                                                                   8
+//
+// which is 332, and 512 is that with room left over. `writeJobResult` refuses whole, rather than
+// reading bytes it has written over, if a caller's envelope ever runs past the data all the same.
+constexpr size_t kJobResultPrefixCap = 512;
 
 size_t writeJobResult(const JobReport& r, char* out, size_t cap);
 

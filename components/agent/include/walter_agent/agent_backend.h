@@ -134,6 +134,16 @@ static_assert(kStateHexBytes <= interfaces::kKeyValueMax, "the loop's state has 
 // rounds a block of this size up to a multiple of 1 024 (TLSF's `mapping_search`, 16
 // subdivisions of a power of two): anything from 18 433 to 19 456 takes the same block, so the
 // largest of them is the one to ask for.
+//
+// **It is 1 112 bytes over at agent-core 0.7.19** (the sync pile's task 03), not 88:
+// `ResultBuffer::kCapacityBytes` went from 12 288 to 11 264 at the library's `v0.7.16` - its
+// `kBodyCap` grew by the kilobyte a job's log grew by and the arena followed it down - so the
+// largest image is 18 344. By this comment's own rule the ask would be **18 432**, the top of the
+// bucket below, and the board would have a kilobyte more of the internal heap. It is left at
+// 19 456 here on purpose: a kept image a board already holds was written by a firmware whose
+// result buffer was 12 288 bytes and may be larger than 18 432, and an image that does not fit
+// the scratch is refused whole at the boot that reads it. The kilobyte is named in the report
+// and in `tasks/phase-16/FOLLOWUPS.md`, where the rest of the DRAM the PSRAM wants is counted.
 constexpr std::size_t kKeptScratchBytes = 19456;
 
 // The largest image the library can write, **as the library says it itself**: the header, the
@@ -147,7 +157,7 @@ constexpr std::size_t kKeptScratchBytes = 19456;
 // what it kept. The library made it a constant so that it moves when the library moves; this
 // reads that constant, and the assert below is what a copy that grows it again stops at.
 constexpr std::size_t kLargestKeptImage = mm::kMaxKeptImageLen;
-static_assert(kLargestKeptImage == 19368, "agent-core's kept image changed size: see above");
+static_assert(kLargestKeptImage == 18344, "agent-core's kept image changed size: see above");
 static_assert(kKeptScratchBytes >= kLargestKeptImage,
               "the scratch must hold the largest image the loop can write, or a sleep drops "
               "adverts a bigger one would have kept");

@@ -16,7 +16,7 @@
 // So a scenario's `server.queue(job)` is a claim answered over the wire with that job's bytes,
 // its `failWith(Unauthorized, 1)` a real 401 the uplink reads into the Call record, and
 // `server.results()` what reached the server as the body of `POST /agent/v1/jobs/{id}/result` -
-// the same assertions, now through the framing. The 91 cases of test_loop.cpp are compiled a
+// the same assertions, now through the framing. The 127 cases of test_loop.cpp are compiled a
 // second time against this directory (host_test/CMakeLists.txt, `agent_core_loop_uplink_tests`),
 // unchanged: the loop does not know which uplink it has.
 //
@@ -27,15 +27,32 @@
 // call on the clock is the original's `callMs` (spent by the fake socket's connect, tied to the
 // platform's clock), and the Call record is now ModemUplink's own.
 //
-// **One call of the seam has no road here**, and it is the one exception to the line above:
-// `postUpdateResult` (upstream's task p1.15-61, `POST /agent/v1/updates/{id}/result`). The
-// library gives it a body of its own so that a consumer which cannot be updated from the server
-// implements nothing and is never asked, and this firmware is such a consumer - an update is
-// never asked of a Walter, it is asked of an exit node running the exit-node firmware's own
-// product, so `agent::ModemUplink` takes the library's default and nothing of this repository
-// hands the loop an `mm::IUpdateProvider`. The suite's own update cases do hand it one, so this
-// shim answers that one call itself, with the original's own `Call` record (`updateCall_`
-// below), rather than putting a request the firmware never makes on the wire.
+// **Five calls of the seam have no road here**, and they are the one exception to the line above.
+// Each is a call the library gives a body of its own so that a consumer which does not want that
+// feature implements nothing and is never asked, and this firmware is such a consumer for all
+// five: `agent::ModemUplink` takes the library's default, nothing of this repository hands the
+// loop the provider the call belongs to, and no request of that shape is ever made by a Walter.
+// The suite's own cases do hand the loop those providers, so this shim answers the five itself,
+// with a `Call` record of its own (`ownCall_` below) filled exactly as the original's `begin()`
+// fills one, rather than putting a request the firmware never makes on the wire.
+//
+//   `postUpdateResult`     POST /agent/v1/updates/{id}/result        upstream's task p1.15-61.
+//                          An update is never asked of a Walter: it is asked of an exit node
+//                          running the exit-node firmware's own product.
+//   `postSettingsReport`   POST /agent/v1/settings/report            upstream's task p1.25-77,
+//   `postSettingsResult`   POST /agent/v1/settings/{id}/result       the library's v0.7.9. A
+//                          Walter's settings are its console's and its store's; it gives the
+//                          loop no `mm::ISettingsProvider`, writes no `settings` member in its
+//                          heartbeat, and the server never asks an exit node that writes none.
+//   `postConsoleResult`    POST /agent/v1/console/{id}/result        upstream's task p1.31-88,
+//   `postConsoleLog`       POST /agent/v1/console/log                and p1.31-89, the library's
+//                          v0.7.15. A Walter's console is not an exit node's and its log is not
+//                          in a `mm::LogRing`; it gives the loop no `mm::IConsoleProvider` and no
+//                          `mm::ILogFollower`, writes no `console` member, and is never asked.
+//
+// Which of the loop's cases are therefore **not** run on this road is in host_test/CMakeLists.txt
+// (`UPLINK_SHIM_SKIP_CASES`), one line each with the reason: a case that asserts on what went
+// over this firmware's HTTP cannot assert on a call this firmware does not make.
 #pragma once
 
 #include <gtest/gtest.h>
@@ -94,8 +111,11 @@ class WallOverPlatform final : public interfaces::WallClock {
 
 class FakeUplink : public mm::IUplink {
  public:
-  // What the server answered, where it was not 200 (the original's six).
-  enum class Fault : uint8_t { None, Unreachable, Unauthorized, RateLimited, ServerError, Discard, NotFound };
+  // What the server answered, where it was not 200 (the original's eight). `BadRequest` (400) and
+  // `Conflict` (409) are the two the library's v0.7.8 and v0.7.15 added: the 400 of 24 November
+  // 2026, a result meshmaster.dk turned away for what it said (upstream's task p1.22-72), and the
+  // 409 of a log post made when nobody is following any more (its p1.31-89).
+  enum class Fault : uint8_t { None, Unreachable, Unauthorized, RateLimited, ServerError, Discard, NotFound, BadRequest, Conflict };
 
   explicit FakeUplink(FakePlatform& platform)
       : platform_(platform),
@@ -185,6 +205,115 @@ class FakeUplink : public mm::IUplink {
     heartbeatReplyJson_ = json;
   }
 
+  // ------------------------------------------------------- the settings (upstream's p1.25-77)
+
+  // A reply that carries the `settings` member: *post me a report*, an ask, or both. `ask` is the
+  // `set` array as JSON, empty for no ask. The original's knob, copied line for line - the bytes
+  // go out over the wire here, which is the only difference.
+  void answerSettings(bool wantsReport, long long askId, const std::string& set,
+                      bool jobsWaiting = false) {
+    char iso[32];
+    mm::formatUtc(serverEpoch_ != 0 ? serverEpoch_ : platform_.clock().now(), iso, sizeof iso);
+    std::string json = "{\"serverTime\":\"";
+    json += iso;
+    json += "\",\"budget\":{\"maxTransactionsPerMinute\":60,\"minGapSeconds\":1},\"pollIntervalS\":30,";
+    json += std::string("\"jobsWaiting\":") + (jobsWaiting ? "true" : "false");
+    json += std::string(",\"settings\":{\"report\":") + (wantsReport ? "true" : "false");
+    if (!set.empty()) {
+      char ask[64];
+      std::snprintf(ask, sizeof ask, ",\"ask\":{\"id\":%lld,\"set\":", askId);
+      json += ask;
+      json += set;
+      json += "}";
+    }
+    json += "}}";
+    heartbeatReplyJson_ = json;
+  }
+
+  // The next `calls` posts of a settings report answer this instead of 200 (the original's knob).
+  // `Fault::BadRequest` is the 400 the server answers a report it will not store, which is an
+  // answer and not a failure.
+  void failSettingsReports(Fault fault, int calls) {
+    settingsReportFault_ = fault;
+    settingsReportFaultCalls_ = calls;
+  }
+
+  // The same for the result of an ask. `Fault::NotFound` is the one 404.
+  void failSettingsResults(Fault fault, int calls) {
+    settingsResultFault_ = fault;
+    settingsResultFaultCalls_ = calls;
+  }
+
+  // -------------------------------------------------------- the console (upstream's p1.31-88)
+
+  // A reply that carries the `console` member. An empty `command` is the member with no ask in
+  // it. The original's knob.
+  void answerConsole(long long askId, const std::string& command, bool jobsWaiting = false) {
+    char iso[32];
+    mm::formatUtc(serverEpoch_ != 0 ? serverEpoch_ : platform_.clock().now(), iso, sizeof iso);
+    std::string json = "{\"serverTime\":\"";
+    json += iso;
+    json += "\",\"budget\":{\"maxTransactionsPerMinute\":60,\"minGapSeconds\":1},\"pollIntervalS\":30,";
+    json += std::string("\"jobsWaiting\":") + (jobsWaiting ? "true" : "false");
+    json += ",\"console\":{";
+    if (!command.empty()) {
+      char ask[96];
+      std::snprintf(ask, sizeof ask, "\"ask\":{\"id\":%lld,\"command\":\"%s\"}", askId, command.c_str());
+      json += ask;
+    }
+    json += "}}";
+    heartbeatReplyJson_ = json;
+  }
+
+  // Any `console` member at all, as bytes: what a member of a shape this agent cannot read is
+  // held with. The original's knob.
+  void answerConsoleRaw(const std::string& member, bool jobsWaiting = false) {
+    char iso[32];
+    mm::formatUtc(serverEpoch_ != 0 ? serverEpoch_ : platform_.clock().now(), iso, sizeof iso);
+    std::string json = "{\"serverTime\":\"";
+    json += iso;
+    json += "\",\"budget\":{\"maxTransactionsPerMinute\":60,\"minGapSeconds\":1},\"pollIntervalS\":30,";
+    json += std::string("\"jobsWaiting\":") + (jobsWaiting ? "true" : "false");
+    json += ",\"console\":";
+    json += member;
+    json += "}";
+    heartbeatReplyJson_ = json;
+  }
+
+  // The next `calls` posts of a console result answer this instead of 200 (the original's knob).
+  void failConsoleResults(Fault fault, int calls) {
+    consoleResultFault_ = fault;
+    consoleResultFaultCalls_ = calls;
+  }
+
+  // ------------------------------------------------------------ the log (upstream's p1.31-89)
+
+  // A reply whose `console` member says someone is following the log, with or without an ask in
+  // it. `pollIntervalS` is the 15 the server turns to while a person watches. The original's knob.
+  void answerConsoleFollow(bool follow, bool jobsWaiting = false, long long askId = 0,
+                           const std::string& command = "") {
+    char iso[32];
+    mm::formatUtc(serverEpoch_ != 0 ? serverEpoch_ : platform_.clock().now(), iso, sizeof iso);
+    std::string json = "{\"serverTime\":\"";
+    json += iso;
+    json += "\",\"budget\":{\"maxTransactionsPerMinute\":60,\"minGapSeconds\":1},";
+    json += follow ? "\"pollIntervalS\":15," : "\"pollIntervalS\":30,";
+    json += std::string("\"jobsWaiting\":") + (jobsWaiting ? "true" : "false") + ",\"console\":{";
+    if (!command.empty()) {
+      char ask[96];
+      std::snprintf(ask, sizeof ask, "\"ask\":{\"id\":%lld,\"command\":\"%s\"},", askId, command.c_str());
+      json += ask;
+    }
+    json += follow ? "\"follow\":true}}" : "\"follow\":false}}";
+    heartbeatReplyJson_ = json;
+  }
+
+  // The next `calls` posts of a log answer this instead of 200 (the original's knob).
+  void failConsoleLogs(Fault fault, int calls) {
+    consoleLogFault_ = fault;
+    consoleLogFaultCalls_ = calls;
+  }
+
   // ------------------------------------------------------------------ the faults, on cue
 
   void failWith(Fault fault, int calls) {
@@ -206,6 +335,12 @@ class FakeUplink : public mm::IUplink {
     resultFault_ = fault;
     resultFaultCalls_ = calls;
   }
+  // One fault for each of the next result posts **in turn**, and `Fault::None` for a post that is
+  // taken (the original's knob, upstream's task p1.22-72): a flush whose oldest result is refused,
+  // whose second is not reached and whose third would be taken needs three different answers from
+  // three calls, which one fault and a count cannot give. Consumed from the front and taking
+  // precedence over `failResults` while anything is left in it.
+  void failResultsInTurn(std::vector<Fault> faults) { resultFaultTurns_ = std::move(faults); }
   // The next `calls` **claims** answer this, whatever the other calls do: a claim the server
   // **refused** - a 4xx, a 5xx, a 429 - which is the server having spoken and which a wake does
   // not ask again (upstream's task p1.20-70). The original's knob.
@@ -262,6 +397,15 @@ class FakeUplink : public mm::IUplink {
   // Every result of an update this fake was handed, whatever it answered (the original's record,
   // upstream's task p1.15-61).
   const std::vector<std::pair<long long, std::string>>& updateResults() const { return updateResults_; }
+  // Every settings report, and every result of an ask, this fake was handed - whatever it
+  // answered (the original's records, upstream's task p1.25-77). The bytes, because the bytes are
+  // the contract.
+  const std::vector<std::string>& settingsReports() const { return settingsReports_; }
+  const std::vector<std::pair<long long, std::string>>& settingsResults() const { return settingsResults_; }
+  // Every console result this fake was handed, whatever it answered (upstream's task p1.31-88).
+  const std::vector<std::pair<long long, std::string>>& consoleResults() const { return consoleResults_; }
+  // Every log post this fake was handed, whatever it answered (upstream's task p1.31-89).
+  const std::vector<std::string>& consoleLogs() const { return consoleLogs_; }
   // Every batch id this fake has been handed, whether its answer reached the board or not: a
   // post under an id that is in here is answered *had it already*, as the server answers one.
   const std::set<std::string>& seenBatches() const { return seenBatches_; }
@@ -359,12 +503,15 @@ class FakeUplink : public mm::IUplink {
     return ok;
   }
 
-  bool postJobResult(long long jobId, const char* body, size_t len, bool& jobsWaiting) override {
+  bool postJobResult(long long jobId, const char* body, size_t len, bool& jobsWaiting,
+                     int& refusedWith) override {
     // Recorded when the server took it (answer()), as the original did only on a 200.
     // `jobsWaiting` comes out of the answer's own bytes, read by the uplink with the library's
-    // reader: nothing of it is decided here (upstream's task p1.20-69).
+    // reader: nothing of it is decided here (upstream's task p1.20-69). `refusedWith` is the
+    // same - the **firmware** decides it, off the status that came back and the library's own
+    // list (upstream's task p1.22-72), which is the half of it this road exists to test.
     begin("result");
-    return uplink_.postJobResult(jobId, body, len, jobsWaiting);
+    return uplink_.postJobResult(jobId, body, len, jobsWaiting, refusedWith);
   }
 
   bool extendLease(long long jobId, int seconds, uint32_t& leaseUntil) override {
@@ -387,61 +534,105 @@ class FakeUplink : public mm::IUplink {
   // first and this does the second.
   bool postUpdateResult(long long updateId, const char* body, size_t len, bool& notFound) override {
     updateResults_.emplace_back(updateId, std::string(body, len));
-    notFound = false;
-    const bool taken = begin("update-result");
-    updateCall_ = Call();
-    updateCall_.atMillis = platform_.millis();
-    updateCall_.atEpoch = platform_.clock().now();
-    updateCall_.via = "the shim's own answer";
-    updateCall_.rateLimitRemaining = 119;
+    const int status = answerWithNoWire(begin("update-result"));
+    notFound = status == 404;
+    return status == 200;
+  }
+
+  // The settings' two and the console's two (the header's list): the same road as the update's
+  // result - no request, the shim's own Call record - and each flag set off the status the answer
+  // carried, which is how the original sets them.
+  bool postSettingsReport(const char* body, size_t len, bool& refused) override {
+    settingsReports_.emplace_back(body, len);
+    const int status = answerWithNoWire(begin("settings-report"));
+    refused = status == 400;
+    return status == 200;
+  }
+
+  bool postSettingsResult(long long askId, const char* body, size_t len, bool& notFound) override {
+    settingsResults_.emplace_back(askId, std::string(body, len));
+    const int status = answerWithNoWire(begin("settings-result"));
+    notFound = status == 404;
+    return status == 200;
+  }
+
+  bool postConsoleResult(long long askId, const char* body, size_t len, bool& notFound,
+                         bool& refused) override {
+    consoleResults_.emplace_back(askId, std::string(body, len));
+    const int status = answerWithNoWire(begin("console-result"));
+    notFound = status == 404;
+    refused = status == 400;
+    return status == 200;
+  }
+
+  bool postConsoleLog(const char* body, size_t len, bool& notFollowing, bool& refused) override {
+    consoleLogs_.emplace_back(body, len);
+    const int status = answerWithNoWire(begin("console-log"));
+    notFollowing = status == 409;
+    refused = status == 400;
+    return status == 200;
+  }
+
+  bool hasConfig() const override { return uplink_.hasConfig(); }
+  const mm::AgentConfig& config() const override { return uplink_.config(); }
+  const Outcome& last() const override { return uplink_.last(); }
+  // The modem's, for every call that went over the wire; the shim's own for the five that did not.
+  const Call& lastCall() const override { return ownsLastCall_ ? ownCall_ : uplink_.lastCall(); }
+  const mm::RateLimiter& limiter() const override { return uplink_.limiter(); }
+
+ private:
+  // **A call of the seam with no road** (the header's five): the fault `begin()` decided, written
+  // into a Call record of the shim's own rather than the modem's, exactly as the original's
+  // `begin()` writes one. The HTTP status the answer carried comes back - 200 when it was taken
+  // and **0 when nothing came back at all**, which is what `reachable = false` says - so that each
+  // caller sets its own flags off the status and not off an enumerator.
+  int answerWithNoWire(bool taken) {
+    ownCall_ = Call();
+    ownCall_.atMillis = platform_.millis();
+    ownCall_.atEpoch = platform_.clock().now();
+    ownCall_.via = "the shim's own answer";
+    ownCall_.rateLimitRemaining = 119;
     ownsLastCall_ = true;
     if (taken) {
-      updateCall_.reachable = true;
-      updateCall_.ok = true;
-      updateCall_.httpStatus = 200;
-      return true;
+      ownCall_.reachable = true;
+      ownCall_.ok = true;
+      ownCall_.httpStatus = 200;
+      return 200;
     }
     switch (pending_) {
       case Fault::Unauthorized:
-        updateCall_.reachable = true;
-        updateCall_.httpStatus = 401;
+        ownCall_.httpStatus = 401;
         break;
       case Fault::RateLimited:
-        updateCall_.reachable = true;
-        updateCall_.httpStatus = 429;
-        updateCall_.retryAfterS = retryAfterS_;
+        ownCall_.httpStatus = 429;
+        ownCall_.retryAfterS = retryAfterS_;
         break;
       case Fault::ServerError:
-        updateCall_.reachable = true;
-        updateCall_.httpStatus = 503;
-        updateCall_.retryAfterS = retryAfterS_;
+        ownCall_.httpStatus = 503;
+        ownCall_.retryAfterS = retryAfterS_;
         break;
       case Fault::Discard:
-        updateCall_.reachable = true;
-        updateCall_.httpStatus = 422;
+        ownCall_.httpStatus = 422;
         break;
       case Fault::NotFound:
-        updateCall_.reachable = true;
-        updateCall_.httpStatus = 404;
-        notFound = true;
+        ownCall_.httpStatus = 404;
+        break;
+      case Fault::BadRequest:
+        ownCall_.httpStatus = 400;
+        break;
+      case Fault::Conflict:
+        ownCall_.httpStatus = 409;
         break;
       case Fault::Unreachable:
       case Fault::None:
       default:
         break;  // no reply at all, which is what `reachable = false` says
     }
-    std::snprintf(updateCall_.error, sizeof updateCall_.error, "http %d", updateCall_.httpStatus);
-    return false;
+    ownCall_.reachable = ownCall_.httpStatus != 0;
+    std::snprintf(ownCall_.error, sizeof ownCall_.error, "http %d", ownCall_.httpStatus);
+    return ownCall_.httpStatus;
   }
 
-  bool hasConfig() const override { return uplink_.hasConfig(); }
-  const mm::AgentConfig& config() const override { return uplink_.config(); }
-  const Outcome& last() const override { return uplink_.last(); }
-  // The modem's, for every call that went over the wire; the shim's own for the one that did not.
-  const Call& lastCall() const override { return ownsLastCall_ ? updateCall_ : uplink_.lastCall(); }
-  const mm::RateLimiter& limiter() const override { return uplink_.limiter(); }
-
- private:
   // One call is about to be made: counted in the order the original counted it, and the fault
   // and the cost of this one decided before the wire is touched - the original's `begin()`,
   // less the Call record, which is the uplink's own now. True when the call is to be answered
@@ -457,12 +648,27 @@ class FakeUplink : public mm::IUplink {
     http_.socket.connect_ms = cost;
 
     pending_ = Fault::None;
-    if (std::strcmp(what, "result") == 0 && resultFaultCalls_ != 0) {
+    if (std::strcmp(what, "result") == 0 && !resultFaultTurns_.empty()) {
+      pending_ = resultFaultTurns_.front();
+      resultFaultTurns_.erase(resultFaultTurns_.begin());
+    } else if (std::strcmp(what, "result") == 0 && resultFaultCalls_ != 0) {
       pending_ = resultFault_;
       if (resultFaultCalls_ > 0) resultFaultCalls_--;
     } else if (std::strcmp(what, "update-result") == 0 && updateFaultCalls_ != 0) {
       pending_ = updateFault_;
       if (updateFaultCalls_ > 0) updateFaultCalls_--;
+    } else if (std::strcmp(what, "settings-report") == 0 && settingsReportFaultCalls_ != 0) {
+      pending_ = settingsReportFault_;
+      if (settingsReportFaultCalls_ > 0) settingsReportFaultCalls_--;
+    } else if (std::strcmp(what, "settings-result") == 0 && settingsResultFaultCalls_ != 0) {
+      pending_ = settingsResultFault_;
+      if (settingsResultFaultCalls_ > 0) settingsResultFaultCalls_--;
+    } else if (std::strcmp(what, "console-result") == 0 && consoleResultFaultCalls_ != 0) {
+      pending_ = consoleResultFault_;
+      if (consoleResultFaultCalls_ > 0) consoleResultFaultCalls_--;
+    } else if (std::strcmp(what, "console-log") == 0 && consoleLogFaultCalls_ != 0) {
+      pending_ = consoleLogFault_;
+      if (consoleLogFaultCalls_ > 0) consoleLogFaultCalls_--;
     } else if (std::strcmp(what, "claim") == 0 && claimFaultCalls_ != 0) {
       pending_ = claimFault_;
       if (claimFaultCalls_ > 0) claimFaultCalls_--;
@@ -520,6 +726,14 @@ class FakeUplink : public mm::IUplink {
       case Fault::NotFound:
         reply->status = 404;
         reply->body = "{\"title\":\"Not Found\"}";
+        return true;
+      case Fault::BadRequest:
+        reply->status = 400;
+        reply->body = "{\"title\":\"Bad Request\"}";
+        return true;
+      case Fault::Conflict:
+        reply->status = 409;
+        reply->body = "{\"title\":\"Conflict\"}";
         return true;
       case Fault::None:
       default:
@@ -709,8 +923,17 @@ class FakeUplink : public mm::IUplink {
   int faultCalls_ = 0;
   Fault resultFault_ = Fault::None;
   int resultFaultCalls_ = 0;
+  std::vector<Fault> resultFaultTurns_;
   Fault updateFault_ = Fault::None;
   int updateFaultCalls_ = 0;
+  Fault settingsReportFault_ = Fault::None;
+  int settingsReportFaultCalls_ = 0;
+  Fault settingsResultFault_ = Fault::None;
+  int settingsResultFaultCalls_ = 0;
+  Fault consoleResultFault_ = Fault::None;
+  int consoleResultFaultCalls_ = 0;
+  Fault consoleLogFault_ = Fault::None;
+  int consoleLogFaultCalls_ = 0;
   int obsAnswerLost_ = 0;
   Fault claimFault_ = Fault::None;
   int claimFaultCalls_ = 0;
@@ -732,8 +955,13 @@ class FakeUplink : public mm::IUplink {
   std::vector<std::pair<long long, std::string>> extends_;
   std::vector<std::pair<long long, std::string>> progress_;
   std::vector<std::pair<long long, std::string>> updateResults_;
-  // The one call this shim answers itself, and whether the last call was it (the header says why).
-  Call updateCall_;
+  std::vector<std::string> settingsReports_;
+  std::vector<std::pair<long long, std::string>> settingsResults_;
+  std::vector<std::pair<long long, std::string>> consoleResults_;
+  std::vector<std::string> consoleLogs_;
+  // The five calls this shim answers itself, and whether the last call was one of them (the
+  // header says why).
+  Call ownCall_;
   bool ownsLastCall_ = false;
   int configCalls_ = 0;
   int claimCalls_ = 0;

@@ -11,11 +11,15 @@
 // `POST /agent/v1/jobs/{id}/extend` and `POST /agent/v1/jobs/{id}/progress`, for a job that runs
 // past its lease and wants to say so. Nothing on the Heltec calls them yet.
 //
-// **One call has a body here and is not pure interface**: `postUpdateResult`, the result of an
-// update the server asked for (task p1.15-61). A consumer that cannot be updated from the server
-// implements nothing, compiles unchanged and is never asked - the loop makes the call only for a
-// consumer that gave it an `IUpdateProvider`. It is the one way to add a call to this seam without
-// breaking every tree that pins it (docs/library.md §10).
+// **Five calls have a body here and are not pure interface**: `postUpdateResult`, the result of
+// an update the server asked for (task p1.15-61), `postSettingsReport` and `postSettingsResult`,
+// the two things a consumer whose settings may be set from the server sends back (task p1.25-77),
+// `postConsoleResult`, what a board's console printed for a line the server asked for (task
+// p1.31-88), and `postConsoleLog`, the new lines of a log a person is following (task p1.31-89).
+// A consumer that has none of those providers implements none of the five, compiles unchanged and
+// is never asked - the loop makes each call only for a consumer that gave it the provider it
+// belongs to. It is the one way to add a call to this seam without breaking every tree that pins
+// it (docs/library.md §10).
 
 #pragma once
 
@@ -116,7 +120,23 @@ class IUplink {
   // not there, which is every answer from a server that has never written it, and false whenever
   // this returns false: a call that got no answer said nothing. A wake claims again on it
   // (`AgentLoop::WakeIntent::maxClaimsThisWake`); `loop()` does nothing with it.
-  virtual bool postJobResult(long long jobId, const char* body, size_t len, bool& jobsWaiting) = 0;
+  //
+  // **A post has three answers, not two** (task p1.22-72), and `refusedWith` is the third:
+  //
+  //   - **taken**: true back, `refusedWith` 0. The library forgets the result.
+  //   - **not reached**: false back, `refusedWith` **0** - the call did not come back whole, or it
+  //     came back with a status that says nothing about the body (a 401, a 403, a 408, a 429, a
+  //     5xx). The result is kept and posted again, which is what the offline buffer is for.
+  //   - **refused**: false back, `refusedWith` the **HTTP status**, when the server answered and
+  //     its answer is a verdict on *this body* - `mm::resultIsTheServersVerdict(status)` is the
+  //     list and the only place it is decided. The library drops the result, counts it, says so
+  //     with the job and the status, and **goes on to the next kept result**.
+  //
+  // The third answer is why: on 24 November 2026 one result meshmaster.dk turned away for what it
+  // said sat oldest in a unit's buffer and held three hours of a repeater's readings behind it,
+  // because *refused* and *not reached* were the same `false`. An implementation that leaves
+  // `refusedWith` 0 always behaves exactly as this interface did before that task.
+  virtual bool postJobResult(long long jobId, const char* body, size_t len, bool& jobsWaiting, int& refusedWith) = 0;
 
   // POST /agent/v1/jobs/{id}/extend `{"seconds":N}` (1-1800): the lease holder asks for longer.
   // True when the server answered 200; `leaseUntil` is then the new end of the lease (UNIX
@@ -142,6 +162,94 @@ class IUplink {
     (void)body;
     (void)len;
     notFound = false;
+    return false;
+  }
+
+  // POST /agent/v1/settings/report (task p1.25-77): the consumer's own table of keys, as
+  // `writeSettingsReport` wrote it. True when the server answered 200, and it may be posted again
+  // at any time - the newest report is what the server keeps.
+  //
+  // `refused` is the 400 the server answers a report it will not store, naming the field: a
+  // bound overrun, a kind it does not know, a key named twice, a `secret` with a `value` in it.
+  // **Nothing of such a report is stored and the one the server already holds stands**, so it is
+  // an answer and not a failure to back off from - and posting the same bytes again would earn
+  // the same 400, which is why the provider hears it.
+  //
+  // **Defaulted on purpose**: a consumer with no `ISettingsProvider` is never asked to make this
+  // call, so it need not implement it and its tree compiles unchanged.
+  virtual bool postSettingsReport(const char* body, size_t len, bool& refused) {
+    (void)body;
+    (void)len;
+    refused = false;
+    return false;
+  }
+
+  // POST /agent/v1/settings/{id}/result (task p1.25-77): what the consumer did with an ask, as
+  // `writeSettingsResult` wrote it. True when the server answered 200, which it also does for a
+  // result it already has - the first one stands - so this is safe to retry, and the loop does
+  // retry it at every heartbeat's turn until it is taken.
+  //
+  // `notFound` is the one 404: an id that is not this exit node's, or is no ask at all. It is the
+  // other way a result stops being posted, and it is **not** a failure to back off from.
+  //
+  // **Defaulted on purpose**, as the two above are.
+  virtual bool postSettingsResult(long long askId, const char* body, size_t len, bool& notFound) {
+    (void)askId;
+    (void)body;
+    (void)len;
+    notFound = false;
+    return false;
+  }
+
+  // POST /agent/v1/console/{id}/result (task p1.31-88): what this board's console printed for the
+  // one line the server asked for, as `writeConsoleResult` wrote it. True when the server answered
+  // 200, which also means the ask has ended.
+  //
+  // **Two answers stop the posting and neither is a failure**: `notFound` is the one 404 - the ask
+  // is gone, or is not this exit node's - and `refused` is the 400, a field over its bound, named,
+  // with nothing stored. Posting the same bytes again would earn the same 400, which is why the
+  // provider hears it. Anything else is false twice and the result waits for the next heartbeat's
+  // turn.
+  //
+  // **Defaulted on purpose**, as the three above are: a consumer with no `IConsoleProvider` is
+  // never asked to make this call, so it need not implement it and its tree compiles unchanged.
+  virtual bool postConsoleResult(long long askId, const char* body, size_t len, bool& notFound, bool& refused) {
+    (void)askId;
+    (void)body;
+    (void)len;
+    notFound = false;
+    refused = false;
+    return false;
+  }
+
+  // POST /agent/v1/console/log (task p1.31-89): the new lines of this board's log, as
+  // `mm::writeConsoleLog` wrote them, after a heartbeat whose reply said `follow` and at no other
+  // time. There is no id in the route: the token says which exit node it is.
+  //
+  // True is the 200 - **taken**, and the next post starts after these lines. The two other
+  // answers are false with a flag, and neither is a failure to back off from:
+  //
+  //   - `notFollowing` is the 409: **nobody is following**, which ends the follow exactly as a
+  //     reply without `follow` ends it.
+  //   - `refused` is the 400: a field over its bound, named, with nothing stored. These lines are
+  //     dropped and counted as lost, because the same bytes would earn the same 400.
+  //
+  // False three times is a post that did not go through, and then the **same lines go again** at
+  // the next heartbeat's turn while the ring still holds them; what it no longer holds is counted
+  // in the next post's `lost`.
+  //
+  // **An implementation of this one writes no log line of its own for a post that was taken**, at
+  // any level (task p1.31-89, deliverable 5): a line about the post is a line to post, and a board
+  // at `debug` would otherwise follow its own following for ever. `src/agent/AgentClient.cpp` is
+  // the one here and it is quiet on this route by that rule.
+  //
+  // **Defaulted on purpose**, as the four above are: a consumer with no `ILogFollower` is never
+  // asked to make this call, so it need not implement it and its tree compiles unchanged.
+  virtual bool postConsoleLog(const char* body, size_t len, bool& notFollowing, bool& refused) {
+    (void)body;
+    (void)len;
+    notFollowing = false;
+    refused = false;
     return false;
   }
 

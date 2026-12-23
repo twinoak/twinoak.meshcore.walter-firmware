@@ -267,8 +267,8 @@ target_include_directories(agent_core SYSTEM PUBLIC ${ARDUINOJSON}/src)
 twinoak_ours(agent_core)
 
 # -- the library's own suites, here (task p4-01) ------------------------------------------------
-# test/test_runner (136 cases: all thirteen job types, one send per command, the credential wiped,
-# the lease, the offline buffer, the way back) and test/test_loop (91: the loop, the heartbeat's bytes, the
+# test/test_runner (206 cases: all fourteen job types, one send per command, the credential wiped,
+# the lease, the offline buffer, the way home) and test/test_loop (127: the loop, the heartbeat's bytes, the
 # backoff, the reboot guard, every wake case, and what a sleep keeps - the image's bytes, a torn
 # one refused whole, the uplink's ledger), copied under host_test/agent-core/ with the four
 # fakes and both fixture sets beside them, at upstream's own paths - run here against the
@@ -330,6 +330,26 @@ while(AGENT_CORE_LINKS)
   endif()
 endwhile()
 
+# -- the one file of upstream's firmware the library's fakes need (the sync pile's task 03) -----
+# Since the library's v0.7.11 upstream's `test/support/FakeMesh.h` includes
+# `mesh/TransportScope.h` - the region-name rules `IMesh::scopeTheNextFloodAs` takes a name by -
+# and calls `isFloodScopeValue` and `floodScopeBareName` out of its .cpp. That file is upstream's
+# **firmware's** and not the library's, and upstream's own [env:native] has it because it builds
+# `src/` beside its tests (`test_build_src = yes`): a consumer that copies `test/` alone has a
+# fake that cannot compile at all. So both files come across with the copy at upstream's own
+# paths (`tools/sync-agent-core.ps1`) and are hashed in its manifest, and this is where the one
+# .cpp is compiled - once, for every binary that carries the fake.
+#
+# `<SHA256.h>` is the one thing it asks for that this repository does not have:
+# `host_test/shim/crypto/SHA256.h` is rweather/Crypto's four methods over
+# `core::image::Sha256`, held to RFC 4231 in `host_test/agent/test_sha256_hmac_shim.cpp`. The
+# include path for it is private to this target, so nothing else can reach that name.
+add_library(agent_core_scope STATIC ${AGENT_CORE_HOST}/src/mesh/TransportScope.cpp)
+target_include_directories(agent_core_scope PUBLIC ${AGENT_CORE_HOST}/src)
+target_include_directories(agent_core_scope PRIVATE ${CMAKE_CURRENT_LIST_DIR}/shim/crypto)
+target_link_libraries(agent_core_scope PUBLIC agent_core PRIVATE core)
+twinoak_ours(agent_core_scope)
+
 # Each suite has a main() of its own, as it does upstream, so each is its own binary and its own
 # ctest entry: a failure names the suite. The four defines are upstream's [env:native]'s, over
 # the staged root instead of over that tree.
@@ -343,7 +363,7 @@ endwhile()
 foreach(suite runner loop)
   set(target agent_core_${suite}_tests)
   add_executable(${target} ${AGENT_CORE_HOST}/test/test_${suite}/test_${suite}.cpp)
-  target_link_libraries(${target} PRIVATE agent_core GTest::gtest)
+  target_link_libraries(${target} PRIVATE agent_core agent_core_scope GTest::gtest)
   target_include_directories(${target} PRIVATE ${AGENT_CORE_HOST}/test)
   target_compile_definitions(${target} PRIVATE
     PROJECT_DIR="${AGENT_CORE_PROJECT}"
@@ -382,14 +402,19 @@ target_compile_definitions(core_tests PRIVATE
 # contract fixture's) for the agent's doctest cases (task p4-05). That header is GoogleTest-free;
 # the fakes beside it are not and are used by the GoogleTest binaries alone.
 target_include_directories(core_tests PRIVATE ${AGENT_CORE_HOST}/test)
+# And the SHA-256 shim the copied `src/mesh/TransportScope.cpp` compiles against, for the one
+# test that holds it to RFC 4231 (host_test/agent/test_sha256_hmac_shim.cpp). Nothing else of
+# this binary includes <SHA256.h>; `agent_core_scope` above is where that file is compiled.
+target_include_directories(core_tests PRIVATE ${CMAKE_CURRENT_LIST_DIR}/shim/crypto)
 
 # -- the mesh over the link: the runner's scenarios, again, and the link's own cases (task p4-02)
 # Two more GoogleTest binaries, because the simulated stock repeater they put behind the RAK is
 # the library's FakeMesh, which is written against GoogleTest:
 #
-#   agent_core_runner_link_tests  test_runner.cpp - the library's own 136 cases, **unchanged**
-#                                 (120 of them run: see LINK_SHIM_SKIPPED at the end of this
-#                                 file for the sixteen a RAK on a wire cannot be scripted for) -
+#   agent_core_runner_link_tests  test_runner.cpp - the library's own 206 cases, **unchanged**
+#                                 (170 of them run: see LINK_SHIM_SKIPPED at the end of this
+#                                 file for the thirty-six a RAK on a wire cannot be scripted
+#                                 for) -
 #                                 compiled with host_test/agent-link/shim/ first on its include
 #                                 path, where `support/FakeMesh.h` and `support/FakePlatform.h`
 #                                 shadow the library's with the same classes behind a simulated
@@ -404,7 +429,7 @@ target_include_directories(core_tests PRIVATE ${AGENT_CORE_HOST}/test)
 #
 # And a third (task p4-03), the same way round for the uplink:
 #
-#   agent_core_loop_uplink_tests  test_loop.cpp - the library's own 91 cases, **unchanged** -
+#   agent_core_loop_uplink_tests  test_loop.cpp - the library's own 127 cases, **unchanged** -
 #                                 compiled with host_test/agent-uplink/shim/ first on its include
 #                                 path, where `support/FakeUplink.h` shadows the library's
 #                                 scripted meshmaster.dk with the same knobs and records behind
@@ -435,7 +460,7 @@ foreach(binary agent_core_runner_link_tests agent_link_tests agent_core_loop_upl
   endif()
   add_executable(${binary} ${source} ${FAKE_SOURCES} ${SIM_SOURCES}
                  ${CMAKE_CURRENT_LIST_DIR}/third_party/doctest_runtime.cpp)
-  target_link_libraries(${binary} PRIVATE agent GTest::gtest doctest)
+  target_link_libraries(${binary} PRIVATE agent agent_core_scope GTest::gtest doctest)
   # The binary's own shim first, the shared one next, then the library's own test support they
   # shadow, then this project.
   target_include_directories(${binary} PRIVATE ${shim} ${SHIM} ${AGENT_CORE_HOST}/test
@@ -472,7 +497,7 @@ add_executable(agent_backend_tests ${AGENT_BACKEND_SOURCES} ${AGENT_MONTH_RAIL} 
                ${FIXTURE_HEADER} ${MANIFEST_FIXTURE_HEADER})
 # gtest_main, because these sources are this repository's own and carry no main() of their own
 # (the library's own suites do, which is why the three binaries above do not link it).
-target_link_libraries(agent_backend_tests PRIVATE agent GTest::gtest GTest::gtest_main doctest)
+target_link_libraries(agent_backend_tests PRIVATE agent agent_core_scope GTest::gtest GTest::gtest_main doctest)
 target_include_directories(agent_backend_tests PRIVATE ${AGENT_CORE_HOST}/test
                            ${CMAKE_CURRENT_BINARY_DIR}/generated ${CMAKE_CURRENT_LIST_DIR})
 target_include_directories(agent_backend_tests SYSTEM PRIVATE ${CORE}/third_party)
@@ -542,11 +567,39 @@ endforeach()
 # `AMeshOverTheLinkTellsNoWayBackAndSaysSoInEveryJobsLog` is the Walter's half of all eleven: the
 # default answers *not told*, nothing goes on the air for it, and the log says so once a job.
 #
-# **A job log capped at 1 024 bytes** (three cases). The log is a ring of whole entries
-# (`mm::JobLog`) and this road writes **more** of them than upstream's: the sentence about a mesh
-# that tells no way back, and `reply route unknown` on every reply. In three of upstream's longest
-# jobs that pushes the entry the case greps for off the front of the log. The behaviour is the
-# same on both roads - what differs is how much of a job's own evidence fits beside it.
+# **A job log capped at 1 024 bytes** (three cases, and **gone at v0.7.19**). The log is a ring of
+# whole entries (`mm::JobLog`) and this road writes **more** of them than upstream's: the sentence
+# about a mesh that tells no way back, and `reply route unknown` on every reply. In three of
+# upstream's longest jobs that used to push the entry the case greps for off the front of the log.
+# The library's log is **2 048 bytes** since its v0.7.16 (upstream's task p1.34-99) and all three
+# fit again, so the group is empty and its names are run like every other case.
+#
+# **The way home, and the ways back a `none` job tells** (nineteen cases, the sync pile's task 03,
+# upstream's tasks p1.33-97, p1.34-98 and p1.36-102). The same reason as the eleven above, grown:
+# a reply to a flooded request carries the hops it came **home** by, a claim may name them in
+# `path.home`, and a job that logs in to nobody tells the way back in place of the login it does
+# not make. `LinkMesh` tells no way back at all and cannot read one - the reply record of §6.3
+# names no hops and `via_path` is a path return and not a flood - so `wayHome()` answers
+# *nothing proved one*, `setClaimWayHome` does nothing, and every one of these asserts on a
+# `wayback` frame, a `pathHome` member or a way-back sentence in the job's log. The work the
+# Walter does in such a job - the request with no login before it - is the same, and the cases of
+# that group which assert on nothing else all run here.
+#
+# **The air an exit node hears of its own packets** (three cases, upstream's task p1.34-99).
+# `IMesh::relayHeard()` asks whether this board's radio heard its first hop forward a packet it
+# had just sent. §6 of the link protocol has no word for a frame the RAK merely overheard: the
+# RAK's observation feed is the mesh's own chat and R9 keeps it out of everything this end writes.
+# So `LinkMesh` takes the defaulted member - *nothing was watched* - and a job of it carries no
+# `air` at all, which is what the interface asks of a mesh that does not listen.
+#
+# **The repeater's clock off a text reply** (one case, upstream's task p1.36-102). A CLI reply
+# carries the repeater's clock in its leading four bytes, and since v0.7.18 the library reads
+# `MeshReply::tag` for it so that a job which made **no login** can still report
+# `repeaterClockS`. The link protocol cannot deliver those bytes: `SEND_CLI`'s row in §6.2 says
+# *0 - a CLI reply carries no tag*, and §6.3's `tag` is the awaited tag for state 4, so what a
+# Walter has is the correlation tag and not the repeater's clock. A `none` CLI job of this
+# firmware therefore reports no clock, which is exactly what every exit node reported before that
+# task. The specification is where the gain is (`tasks/phase-18/FOLLOWUPS.md`).
 # The cases, by name, and the filter GoogleTest takes - one `-` and the names joined by colons.
 # A list and not one long string, so that a name can be read, added and removed on its own line.
 set(LINK_SHIM_SKIP_CASES
@@ -565,10 +618,32 @@ set(LINK_SHIM_SKIP_CASES
     AWayBackLostOnTheAirIsToldOnceMoreAndThenTheRepliesAreDirect
     ADeadWayBackEndsTheJobAsSilenceDoesAndNothingNewIsTried
     TheWayBackAndTheLoginAreOneSlotOfTheGateAndOneTransaction
-    # the job log, capped at 1 024 bytes (v0.7.7)
-    ARevokeIsConfirmedByABlankLoginAnsweredAtGuest
-    ARevokeOnARepeaterWithAGuestPasswordCannotBeConfirmed
-    ALateReplyDuringAnApplysReReadIsNotTheNextKeysValue)
+    # the way home, and the ways back a `none` job tells (v0.7.19)
+    ASessionHeldForTheRepeaterIsGoneAfterARouteFloodAndTheNextJobLogsInAgain
+    AFloodedLoginWhoseReplyCameHomeAnotherWayTellsTheReplysOwnPath
+    AFloodedReplyOfOneByteHashesEarnsTheWayOutReversedAndTheLogSaysWhy
+    AFloodedReplyHeardWithNoHopBetweenTellsAWayBackOfNoHops
+    AClaimThatNamesTheWayHomeTellsItAndNotTheWayOutReversed
+    AClaimThatNamesNoWayHomeTellsTheWayOutReversedPacketForPacketAsBefore
+    ANoneJobWhoseClaimChangesTheWayHomeIsToldAgainAndOneThatDoesNotIsNot
+    AReusedSessionWhoseClaimChangesTheWayHomeIsToldAgain
+    AJobThatToldTheWayOutReversedSaysReversed
+    AJobThatToldAFloodedReplysPathSaysFlood
+    AJobThatToldTheClaimsWayHomeSaysClaim
+    AJobThatToldAWayBackTwiceReportsTheLastOneAndNotAList
+    TheLogOfAJobThroughTwoHopsNamesBothHopsInTheWayBackAndInASend
+    AStatusMarkedNoneAtLevelOneSendsOnePacketTheRequest
+    TheFirstNoneJobAfterAStartTellsTheWayBackAndTheSecondSendsTheRequestAlone
+    ThreeJobsInARowThatHeardNothingTellTheWayBackAgainAndTwoDoNot
+    AJobThatHeardSomethingPutsTheCountOfSilentJobsBack
+    AReplyThatCameFloodedMakesTheNextJobTellTheWayBackFirst
+    AClaimOfTodaysShapeSendsWhatItSentBeforeThisTask
+    # the air this exit node hears of its own packets (v0.7.19)
+    SevenPacketsThroughAHopSixRelaysHeardAndOneAnswerAreWhatTheAirSays
+    ARelayHeardAfterTheWindowIsNotCounted
+    AJobWithNoHopHasNoAir
+    # the repeater's clock off a text reply (v0.7.19)
+    ANoneCliCarriesTheRepeatersClockFromItsReply)
 list(TRANSFORM LINK_SHIM_SKIP_CASES PREPEND "RunnerTest.")
 list(JOIN LINK_SHIM_SKIP_CASES ":" LINK_SHIM_SKIPPED)
 set(LINK_SHIM_SKIPPED "-${LINK_SHIM_SKIPPED}")

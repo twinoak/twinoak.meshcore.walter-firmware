@@ -25,6 +25,20 @@ Items for a later task of this phase are tagged with it. Only the reviewer ticks
   is as long as it was*; §9, *A minute of `scope` in 64 kB of PSRAM*. Nothing has changed about
   what is unproved: no test in this repository can bring a PSRAM up, and the first proof is a
   board.
+- [ ] **[later] A kilobyte of DRAM is waiting in `agent::kKeptScratchBytes`.** The library's
+  `ResultBuffer::kCapacityBytes` went from 12 288 to 11 264 at its `v0.7.16`, so the largest
+  image a sleep can keep (`mm::kMaxKeptImageLen`) is **18 344** where it was 19 368. The scratch
+  is still asked for at **19 456**, the top of the allocator's bucket above; by the rule written
+  beside it the ask would be **18 432**, which is 1 024 bytes of the internal heap the board
+  would have back - and this is the allocation the heap margin is measured against, so every one
+  of them counts twice over (`tools/heap_at_start.py`, rail R22). It was left alone by the sync
+  pile's task 03 on purpose: **a kept image a board already holds was written by a firmware whose
+  result buffer was 12 288 bytes**, so it may be larger than 18 432, and an image that does not
+  fit the scratch is refused whole at the boot that reads it - a unit updating over the air would
+  lose the results and the adverts of its last wake, once. The kilobyte is therefore free only
+  after a release that every unit in service has already taken, or behind a reader that can take
+  an image of the older size. Against the 5 256 bytes the PSRAM wants above, it is a fifth of the
+  way.
 - [ ] **[later] Where no PSRAM comes up, one step's lines are 8 192 bytes**, because that is
   what the heap of a unit in service has in one piece: *27472 bytes free, largest free block
   12288* by its own report in November. A minute of `scope` at 250 points then ends `full`

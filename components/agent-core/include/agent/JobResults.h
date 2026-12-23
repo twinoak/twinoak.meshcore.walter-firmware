@@ -96,7 +96,15 @@ size_t writeLoginSilentResult(const char* probeAnsweredAs, char* out, size_t cap
 extern const char kPathSourceLogin[];
 extern const char kPathSourceDiscovery[];
 
-size_t writeDiscoverResult(bool hasPath, const char* const* hops, int hopCount, const char* source, uint32_t learnedAt,
+// **`path.home`** (task p1.34-98; meshmaster.dk's task p4.65-297): `hops` names the hops the
+// request went **out** by, which is what a flooded reply's payload carries; `home` is that reply's
+// own packet path as it **arrived**, in the order travelled, at the width it arrived in, and an
+// empty list where it was heard with no hop between. Written **last** of the `path` object -
+// `hops`, `source`, `learnedAt`, `home` - which is where a C# record puts a property declared
+// after its positional parameters. `hasHome` false leaves it out, which is every reply that did
+// not come flooded.
+size_t writeDiscoverResult(bool hasPath, const char* const* hops, int hopCount, bool hasHome,
+                           const char* const* home, int homeCount, const char* source, uint32_t learnedAt,
                            const char* loggedInAs, char* out, size_t cap);
 
 size_t writeAclSetResult(const char* publicKey, int level, bool confirmed, const char* reply, char* out, size_t cap);

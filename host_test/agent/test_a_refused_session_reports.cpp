@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "agent/agent_bench.h"
+#include "agent/meshmaster_script.h"
 #include "agent/session_job.h"
 #include "core/update/radio_update.h"
 #include "core/update/scanner_session.h"
@@ -52,9 +53,10 @@ using FailAt = sim::Nrf52Chip::FailFlashAt;
 const std::string NL = "\n";
 
 // The task's own *The contract* line, read at run time: the one line of
-// `tasks/phase-18/06-a-refused-session-reports.md` that begins a JSON object. meshmaster.dk's task
-// 260 carries the same line, and the fixture is it until that task makes the server's own file
-// (`host_test/fixtures/contracts-ahead/README.md`).
+// `tasks/phase-18/06-a-refused-session-reports.md` that begins a JSON object. The fixture was
+// this end's copy of it, waiting in `host_test/fixtures/contracts-ahead/` for meshmaster.dk's
+// task 260; the sync pile's task 03 found it in the copied set at `v0.7.19`, byte for byte what
+// was waiting, so the line is now held against the server's own file.
 std::string taskContractLine() {
   const std::string path =
       std::string(TWINOAK_REPO_ROOT) + "/tasks/phase-18/06-a-refused-session-reports.md";
@@ -70,17 +72,7 @@ std::string taskContractLine() {
   return lines[0];
 }
 
-std::string aheadFixture(const char* name) {
-  const std::string path =
-      std::string(TWINOAK_REPO_ROOT) + "/host_test/fixtures/contracts-ahead/" + name + ".json";
-  std::ifstream in(path, std::ios::binary);
-  REQUIRE_MESSAGE(in.good(), "cannot read " << path);
-  std::ostringstream out;
-  out << in.rdbuf();
-  std::string text = out.str();
-  while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
-  return text;
-}
+using bench::contractFixture;
 
 // Every `note` of a journal array, in order.
 std::vector<std::string> notesOf(const std::string& journal) {
@@ -156,7 +148,7 @@ bool lastJobEntry(bench::WakeWalter& w, agent::JobEntry* out) {
 // ------------------------------------------------------------------ the contract, byte for byte
 
 TEST_CASE("the refused session's fixture is the task's own line, and a result written from its values is that fixture") {
-  const std::string fixture = aheadFixture("NoiseScopeSessionResultRefused");
+  const std::string fixture = contractFixture("NoiseScopeSessionResultRefused");
   CHECK(fixture == taskContractLine());
 
   // The five lines of 24 November, and the two words of the result.
@@ -220,7 +212,7 @@ TEST_CASE("the session of 24 November: refused with flash, five whole lines, and
 
   // **The result is the fixture**, member for member and byte for byte, but for the clock and the
   // address this world cannot have.
-  const std::string fixture = aheadFixture("NoiseScopeSessionResultRefused");
+  const std::string fixture = contractFixture("NoiseScopeSessionResultRefused");
   CHECK(asTheUnitWouldHaveSentIt(data, fixture) == fixture);
 
   // And the five lines, said out loud: the check, the flash begun, each try's own failure under the
