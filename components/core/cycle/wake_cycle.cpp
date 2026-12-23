@@ -1452,7 +1452,13 @@ void WakeCycle::stepSleep() {
   // (core/cycle/agent_attention.h). A dry run does not reach this function and clears nothing.
   if (pass_.agent_attention != 0) duty_.reason().clearAgentAttention();
 
-  const SleepResult r = (pass_.shortened || pass_.lengthened) ? duty_.sleepFor(seconds, false) : duty_.sleepNow();
+  // The hour a unit with a full battery is on is the **server's**: the band says a quarter of an
+  // hour and meshmaster.dk answers with its own setting. So that one keeps the beat as well, and a
+  // run of faults is still given its time from the wake's end.
+  const bool every = lengthened && answer_.at_least_is_interval && pass_.decision.fault_doublings == 0;
+  const SleepResult r = every                                   ? duty_.sleepEvery(seconds)
+                        : (pass_.shortened || pass_.lengthened) ? duty_.sleepFor(seconds, false)
+                                                                : duty_.sleepNow();
   pass_.sleep = r;
   if (r.refusal != SleepRefusal::kNone) {
     finish(Step::kSleep, Outcome::kFailed, describe(r.refusal));

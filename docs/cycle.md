@@ -570,6 +570,9 @@ that outlasted its interval sleeps that minute and the beat is taken up from the
 caught up. Slept from the wake's end, an hour was 60.5 minutes on the unit in service and its
 hourly reading stepped over a clock hour about every two days.
 
+The interval the **server** accepted, where it is the longer, is counted the same way: a unit with a
+full battery proposes a quarter of an hour and is answered an hour, and that hour is its interval.
+
 Counted from the wake's **end**, and the whole of what they say: a sleep a person typed, the
 shortened one below, a wait the server asked for, a fault's doubled interval, and the five minutes
 of a unit being built. `status`, `wake` and the journal's duty-cycle line give both figures where

@@ -189,6 +189,11 @@ SleepResult Sleep::goFor(std::uint32_t seconds, const power::Decision& decision,
   return sleepFor(seconds, decision, arm_radio_line, by_hand, false);
 }
 
+SleepResult Sleep::goEvery(std::uint32_t interval_s, const power::Decision& decision,
+                           bool arm_radio_line) {
+  return sleepFor(interval_s, decision, arm_radio_line, false, true);
+}
+
 SleepResult Sleep::sleepFor(std::uint32_t seconds, const power::Decision& decision,
                             bool arm_radio_line, bool by_hand, bool beat) {
   const std::uint32_t interval_s = seconds;

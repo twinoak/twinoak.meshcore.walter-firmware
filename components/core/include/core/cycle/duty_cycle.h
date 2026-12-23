@@ -108,6 +108,10 @@ class DutyCycle {
   // wake cycle's shortened interval (task p3-05, step 10), which is nobody's hand.
   SleepResult sleepFor(std::uint32_t seconds, bool by_hand = true);
 
+  // The interval the server accepted, longer than the decision's: on the beat, as the decision's
+  // own is (task p22-01).
+  SleepResult sleepEvery(std::uint32_t interval_s);
+
   // What the sleep would be if this wake ended now (task p22-01): what is left of the decision's
   // interval where it keeps the beat, the whole of it where it does not. `status`, `wake` and the
   // heartbeat's `nextCheckInS` read it, so the three cannot disagree.

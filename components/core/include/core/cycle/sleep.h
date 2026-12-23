@@ -216,6 +216,11 @@ class Sleep {
   SleepResult goFor(std::uint32_t seconds, const power::Decision& decision, bool arm_radio_line,
                     bool by_hand = true);
 
+  // For an interval somebody else chose - the one the server accepted, where it is longer than the
+  // decision's - counted from this wake's start as `go()` counts the decision's own.
+  SleepResult goEvery(std::uint32_t interval_s, const power::Decision& decision,
+                      bool arm_radio_line);
+
   // Whether a sleep this decision chose is counted from the wake's start. Two are not, and are
   // the whole interval from the wake's end: a **fault's doubled** interval, which is time given to
   // something that keeps going wrong, and the **five minutes of a unit being built**, which are

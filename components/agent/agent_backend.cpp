@@ -559,7 +559,9 @@ interfaces::Exchanged AgentBackend::run(const interfaces::BackendKnowledge& know
     std::uint32_t at_least = report_.sleepAtLeastS;
     if (report_.heartbeat == mm::StepOutcome::Done && report_.acceptedIntervalS > 0 &&
         static_cast<std::uint32_t>(report_.acceptedIntervalS) > known.wake.next_interval_s) {
-      // The server's accepted interval, only when it is longer: the battery wins.
+      // The server's accepted interval, only when it is longer: the battery wins. Where it is the
+      // longer of the two it is an interval, which keeps the beat, and not a wait.
+      out->at_least_is_interval = static_cast<std::uint32_t>(report_.acceptedIntervalS) > at_least;
       at_least = static_cast<std::uint32_t>(report_.acceptedIntervalS) > at_least
                      ? static_cast<std::uint32_t>(report_.acceptedIntervalS)
                      : at_least;

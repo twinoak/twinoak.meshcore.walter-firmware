@@ -64,3 +64,25 @@ TEST_CASE("the server's hour over an hour's band is no longer sleep: the beat is
   CHECK(pass.interval_s == kHourS);
   CHECK(pass.sleep.seconds < kHourS);
 }
+
+TEST_CASE("the server's hour over a full battery's quarter: wakes begin an hour apart") {
+  // The unit in service: `plenty`, so it proposes fifteen minutes, and the hour is the server's.
+  AgentBench bench(nullptr, false);
+  bench.world.inService();
+  bench.modemWorks();
+  bench.server().accept(kHourS);
+  std::uint64_t before = 0;
+  for (int i = 0; i < 6; ++i) {
+    const std::uint64_t began = bench.world.clock.nowMs();
+    const Pass& pass = bench.oneWake();
+    REQUIRE(pass.band == core::power::Band::kPlenty);
+    CHECK(pass.lengthened);
+    CHECK(pass.interval_s == kHourS);
+    if (i > 0) {
+      const std::uint64_t gap = began - before;
+      CHECK_MESSAGE(gap + 500 >= kHourS * 1000ull, gap);
+      CHECK_MESSAGE(gap <= kHourS * 1000ull + 500, gap);
+    }
+    before = began;
+  }
+}
