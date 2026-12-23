@@ -27,8 +27,13 @@ TEST_CASE("get prints every setting in the table's order, and one key on its own
   CHECK(hasText(all, "log.level unset (info)\n"));
   CHECK(hasText(all, "swd.khz unset (125)\n"));
   CHECK(hasText(all, "wake.interval unset (auto)\n"));
+  // `server.url` is the one key whose fallback is a server and not an absence (task p20-01), and
+  // the token beside it is still the thing a person has to type.
+  CHECK(hasText(all, "server.url unset (https://meshmaster.dk)\n"));
+  CHECK(hasText(all, "server.token unset\n"));
 
   CHECK(rig.run("get swd.khz") == "swd.khz unset (125)\n");
+  CHECK(rig.run("get server.url") == "server.url unset (https://meshmaster.dk)\n");
   CHECK(rig.run("get lte.apn") == "lte.apn unset\n");
   // An unknown key, and a key with something after it.
   CHECK(rig.run("get nope") == "error: unknown key (try 'help'): nope\n");
@@ -87,7 +92,7 @@ TEST_CASE("erase confirm forgets every setting, and without the word it says wha
   CHECK(hasText(text, "every setting forgotten; the images, the journal, the bad list and the "
                       "supervisor's counts are untouched"));
   CHECK(hasText(text, "the fallbacks are in force: log.level info, swd 125 kHz, no APN, no PIN, "
-                      "no server"));
+                      "no token, server.url https://meshmaster.dk"));
   CHECK(rig.run("get lte.apn") == "lte.apn unset\n");
   CHECK(rig.run("get lte.pin") == "lte.pin unset\n");
   CHECK(rig.run("get log.level") == "log.level unset (info)\n");
@@ -187,14 +192,14 @@ TEST_CASE("lte.psm asks the network for power saving the next time the uplink co
   CHECK(rig.uplink.settings().power_saving == interfaces::PowerSavingMode::kOff);
 }
 
-TEST_CASE("server.url is the host a self-update's trial must reach, and an unset one does not apply") {
+TEST_CASE("server.url is the host a self-update's trial must reach, and unset it is the default") {
   SettingsConsole rig;
   rig.begin();
-  // Unset: no server, and the trial's third condition does not apply
-  // (core/update/uplink_check.h).
-  CHECK(std::string(rig.server.serverHost()).empty());
-  CHECK(rig.server.check() == core::update::UplinkVerdict::kNotConfigured);
-  CHECK(hasText(rig.run("status"), "backend: no server (set server.url)"));
+  // Unset: the default is what is in force (task p20-01), and it is what the console handed the
+  // trial's seam at boot - a unit out of the factory already knows where MeshMaster is.
+  CHECK(std::string(rig.server.serverHost()) == "meshmaster.dk");
+  CHECK(rig.server.serverPort() == 443);
+  CHECK(hasText(rig.run("status"), "backend: meshmaster.dk:443"));
 
   const std::string text = rig.run("set server.url https://staging.meshmaster.dk:8443/agent/v1");
   CHECK(hasText(text, "ok server.url"));
@@ -202,10 +207,38 @@ TEST_CASE("server.url is the host a self-update's trial must reach, and an unset
   CHECK(std::string(rig.server.serverHost()) == "staging.meshmaster.dk");
   CHECK(rig.server.serverPort() == 8443);
   CHECK(hasText(rig.run("status"), "backend: staging.meshmaster.dk:8443"));
-  // And `erase confirm` takes the server away again: not configured, not unreachable.
+  // And `erase confirm` comes back to the default rather than to no server at all.
   rig.run("erase confirm");
+  CHECK(std::string(rig.server.serverHost()) == "meshmaster.dk");
+  CHECK(rig.server.serverPort() == 443);
+  CHECK(hasText(rig.run("status"), "backend: meshmaster.dk:443"));
+}
+
+TEST_CASE("a URL with no host this firmware can reach is the one way to no server at all") {
+  SettingsConsole rig;
+  rig.begin();
+  // It passes `validate` - the scheme, the characters, the length - and core/net/url.h will not
+  // take it apart, so there is no host and the third condition stops applying (task p20-01: the
+  // only remaining way to reach that state, now that the key has a default).
+  const std::string text = rig.run("set server.url https://meshmaster.dk:99999");
+  CHECK(hasText(text, "ok server.url"));
+  CHECK(hasText(text, "the URL has no host this firmware can reach"));
   CHECK(std::string(rig.server.serverHost()).empty());
   CHECK(rig.server.check() == core::update::UplinkVerdict::kNotConfigured);
+  CHECK(hasText(rig.run("status"), "backend: no server (set server.url)"));
+}
+
+TEST_CASE("set server.token says what happens when the cable goes") {
+  SettingsConsole rig;
+  rig.begin();
+  const std::string text = rig.run("set server.token mma_hRkQ2x7LpV4nT8yW1sB3dF5gH9jM0cZ");
+  CHECK(hasText(text, "ok server.token"));
+  CHECK(hasText(text, "kept for the agent's calls"));
+  // The one line this task added: a person at a cable with nothing else typed is done here, and
+  // what follows the `ok` is what follows the cable (task p20-01).
+  CHECK(hasText(text, "the first check-in is the wake after the cable goes, about a minute "
+                      "later; 'lte up' then 'agent wake' runs one now"));
+  CHECK(!hasText(text, "mma_hRk"));
 }
 
 TEST_CASE("log.level: a reply is always printed, a line nobody asked for is not") {

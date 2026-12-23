@@ -820,7 +820,7 @@ self receive ─► received ─► self switch ─► switching ─► restart 
 |---|---|---|---|
 | 1 | **the main loop**, with the board in the safe state | the console's first `tick()` - the main loop turning after `RadioPins` put the seven pins where they belong | never |
 | 2 | **`HELLO` exchanged with the radio** | the radio answers `HELLO` (or shows itself as a scanner, task p1-02's text mode) | the radio was **known down before the update**: the switch asked `HELLO` and recorded the answer in its journal entry; a caller that has classified the radio as down - the supervisor (task p2-05), or `self switch radio-down` on the console - says so. A dead radio does not condemn a good Walter image; a radio that answered before the update and is silent after it does. The classifications that count are `core::supervisor::radioKnownDown`: `silent`, `scanner` and `awaiting its first install` - the last because a slot with a bootloader and no application cannot answer until it is flashed, and **not** `unknown`, because a wake that has classified nothing waives nothing and the switch is refused instead |
-| 3 | **one exchange with the backend** over the uplink | `UplinkCheck::check()` says *reached* | **no server is configured**: the check says *not configured*. Until phase 3 there is no modem and no server, so this is every unit's state, and the trial confirms on conditions 1 and 2 |
+| 3 | **one exchange with the backend** over the uplink | `UplinkCheck::check()` says *reached* | **this unit has nothing to reach the server with**: the check says *not configured*. With the agent built that is **no `server.token`** — a unit nobody has provisioned sends no heartbeat at all, so there is no call to judge it by — and in any build a `server.url` this firmware cannot take apart. The trial then confirms on conditions 1 and 2 |
 
 The conditions are tried in order: `HELLO` every `kTrialHelloIntervalMs` once the loop turns; the
 uplink once the radio is settled, again every `kTrialUplinkRetryMs` after a failure. All three
@@ -877,20 +877,37 @@ handshake with its chain verified against its root and the host name checked** -
 statement available without an agent (`spec/SYSTEM.md` §8: nothing talks to MeshMaster yet).
 
 **The server is the `server.url` setting** (task p3-03, `docs/console.md`): the console hands the
-host and the port over at boot and at every change, an empty one is *not configured* and the
-condition does not apply, and a URL with no host this firmware can reach - a port over 65535 -
-is the same thing. That rule is what keeps a factory image, which has no server, from rejecting
-its own first update. A build that names a host it has no way to reach - a non-empty host with no
-modem driver - answers *failed*, so that it rolls its update back rather than confirming it blind.
+host and the port over at boot and at every change. A URL with no host this firmware can reach -
+a port over 65535 - leaves no host, and that is *not configured*: the condition does not apply. A
+build that names a host it has no way to reach - a non-empty host with no modem driver - answers
+*failed*, so that it rolls its update back rather than confirming it blind.
+
+### What a unit with no token does (task p20-01)
+
+`server.url` has the default `https://meshmaster.dk` since 22 December 2026, so **the host is
+always configured** and an empty one is only a URL that would not parse. What a unit out of the
+factory still has not got is a **token**, and with the agent built the condition's attempt *is* a
+call that carries one: with no token `postHeartbeat` is never made at all
+(`walter_agent/modem_uplink.h`, `configured()`), every `check()` would answer *nothing was sent*,
+and the window would end in a rollback - the first `self apply` by cable of every unprovisioned
+unit.
+
+So the token is what the condition asks of itself now. `UplinkCheck::tokenIs()` is how it is told,
+the console says so at boot and at every `set server.token` and `erase confirm`, and the agent's
+check answers **not configured** without one: the condition does not apply, and a unit nobody has
+provisioned confirms its update on the first two conditions - exactly as a unit with no server
+used to. `TlsHandshakeCheck` makes a handshake of its own and needs no token, so it ignores it and
+reaches the default host.
 
 **The rule that keeps a factory image from rejecting itself**, stated: *a trial runs only for an
-image that an update made the next to boot, and condition 3 applies only when a server is
-configured.* A factory image is flashed over USB with blank OTA data; at its first boot the
-bootloader gives `ota_0` an entry of its own in the state **valid** (`set_actual_ota_seq`), never
-*new*, which is the only state it turns into *pending-verify*. So no trial runs, nothing is
-journalled, nothing is rejected - and had one run, an unconfigured uplink would have made the third
-condition not applicable. Both halves are tested (`test_self_update.cpp`, "a factory image's first
-boot" and "no server configured").
+image that an update made the next to boot, and condition 3 applies only when this unit has
+something to reach the server with.* A factory image is flashed over USB with blank OTA data; at
+its first boot the bootloader gives `ota_0` an entry of its own in the state **valid**
+(`set_actual_ota_seq`), never *new*, which is the only state it turns into *pending-verify*. So no
+trial runs, nothing is journalled, nothing is rejected - and had one run, an uplink with no token
+would have made the third condition not applicable. The halves are tested
+(`test_self_update.cpp`, "a factory image's first boot" and "no server configured";
+`host_test/agent/test_a_token_is_enough.cpp`, "a trial on a unit with no token").
 
 ## The preconditions
 
@@ -1073,7 +1090,7 @@ manifest's `ota` file and says `self receive`.
 | `kTrialUplinkRetryMs` | 30 000 ms | between uplink attempts after a failure, and how often the trial asks the backend seam whether it is ready for another heartbeat. A look that finds nothing sent costs nothing and is neither paced nor counted |
 | `kSwitchExpectBackS` | 60 s | what `SLEEP_NOTICE` tells the radio before the restart |
 | `kUplinkCondition` | TLS handshake | what condition 3 is when a server exists (`uplink_check.h`); phase 3 implements it |
-| `kSelfUpdateServerHost` / `Port` | "" / 443 | the server to reach; empty = not configured, condition 3 not applicable |
+| `kSelfUpdateServerHost` / `Port` | "" / 443 | what a check holds before the console speaks; the console hands over `server.url`, whose own default is `https://meshmaster.dk` (task p20-01). An empty host is still *not configured*, and so is a unit with no token |
 
 The battery thresholds are the radio's update's (`kBatteryMinMv`, `kBatteryFallingMvPerHour`).
 
@@ -1102,24 +1119,33 @@ sentence is what a `twinoak.fw.offer` posts as its `reason`, what the console's 
 `http get` print and what the job's log carries. A `detail` that holds the request's own token is
 dropped whole rather than trimmed.
 
-## Which slot a download fills (task p16-02)
+## Which slot a download fills (task p16-02, and the base at task p20-02)
 
-A radio's download goes into one of the slot's **two downloadable images**, and the caller says
-which. The golden image is reached by a promotion and never by a fetch, and the base is `rak
-provision`'s.
+A radio's download goes into one of the slot's **two downloadable images or its base**, and the
+caller says which. The golden image is the one thing a download never fills: it is reached by a
+promotion.
 
 | who asks | how it says which |
 |---|---|
-| the console | `fetch [base-url] [candidate\|scanner]` — the word after the URL ([`console.md`](console.md)) |
-| meshmaster.dk | `twinoak.fw.offer`'s `into`: left out or `candidate`, or `scanner` |
+| the console | `fetch [base-url] [candidate\|scanner\|base]` — the word after the URL ([`console.md`](console.md)) |
+| meshmaster.dk | `twinoak.fw.offer`'s `into`: left out or `candidate`, or `scanner`, or `base` |
 
 The *role* follows the slot and nothing else: a fetch into the candidate chooses the manifest's
 image whose role is `repeater`, and one into the scanner slot the image whose role is `scanner`,
 each for this board and the band the slot already holds (`core/image/receive.cpp`). So a release
 with no scanner image for this board and band is refused at **check 3**, with the reason, and
-nothing is stored. A word in `into` that is neither, and `scanner` offered for the Walter's own
-product — which has no scanner slot — are answered `stored: false` with a reason before a single
-request goes out.
+nothing is stored. `base` chooses the same image the candidate does — a base is listed under the
+repeater's image (`spec/FIRMWARE-MANIFEST.md` §4a) — and of that image the one file whose `use` is
+`provision`, judged by checks 1 to 4 and **5p** instead of 5 and 6, against this build's own region
+for the board. A word in `into` that is none of the three, and `scanner` or `base` offered for the
+Walter's own product — which has neither — are answered `stored: false` with a reason before a
+single request goes out.
+
+**Storing a base writes nothing to a radio.** Giving a radio its base is a command of its own
+(`spec/SYSTEM.md` S-5a), so an offer into the base is not refused for what the slot holds or what
+it runs: it is a file into the Walter's flash, with the record a cable's `walterctl push --as base`
+leaves, and the server's copy of the inventory then says which base the slot has
+(`twinoak.fw.state`'s `baseSha256`, below).
 
 Both slots keep a download's progress the same way, so a wake whose budget ends a scanner
 image's download posts no result, leaves the bytes and the store's progress record, has the next
@@ -1127,7 +1153,82 @@ sleep shortened in `plenty` and is taken up again by the next wake's claim of th
 ([`cycle.md`](cycle.md)). And a slot that **already holds the offered file**, its bytes read back
 and hashed, is answered `stored` with no range asked for at all: the server's `expectedSha256`
 and the store's own record settle it, and on a metered link that is the difference between a few
-hundred kilobytes and none.
+hundred kilobytes and none. A base is held the same way: a slot that already holds that very base
+is answered `stored` with no manifest and no range fetched, so the same offer twice downloads once.
+
+## What a slot says of itself (task p20-02)
+
+`twinoak.fw.state`'s slot gained two things, both of them for a radio nobody has installed yet.
+
+**`baseSha256`** — the SHA-256 of the base the unit holds for the slot, 64 lower-case hex digits,
+left out when it holds none. It is one member and not an object, because a base is not an image: it
+has no version to compare and no descriptor, and what the server needs of it is only which base the
+slot has, to name it in the job that gives it to the radio.
+
+**The three words of an empty slot.** A slot with no golden image whose radio answers no `HELLO`
+used to say nothing but its number, and meshmaster.dk picks a release's image by `role`, `board`
+and `band`: a radio that has never been installed could therefore never be offered its first image.
+It now says the three words **the unit itself would pick a candidate's image by** — `repeater`, the
+build's board for the slot, and the band the slot is known to be (`core/image/receive.h`,
+`slotPicksBy`) — so the server picks the image the unit will, and not one the unit would refuse at
+check 3. A slot with a golden image, or one whose radio answers, says what it said before.
+
+## A first install with no battery reading (task p20-02)
+
+A radio with no application reports no battery, and no battery reading is the band `no-reading`,
+which allows no flash — so `twinoak.fw.apply` with `firstInstall` was refused on every new radio,
+which is the one apply a new radio needs. A first install is no longer refused for a reading nobody
+can have: the gauge is on the radio's I²C and is read over the link, so on a radio with no
+application there is no figure to protect the pack with and never will be in that moment. A reading
+that is **low or falling still refuses** it, and `no-reading` still refuses every update that is
+not a first install. It is the exception the update machine itself has always made for that one
+kind, and the one a person at the console has in `rak update --first-install`
+([`power.md`](power.md), *The bands*).
+
+## The radio's base as a job (task p20-03)
+
+`spec/SYSTEM.md` S-5a has said since 20 October that a radio which has never had our base gets it
+**from a person's command and from nothing else**, and that the command is typed on this unit's
+console. Since 22 December 2026 it has a second way for that command to arrive — one job,
+`twinoak.fw.provision` — and the job can do strictly less than the typed line.
+
+It is not a new sequence. It is `core/provision/`'s own seven steps, on the console's own object,
+behind the console's own checks and the one door of `core/nrf52/provision_door` — and rail R3b now
+names two callers of it instead of one. What makes it safe is not the server: it is five conditions
+**this unit asks of what it finds**, in this order, where what the server knows is a courtesy and
+decides nothing.
+
+| `refusal` | the condition |
+|---|---|
+| `golden` | this unit holds no golden image for the slot: it has never installed this radio |
+| `answers` | nothing answered a `HELLO` on the slot's link in this wake |
+| `closed` | the access port reads **open** at attach. A closed radio is the cable's: a job can carry no `locked` and no `locked:<key16>`, because the maker of its grant takes no text at all — only the two words of `FICR.DEVICEID` |
+| `held` | the chip does not hold this base already. One that does is left exactly as it is: it needs an image, not a base, so a job run twice erases once |
+| `radio` | the device id in the payload is this chip's. It is the one a person typed on meshmaster.dk, and the door compares it with `FICR` itself |
+
+**Where `golden` or `answers` refuses, the debug port is not opened at all** — not a transfer, not
+a reset, nothing. A radio in service is not so much as read by this job, and that holds for a check
+as well. The other words a refusal may carry are the sequence's own step 1 and step 2, mapped one
+for one: `no-base`, `other-base`, `base-refused`, `battery`, `busy`, `not-nrf52840`, `variant`,
+`swd`.
+
+**A payload with no `radio` is a check**: the unit reads the radio, writes nothing, and reports what
+a provision would be refused with now — which is where the device id on the server's page comes
+from. `held` is answered by reading the base back off the chip and comparing it, with nothing
+written, by the very compare step 6 already has.
+
+The outcomes are `checked`, `provisioned`, `held`, `refused` and `failed`; `failed` carries the
+last step that ended and whether the chip was erased, and what is left after one is the cable's.
+The lease asked for before the sequence is the server's whole ceiling and the wake's bound is
+raised to ten minutes, because the seven steps are one call this end cannot interrupt — the same
+reason a flash asks for the ceiling. Afterwards the slot *awaits its first install* exactly as
+after the typed command, the supervisor leaves the silent radio alone, and the ordinary first
+install (above) is what ends it.
+
+**The unit keeps its own line.** S-5a gives the typed command no journal — a failure leaves the
+radio erased and the command simply starts again from erased — but a command that arrived from
+somewhere else leaves a journal entry here: that a job asked, its id, the device id and how it
+ended, so that a person reading the unit and a person reading meshmaster.dk see the same event.
 
 ## What is not here
 

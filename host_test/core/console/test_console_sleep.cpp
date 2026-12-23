@@ -288,6 +288,10 @@ TEST_CASE("the boot says what this wake means, and that a USB host keeps it awak
     INFO(text);
     CHECK(has(text, "a USB host is on the port"));
     CHECK(has(text, "stays awake while you are here"));
+    // And what a bench session is (task p20-01): no wake cycle runs while a host is here, so
+    // nothing goes to the server until the cable comes out.
+    CHECK(has(text, "no wake cycle runs while a host is here, so nothing goes to the server"));
+    CHECK(has(text, "the first check-in is the wake after the cable goes"));
     // The prompt itself is `> ` and nothing else: docs/provisioning.md and every tool that
     // reads this port expect exactly that (tasks/phase-3/reports/04.md, *Deviations*).
     CHECK(text.find("usb> ") == std::string::npos);

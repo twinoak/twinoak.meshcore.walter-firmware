@@ -362,10 +362,15 @@ struct WakeWorld {
   // The agent's world, before the first Walter is built: the server configured in the settings
   // (a URL and a token, as a person provisions them), and a repeater behind the RAK when the
   // test has one.
-  void withAgent(mm::IMesh* repeater = nullptr, const char* token = "mma_zQ7x4LpR8vK2nT6yW1sB3dF5gH9jM0cV") {
+  //
+  // `url` or `token` as nullptr leaves that key **unset**, which is a unit a person has not
+  // finished with (task p20-01): with no URL the default `https://meshmaster.dk` is what is in
+  // force, and with no token nothing is sent at all.
+  void withAgent(mm::IMesh* repeater = nullptr, const char* token = "mma_zQ7x4LpR8vK2nT6yW1sB3dF5gH9jM0cV",
+                 const char* url = "https://server.example") {
     if (!agent) agent.reset(new AgentWorld(http, clock));
-    kv.put("srv_url", "https://server.example");
-    kv.put("srv_token", token);
+    if (url != nullptr) kv.put("srv_url", url);
+    if (token != nullptr) kv.put("srv_token", token);
     if (repeater != nullptr) meshBehind(*repeater);
   }
   void meshBehind(mm::IMesh& repeater) {
@@ -557,7 +562,12 @@ struct WakeWalter {
                                                &w.images.store, nullptr, &update, &journal, &self,
                                                supervisor.get(), &uplink, &http_client, &fetch,
                                                nullptr, &settings, &trial, duty.get(),
-                                               cycle.get(), nullptr, &agent->mesh_probe,
+                                               // The battery, as main/ hands it over (task
+                                               // p20-03): it is the sequence of S-5a's, and
+                                               // `twinoak.fw.provision` runs that sequence, so a
+                                               // bench whose console had none would accept a
+                                               // reading a board would refuse on.
+                                               cycle.get(), &battery, &agent->mesh_probe,
                                                &agent->uplink_probe, &agent->identity_probe,
                                                &agent->backend, nullptr, &wall, nullptr,
                                                nullptr, &dumps));
@@ -566,6 +576,8 @@ struct WakeWalter {
       // `twinoak.report` reads the unit out of this console. The cast is main.cpp's
       // `agentLogLevel`, whose static_assert holds the two enumerations' four values together.
       agent->firmware.readTheUnitFrom(console.get());
+      // ... and the one sequence of S-5a, which `twinoak.fw.provision` runs (task p20-03).
+      agent->firmware.theRadiosBaseFrom(&console->theRadiosBase());
       w.agent->console = console.get();
       AgentWorld::sink_owner = w.agent.get();
       agent->platform.beginLog(&AgentWorld::logLine, static_cast<mm::LogLevel>(settings.level()));
@@ -589,6 +601,7 @@ struct WakeWalter {
     // neither must `twinoak.report` (task p13-01).
     if (w.agent) w.agent->console = nullptr;
     if (agent) agent->firmware.readTheUnitFrom(nullptr);
+    if (agent) agent->firmware.theRadiosBaseFrom(nullptr);
 #endif
   }
 
@@ -602,7 +615,13 @@ struct WakeWalter {
     // *not configured*, the condition does not apply, and a trial confirms on its first two -
     // which is not what a provisioned unit does, and is not the unit of 15 November 2026
     // (task p14-05).
-    if (w.agent) trial.setServer(settings.serverHost(), settings.serverPort());
+    // ... and whether there is a token (task p20-01): with `server.url` defaulted that is what
+    // tells a provisioned unit from one out of the factory, and with none the agent's check
+    // answers *not configured* because no heartbeat can go out at all.
+    if (w.agent) {
+      trial.setServer(settings.serverHost(), settings.serverPort());
+      trial.tokenIs(settings.isSet(core::settings::Key::kServerToken));
+    }
 #endif
     if (!duty->begun()) duty->begin();  // the constructor did it: main.cpp's order (see there)
     duty->guard().arm();

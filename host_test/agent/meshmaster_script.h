@@ -241,6 +241,10 @@ class MeshMasterScript {
   // -- what happened -----------------------------------------------------------------------------
 
   std::vector<std::string> heartbeats;            // the bodies, in order
+  // And **when each arrived**, on the world's clock (task p20-01). A pass ends in a sleep and the
+  // fake sleeper winds the clock on by the seconds slept, so the clock read after a wake is no
+  // measure of anything inside it: a test that times the first check-in reads it here.
+  std::vector<std::uint64_t> heartbeats_at_ms;
   std::vector<int> claim_maxes;                   // every claim's `max`
   // And every claim's **body**, in order, as this server received it: `{"max":N}` with the two
   // optional members the library's `v0.7.6` added after it - `transactionsLeft` (upstream's task
@@ -495,6 +499,7 @@ class MeshMasterScript {
     }
     if (path == "/agent/v1/heartbeat") {
       heartbeats.push_back(request.body);
+      heartbeats_at_ms.push_back(clock_.nowMs());
       advertised_ = jobTypesOf(request.body);
       last_proposed_ = numberAfter(request.body, "nextCheckInS");
       // What was accepted: the unit's own proposal clamped to 60..86 400, or what the test pinned.

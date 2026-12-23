@@ -67,11 +67,15 @@ TEST_CASE("an unset key falls back, and the fallbacks are what the firmware did 
   CHECK_FALSE(settings.psm());  // off, as task p3-01's build constant was
   CHECK(settings.swdKhz() == 125);
   CHECK(settings.swdHalfPeriodUs() == core::swd::kDefaultHalfPeriodUs);
+  // `server.url`'s own (task p20-01): a unit nobody has typed a URL on is on meshmaster.dk, and
+  // begin() has already taken it apart - the trial's seam and the agent are handed a host.
+  CHECK(std::string(settings.serverUrl()) == "https://meshmaster.dk");
+  CHECK(std::string(settings.serverHost()) == "meshmaster.dk");
+  CHECK(settings.serverPort() == 443);
+  CHECK_FALSE(settings.isSet(Key::kServerUrl));  // in force, and still nobody's choice
   // The ones without: empty, and empty is what every reader of them treats as "not configured".
   CHECK(std::string(settings.apn()).empty());
   CHECK(std::string(settings.pin()).empty());
-  CHECK(std::string(settings.serverUrl()).empty());
-  CHECK(std::string(settings.serverHost()).empty());
   CHECK(std::string(settings.serverToken()).empty());
   CHECK(std::string(settings.fetchUrl()).empty());
   CHECK(std::string(settings.unitName()).empty());
@@ -190,10 +194,12 @@ TEST_CASE("erase confirm forgets the keys of the table, and only those") {
   for (const core::settings::KeyDef& key : kKeys) {
     CHECK_MESSAGE(!kv.has(key.nvs), std::string(key.nvs));
   }
-  // The fallbacks are in force again.
+  // The fallbacks are in force again - and `server.url`'s is a server (task p20-01), so a unit
+  // handed on still knows where MeshMaster is and has no token to say anything with.
   CHECK(settings.level() == Level::kInfo);
   CHECK(std::string(settings.apn()).empty());
-  CHECK(std::string(settings.serverHost()).empty());
+  CHECK(std::string(settings.serverHost()) == "meshmaster.dk");
+  CHECK(std::string(settings.serverToken()).empty());
   // What was not a setting of this table is still there.
   CHECK(kv.raw("identity") == "7f3a9c02");
   // The PIN is gone, so the next PIN is a new one: the epoch has moved, or a refusal recorded
@@ -232,7 +238,7 @@ TEST_CASE("a corrupt store at boot: the bad values are dropped, the good ones ke
   CHECK_FALSE(settings.isSet(Key::kSwdKhz));
   CHECK(settings.swdKhz() == 125);
   CHECK_FALSE(settings.isSet(Key::kServerUrl));
-  CHECK(std::string(settings.serverHost()).empty());
+  CHECK(std::string(settings.serverHost()) == "meshmaster.dk");  // the default, not nothing
   CHECK_FALSE(settings.isSet(Key::kLtePin));
   CHECK(std::string(settings.pin()).empty());
   CHECK(settings.level() == Level::kInfo);

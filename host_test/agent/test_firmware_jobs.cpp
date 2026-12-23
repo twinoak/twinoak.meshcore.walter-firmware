@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "agent/agent_bench.h"
+#include "core/image/receive.h"
 #include "core/version.h"
 #include "fixtures/coredump_fixture.h"
 #include "fixtures/manifest_files.h"
@@ -114,7 +115,12 @@ TEST_CASE("twinoak.fw.state with no golden image: HELLO's role, board and band, 
     CHECK(bench::member(slot, "band").empty());
   }
 
-  SUBCASE("a silent radio says nothing at all, as before") {
+  SUBCASE("a silent radio says the three words the unit itself would pick an image by") {
+    // Until task p20-02 this slot said `{"slot":0}` and nothing else, and the server picks an
+    // image by role, board and band - so a radio that has never been installed could never be
+    // offered its first one. The words are now the unit's own (core/image/receive.h,
+    // `slotPicksBy`), and `host_test/agent/test_a_base_by_an_offer.cpp` holds the whole slot
+    // against the contract's fixture.
     AgentBench bench;
     bench.world.chip->radioBoots();  // a blank chip: nothing answers HELLO
     bench.modemWorks();
@@ -123,7 +129,12 @@ TEST_CASE("twinoak.fw.state with no golden image: HELLO's role, board and band, 
     CHECK(pass.outcomeOf(Step::kBackend) == Outcome::kDone);
     const std::string slots = bench::objectOf(bench.lastData(1), "slots");
     const std::string slot = slots.substr(1, slots.size() - 2);
-    CHECK(bench::topKeys(slot) == std::vector<std::string>{"slot"});
+    CHECK(bench::topKeys(slot) == std::vector<std::string>{"slot", "role", "board", "band"});
+    CHECK(bench::member(slot, "role") == "repeater");
+    CHECK(bench::member(slot, "board") == "rak4630-single");
+    CHECK(bench::member(slot, "band") == core::image::kDefaultBand);
+    // And nothing of a running image: there is none.
+    CHECK(bench::objectOf(slot, "running").empty());
   }
 }
 
@@ -454,7 +465,7 @@ TEST_CASE("twinoak.fw.offer with into: the slot that already holds the file, and
     REQUIRE_FALSE(data.empty());
     CHECK(bench::member(data, "stored") == "false");
     CHECK(bench::member(data, "reason") ==
-          "`into` names neither the candidate nor the scanner image of the slot");
+          "`into` names neither the candidate nor the scanner image nor the base of the slot");
     CHECK(bench.server().requestsTo(manifest_url) == 0);
     CHECK_FALSE(bench.world.images.read(Which::kCandidate).present);
     CHECK_FALSE(bench.world.images.read(Which::kScanner).present);
@@ -470,7 +481,7 @@ TEST_CASE("twinoak.fw.offer with into: the slot that already holds the file, and
     REQUIRE_FALSE(data.empty());
     CHECK(bench::member(data, "stored") == "false");
     CHECK(bench::member(data, "reason") ==
-          "`into` names neither the candidate nor the scanner image of the slot");
+          "`into` names neither the candidate nor the scanner image nor the base of the slot");
     CHECK(bench.server().requestsTo(manifest_url) == 0);
   }
 

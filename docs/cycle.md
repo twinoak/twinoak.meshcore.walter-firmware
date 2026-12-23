@@ -381,6 +381,13 @@ wake cycle — a person is here and the console is the wake — and a bench sess
 out is ended by the bound by design. Those have no step in the record, so they get no line, no
 journal entry and nothing counted; what the boot log says about them is `restarts`' business.
 
+**Which is why the cable is the last step of provisioning a unit** ([`provisioning.md`](provisioning.md),
+*After it*). Nothing of a bench session goes to the server: the boot says so in a line of its own
+since task p20-01, and `agent wake` is the only way to send anything while a person is here. A
+minute after the cable goes the grace period ends (`core/cycle/wake_guard.h`, `kUsbGraceMs`), the
+bound ends that wake with a reset, and **the boot after it is the unit's first check-in** — a unit
+with a token and nothing else typed is heard from within ten minutes of the cable going.
+
 **Where the 24 bytes came from.** RTC SLOW memory is 8 192 bytes and the pinned modem component's
 own `.rtc.data` is 6 996 of them, so a ninth retained slot of the usual 128 would not fit in what
 was left. `interfaces/retained.h` gives each slot its own room since this task: the first seven

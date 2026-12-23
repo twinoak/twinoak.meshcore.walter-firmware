@@ -750,6 +750,12 @@ extern "C" void app_main() {
   // is handed over here and not in `job_parts` above, because the console is built after the
   // firmware jobs - it is given the agent's probes.
   firmware_jobs.readTheUnitFrom(&console);
+  // ... and the one sequence of S-5a this build has, for the same reason: it is the console's own
+  // member - eleven kilobytes - and since S-5a gained its second way (task p20-03) the job
+  // `twinoak.fw.provision` runs those same seven steps, with a grant of the device-id kind that
+  // only `grantFromJobCommand` makes. One object, one slot lock, so a typed command and a job
+  // cannot both be in the middle of a provision.
+  firmware_jobs.theRadiosBaseFrom(&console.theRadiosBase());
   agent_platform.beginLog(&agentLogLine, agentLogLevel(settings.level()));
   // The loop begun over the seams (docs/library.md §6): the runner and the loop, the identity,
   // the extension, the state the last sleep left in NVS, the kept image read back. The pump the

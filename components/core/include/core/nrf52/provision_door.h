@@ -1,14 +1,16 @@
 // The one door (task p5-02; spec/SYSTEM.md S-5a). Until this task the firmware could not name a
 // register that erases a chip, and S-5 still says nothing automatic ever does. S-5a makes one
-// exception - a person's typed `rak provision <radio> confirm` - and this is the door that
-// exception goes through: the CTRL-AP's ERASEALL and soft reset, the UICR, and the base's flash
-// outside the application's region, each behind a grant that only grantFromTypedCommand() can
-// make (provision_grant.h) and that the door checks against the chip itself. Everything else of
-// the house is as sealed as it was: rail R3 lets the forbidden registers' names into exactly two
-// files, regs.h and provision_door.cpp; rail R3b lets this header be included by
-// components/core/provision/ (the sequence, task p5-03) and nothing else; and every test of the
-// tree that is not about the door runs against a simulated chip whose tripwire fires at the
-// first of any of this.
+// exception - a person's command, typed as `rak provision <radio> confirm` on this unit's console
+// or given for this unit on meshmaster.dk and carried by the one job `twinoak.fw.provision`
+// (S-5a's second way, 2026-12-22; task p20-03) - and this is the door that exception goes
+// through: the CTRL-AP's ERASEALL and soft reset, the UICR, and the base's flash outside the
+// application's region, each behind a grant that only grantFromTypedCommand() and
+// grantFromJobCommand() can make (provision_grant.h) and that the door checks against the chip
+// itself. Everything else of the house is as sealed as it was: rail R3 lets the forbidden
+// registers' names into exactly two files, regs.h and provision_door.cpp; rail R3b lets this
+// header be included by components/core/provision/ (the sequence, task p5-03) and nothing else,
+// and holds the sequence itself to exactly two callers; and every test of the tree that is not
+// about the door runs against a simulated chip whose tripwire fires at the first of any of this.
 //
 // A door is made over an nRF52 session that Nrf52::open() has started - on a closed chip that
 // session stops at kProtected with the debug port connected and powered, which is all the

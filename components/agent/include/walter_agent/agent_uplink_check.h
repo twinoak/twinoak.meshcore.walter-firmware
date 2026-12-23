@@ -23,9 +23,15 @@
 // the one v0.1.6 was condemned by.
 //
 // The rule that keeps a factory image from rejecting itself is unchanged
-// (core/update/uplink_check.h): with no `server.url` there is nothing to reach, the condition
-// does not apply, and the trial confirms on the first two. A server configured and no heartbeat
-// answered inside the trial window is a rollback, which is S-6 doing its job.
+// (core/update/uplink_check.h); **what it is asked of moved on 22 December 2026** (task p20-01).
+// `server.url` has a default since that task, so there is always a host - and what a unit out of
+// the factory has not got is a token. Without one `postHeartbeat` is never called at all
+// (`modem_uplink.h`, `configured()`), so no heartbeat can be answered, every `check()` would say
+// *nothing was sent*, and the window would end in a rollback: the first `self apply` by cable of
+// every unprovisioned unit. So the token is the condition's own question now - `tokenIs(false)`
+// is *not configured*, the condition does not apply, and the trial confirms on the first two. A
+// token set and no heartbeat answered inside the trial window is a rollback, which is S-6 doing
+// its job.
 //
 // Logic: no ESP-IDF include, no heap.
 #pragma once
@@ -55,7 +61,9 @@ class AgentUplinkCheck final : public core::update::UplinkCheck {
 
   core::update::UplinkVerdict check() override {
     ++checks_;
-    if (host_[0] == 0) return core::update::UplinkVerdict::kNotConfigured;
+    // No host this firmware can take apart, or no token: either way this unit sends no heartbeat
+    // and the condition does not apply (task p20-01, see above).
+    if (host_[0] == 0 || !token_) return core::update::UplinkVerdict::kNotConfigured;
     if (reached_) return core::update::UplinkVerdict::kReached;
     // Nothing has gone out since the last look: there is nothing to report, and reporting a
     // failure would spend the trial's one word on a call nobody made (task p14-05).
@@ -70,10 +78,16 @@ class AgentUplinkCheck final : public core::update::UplinkCheck {
     host_ = host != nullptr ? host : "";
     port_ = port;
   }
+  // `server.token` at the console (task p20-01): whether there is one, never which.
+  void tokenIs(bool there) override { token_ = there; }
+  bool token() const { return token_; }
 
  private:
   const char* host_ = core::update::kSelfUpdateServerHost;
   std::uint16_t port_ = core::update::kSelfUpdateServerPort;
+  // No token until a console says there is one: a unit out of the factory has none, and an
+  // object nobody told is an object whose condition does not apply.
+  bool token_ = false;
   bool reached_ = false;
   // A heartbeat has gone out since the last `check()`: what makes a failure news once and not at
   // every turn of the trial's loop (task p14-05).

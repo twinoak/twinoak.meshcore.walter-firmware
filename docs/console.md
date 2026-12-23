@@ -43,6 +43,7 @@ the boot record starts here (a power cut, or the first boot)
 settings: 0 of 11 keys set; log.level info, swd 125 kHz ('get')
 wake: a power-up: the radio was reset with us and is still booting ('wake', 'power')
 wake: a USB host is on the port, so this Walter stays awake while you are here (and for a minute after the cable goes). 'stay' keeps it awake without one
+wake: no wake cycle runs while a host is here, so nothing goes to the server: the first check-in is the wake after the cable goes ('agent wake' sends one now)
 type 'help' for the commands
 >
 ```
@@ -157,7 +158,7 @@ supervisor's stop is printed at every level.
 | `lte time` | the network's time, or a refusal in words when the modem answered with its own default |
 | `lte id` | the modem's IMEI and the SIM's ICCID and IMSI, for the label on the box. **The only place this firmware prints them**, and they are in no log line, no journal entry and no `status` |
 | `http get <url>` | (task p3-02) one GET over TLS whose chain is verified against this build's roots: the status, the headers worth naming (`Content-Type`, `ETag`, `Last-Modified`, `Accept-Ranges`, `Content-Length` or chunked), the first 32 bytes as hex, the size, the time, and (task p9-02) the socket id each of this request's connections took and what the close accounting did. The response is read to 1 KB and cut there. `https://` only; the uplink must be up (`lte up` first). See *HTTPS* |
-| `fetch [base-url] [candidate\|scanner]` | a release from `<base-url>/manifest.json` and `manifest.json.sig` into the store's candidate (default) or scanner image: the three steps, each of the six checks printed as it passes, the image in ranges with every range's line; resumable across wakes. **Minutes.** Never the golden image. With no base URL on the line the `fetch.url` setting is used, and `fetch` says so |
+| `fetch [base-url] [candidate\|scanner\|base]` | a release from `<base-url>/manifest.json` and `manifest.json.sig` into the store's candidate (default) or scanner image, or — with `base` (task p20-02) — the release's `provision` file into the slot's **base**, under §4a's rules and checks 1 to 4 and 5p, exactly as `image receive base` stores it and writing nothing to a radio (*The board's base* below): the three steps, each check printed as it passes, the file in ranges with every range's line; resumable across wakes. **Minutes.** Never the golden image. With no base URL on the line the `fetch.url` setting is used, and `fetch` says so |
 | `trace` | (task p10-06) whether the modem library's own TX and RX lines are going to this port, how many it has printed in this boot and how many had a secret taken out, and the three things to know before using it: it is for the bench, it is not a setting, and it is kept in no `dump`. In the release build it also says the lines are not in this build at all (task p11-01). It reads |
 | `trace modem on\|off` | (task p10-06) switch the library's account of **every AT command and everything the modem answers** on, or off again. It is what a stall is read with (`docs/bench.md`, *HTTPS*) and it ends at the next boot. **It needs a build of its own** (`docs/bench.md` §13): the release build compiles no debug log line, and there the command says so in one line and switches nothing on (task p11-01). The SIM PIN and the server token are taken out of every line before it is printed. `status` says so while it is on |
 | `agent url` | (task p4-03) the server the agent's uplink is configured for (`server.url` as it is used, a trailing slash off), whether `server.token` is set, and the `X-Agent-Version` header every call to it carries - this firmware's own version. It reads; it does not call |
@@ -166,7 +167,7 @@ supervisor's stop is printed at every level.
 | `agent heartbeat` | (task p4-04) the body `POST /agent/v1/heartbeat` would carry, built and **not sent**: the bench's way to compare it with meshmaster.dk's contract fixture by eye. It asks the radio nothing. Since task p13-02 its `errors` object carries **four counters about what woke this unit** beside the library's six — `wakesTimer`, `wakesRadio` (the radio's line with a valid attention), `wakesSpurious` and `wakesSilent` (a wake that sent nothing, whatever woke it) — and the body printed here is byte for byte the body a wake posts. Since task p14-02 it also carries a **`flood` object** whenever the radio speaks link 1.3 — the scope its floods go out in, whether the second flood of a transaction drops it, and the three counts of a flooded transaction as **totals kept across a sleep**; against a radio of 1.2 there is no object at all, as before |
 | `agent obs [pull]` | (task p4-04) the observation ring the agent posts from: how many adverts wait, how many were heard, how many were dropped (the figure the heartbeat carries), what the radio's own ring has lost and how much is still in it, and the last five - the key, how long ago, the hops, the signal and the role, and **never the name** a stranger chose (`spec/LINK-PROTOCOL.md` §7). `agent obs pull` drains the radio's ring into it first (§7's `OBS_PULL`, as many pages as it answers). Since task p15-04 one line more, and only when there is one: **a batch that has gone out and is still waiting for its answer** — how many adverts it holds, since which wake it has been waiting, and the client id meshmaster.dk de-duplicates on. Those adverts are the oldest of the figures above, because the ring keeps them until the server says it has them; the wake is the same number `agent calls` stamps the failure that lost the answer with; and the id is what a row on the exit node's page can be read against. A unit whose posts are answered has no such line |
 | `agent wake` | (task p4-05) one wake of the agent's loop now, through the backend seam the wake cycle's step 8 runs: **the radio asked who it is first** - a `HELLO` when there is no session and then `IDENTITY`, so that a job for the unit's own repeater can be told from a neighbour's (task p8-04) - then the offline buffer flushed, one heartbeat with this wake's intent, the claim, and the jobs the claim handed over: a neighbour's over the mesh, the unit's own through the local door, a firmware job into a slot or onto the chip. It restores the loop's retained state before the wake and saves it after, as a real wake across a sleep does. The uplink must be up (`lte up` first); **no `rak hello` is needed before it**, and a radio that does not answer one leaves the wake claiming only this unit's own `twinoak.*` job types, which one line says. Its last line is the seam's own answer in three words rather than two (task p10-02): *the backend answered*, or why nothing was sent — *a wait still owed*, *no uplink*, *not configured*, *halted on a 401*. **Since task p18-02 a wake may claim more than once** — the band of the battery says how many — and one line says how many claims it made, how many jobs they ran and why the last claim was the last (`docs/cycle.md`'s seven words). See *The agent's identity* |
-| `agent jobs` | (task p4-05) the last ten jobs as the agent's library remembers them: the id, the type, the outcome, how many transactions each took and how long, and whether a result is still waiting in the offline buffer for the next wake to post. Then (task p9-04) the two blocks the library cannot write: `local`, the door's counters and this radio's key shortened, and `begun`, the last ten jobs **by the repeater they named** - the local door, or the mesh and whose key it was. **A job the local door answered shows `0` transactions** (task p9-05): it spends no airtime and waits for none, so there is nothing of the budget to count, and the whole of a 34-line `config.read` of this unit's own repeater now takes seconds. The `firmware` block's third line counts the **progress** reports an offer's download and an apply's journal posted and how many of those the server would not take or never answered (task p14-04) - a page that says nothing while a radio is being flashed is read there first. Its **fourth** line is the sessions of the radio as a scanner (task p16-04): how many `twinoak.noisescope.session` jobs were begun and how many refused before the radio was touched, and how many of a scanner's lines went into a post and how many of those were in posts nothing answered - *they may have arrived*, which is the one thing the result cannot promise - and (task p18-03) how many **steps lost bytes at the port**, which is a measurement nobody has and the one thing a reader of a step cannot work out. The `owed` line under the block says which of the two kinds of owed result is waiting: the Walter's own apply, which follows its trial, or a session, which follows the wake that ends it. Since task p18-02 a **`claims`** line comes first: how many claims the last wake made, how many jobs they ran together, and why the last claim was the last — *nothing waiting*, *the band's number*, *no room*, *no transactions*, *a result kept*, *the radio is away*, *a claim failed* (`docs/cycle.md`). A wake that made none says so, with the claim step's own outcome beside it. It reads; it runs nothing |
+| `agent jobs` | (task p4-05) the last ten jobs as the agent's library remembers them: the id, the type, the outcome, how many transactions each took and how long, and whether a result is still waiting in the offline buffer for the next wake to post. Then (task p9-04) the two blocks the library cannot write: `local`, the door's counters and this radio's key shortened, and `begun`, the last ten jobs **by the repeater they named** - the local door, or the mesh and whose key it was. **A job the local door answered shows `0` transactions** (task p9-05): it spends no airtime and waits for none, so there is nothing of the budget to count, and the whole of a 34-line `config.read` of this unit's own repeater now takes seconds. The `firmware` block's third line counts the **progress** reports an offer's download and an apply's journal posted and how many of those the server would not take or never answered (task p14-04) - a page that says nothing while a radio is being flashed is read there first. Its **fourth** line is the sessions of the radio as a scanner (task p16-04): how many `twinoak.noisescope.session` jobs were begun and how many refused before the radio was touched, and how many of a scanner's lines went into a post and how many of those were in posts nothing answered - *they may have arrived*, which is the one thing the result cannot promise - and (task p18-03) how many **steps lost bytes at the port**, which is a measurement nobody has and the one thing a reader of a step cannot work out. A line for **the radio's base by a job** (task p20-03) follows it only when one has been asked for: how many `twinoak.fw.provision` jobs ran, checks and provisions alike, and how many of them wrote the base. The `owed` line under the block says which of the two kinds of owed result is waiting: the Walter's own apply, which follows its trial, or a session, which follows the wake that ends it. Since task p18-02 a **`claims`** line comes first: how many claims the last wake made, how many jobs they ran together, and why the last claim was the last — *nothing waiting*, *the band's number*, *no room*, *no transactions*, *a result kept*, *the radio is away*, *a claim failed* (`docs/cycle.md`). A wake that made none says so, with the claim step's own outcome beside it. It reads; it runs nothing |
 | `agent state` | (task p4-05) the loop's retained state as it stands: whether it has ever heartbeated, the poll interval it will sleep by, any hold a server asked for, the counters the heartbeat carries, and whether a kept image is waiting in the agent's flash window. Since task p10-01 the hold's line ends with **what the sleep took off it**, and since task p14-06 with **what measured it**: `hold 0 ms left; 30 s owed before the sleep, 810 s away, by the sleep timer` for a timer wake, `399 s away, by the radio's uptime` for every other kind of wake (the radio never sleeps, so its `uptime_s` across the sleep is the measure), and `nothing could measure how long this board was away` when there was no reading, when the radio answered nothing, or when it restarted with the board — which is the one case left in which the wait is owed whole. Since task p13-01 it also says **whether this unit's clock is set and where it came from**, because every epoch above it — the last heartbeat, a result's timestamps — is that clock's and a unit that never attached has none. Since tasks p14-05 and p14-06 a **line of its own** follows it when a wake did not put the wait back at all — `300 s of a wait was laid aside: this image is on trial`, `…: a rollback's result is owed`, or `…: a person asked for this Walter` for a wake carrying §8's attention reason 4 — and a last line says how many heartbeats a trial asked for of its own and how many of its asks the library's wait held off. Since task p14-02 one line is **the flood scope and its three counts** — `flood: scope dk, answered scoped 5 / unscoped 0 / none 56 in all; the second flood of a transaction goes unscoped` — the same three the heartbeat carries, as totals since the unit was made and not since this boot, and the rule in the agent library's own words (*this mesh says nothing about scope* for a radio of 1.2, which is `scope none`). A **second** flood line appears only on a unit that has had a flood go out in a scope it had not asked for — a `region default` changed under its feet — because that many of the three may be under the wrong one; on a healthy unit there is no such line. It reads; it runs nothing |
 | `agent calls` | (task p13-02) **the last eight calls to the server that did not come back 2xx**, newest first: which call it was (config, heartbeat, observations, claim, a result, a lease, progress, a download range, and - task p16-04 - *scanner lines*, the one call of the nine that is this firmware's own and not the library's), what came back — the HTTP status, or that nothing answered and how far the uplink had got — the wake's number, and the epoch when this unit's clock was set. **401 and 429 are in it**, which the heartbeat's `httpFailures` leaves out: the question is what came back. Kept in the settings store, so a deep sleep and a power cut both leave it where they found it, and written only when a call failed. It is the answer to *httpFailures 512* with nothing behind it. Since task p15-02 the list is followed by **what the modem said in the newest of them** — the socket that call was on, the bytes that went out, how many asks for bytes the modem answered *nothing buffered yet*, and then each thing that happened after the request went out, with how long after: a receive that returned bytes, a receive that failed (with how long the command took and the modem's `+CME ERROR` number, or that nothing answered at all), a ring with the length the modem announced, and the close. A dozen of them and a count of the rest, in a value of its own that a sleep, a restart and a power cut all leave alone. It is the half of a stalled call that nothing but the modem library's trace build could say before, and it is numbers only: no byte of a body, a header, a token or a name is in it. A record written by v0.1.8 can hold one more moment — *asked again after that: …*, the one more ask that firmware made after a failed receive (task p15-03) and that task p15-05 took out again; it is still printed, because that is the only reading anybody has of what the modem answered it. **And since task p15-07 a second block under it**: what the modem said in **the latest call of this boot that the server answered** — the call a failed one is read against, which until then there was nothing of. It is the same lines, with two things more. Every receive that returned bytes now says **when it was asked** as well as when it came back (`+40 ms (asked at +20 ms)`), the failed receive too, so a read can be placed against the rings in both blocks; and a call something answered ends with **what the answer said of itself** — the status, whether it was framed by a length, by chunks or by the close, how many bytes of body were read, whether it said `Connection: close`, and whether the other end's close was handed over before or after the last byte (often not at all before the call ended, because a body framed by a length ends on its last byte). That block is **in RAM and in no value of the store**: keeping it would be a write to flash at every good wake, and it does not need to be kept — a report is made in the middle of a wake, straight after the calls that worked. A sleep takes it, and the line is then *no call has been answered in this boot, so there is nothing to lay beside it*. The kept record of a failed call says nothing of an answer at all: those four facts are not among its stored bytes, which is why a record written by any earlier firmware still reads exactly as it did. It reads; it runs nothing |
 
@@ -211,8 +212,8 @@ application slots, so that a factory image cannot reach it
 | `lte.apn` | 1 to 63 printable characters | none: the network's default APN is used, which is what a Danish LTE-M SIM wants |
 | `lte.pin` | 4 to 8 digits; **secret**, never printed | none: no PIN is sent, and a card that asks for one is reported `sim-locked` |
 | `lte.psm` | `off`, `on` | `off`: the modem's radio is put down between wakes (task p3-01's own default) |
-| `server.url` | `https://host[:port][/path]`, the scheme required, at most 128 characters | none: the agent makes no call, and a self-update's third condition does not apply |
-| `server.token` | printable, at most 160 characters; **secret**, never printed | none: the agent makes no call (one comes from `/exit-nodes/new` on meshmaster.dk) |
+| `server.url` | `https://host[:port][/path]`, the scheme required, at most 128 characters | `https://meshmaster.dk`: meshmaster.dk is the server; with no token the agent still makes no call |
+| `server.token` | printable, at most 160 characters; **secret**, never printed | none: the agent makes no call, and a self-update's third condition does not apply (one comes from `/exit-nodes/new` on meshmaster.dk) |
 | `fetch.url` | `https://host[:port][/path]`, at most 128 characters | none: `fetch` needs a base URL on the line |
 | `wake.interval` | `auto`, or 5 to 10080 minutes | `auto`: the battery chooses the interval (task p3-04) |
 | `wake.radio` | `on`, `off`: may a start bit from the radio wake the Walter | `on` |
@@ -220,8 +221,11 @@ application slots, so that a factory image cannot reach it
 | `log.level` | `error`, `warn`, `info`, `debug` | `info` |
 | `unit.name` | 1 to 32 printable characters, a label for a person | none: the unit has no label |
 
-There is no `unset <key>`: `erase confirm` is what makes a key unset again, because the one thing
-a half-provisioned unit must not do is look provisioned.
+There is no `unset <key>`: `erase confirm` is what makes a key unset again. **The one key a
+person has to type is `server.token`** — it is what provisions a unit, because the agent makes no
+call without one whatever `server.url` says — and the other four of what the guide used to ask for
+are the same on every unit of this firmware: there is one MeshMaster (`server.url`'s default), a
+Danish LTE-M SIM wants neither an APN nor a PIN, and `unit.name` is a label.
 
 ### What happens when one changes
 
@@ -233,8 +237,8 @@ reaches:
 | `lte.apn` | the next time the uplink is brought up ('lte up', or the next wake) — the APN is sent when the packet context is defined, and a modem reset now would lose a card that had just been unlocked |
 | `lte.pin` | at once: a refusal remembered against the old PIN is forgotten, and the next uplink sends the new one. Typing the *same* PIN again changes nothing, which is the point: three refusals block a card, and a refused PIN is never sent a second time (`core/uplink/policy.h`, *The PIN*) |
 | `lte.psm` | the next time the uplink is brought up |
-| `server.url` | at once: the host the agent's calls and a self-update's trial must reach. A URL with no host this firmware can reach — a port over 65535, say — leaves no server configured, and the trial's third condition does not apply rather than failing |
-| `server.token` | kept for the agent's calls ('agent probe', and every wake's heartbeat); nothing else reads it |
+| `server.url` | at once: the host the agent's calls and a self-update's trial must reach. A URL with no host this firmware can reach — a port over 65535, say — leaves no server configured, and the trial's third condition does not apply rather than failing. Unset, the default `https://meshmaster.dk` is what is in force, and `erase confirm` comes back to it |
+| `server.token` | kept for the agent's calls ('agent probe', and every wake's heartbeat); nothing else reads it. One line follows the reply: *the first check-in is the wake after the cable goes, about a minute later; 'lte up' then 'agent wake' runs one now* — because on a unit whose other keys are defaults this is the last thing typed |
 | `fetch.url` | the next `fetch` typed with no base URL |
 | `wake.interval` | the next time the interval is chosen, at the end of a wake (task p3-04) |
 | `wake.radio` | the next time the Walter goes to sleep (task p3-04) |
@@ -418,8 +422,29 @@ the board's **base**: one Intel HEX file per board, carried by a release of the 
 as its image's `provision` file (`spec/FIRMWARE-MANIFEST.md` §4a).
 
 The Walter keeps one base per radio slot, beside the three images, and **storing one writes
-nothing to a radio**: giving a radio its base is `rak provision <device id> confirm`, typed by a
-person (`spec/SYSTEM.md` S-5a), and nothing automatic can reach it.
+nothing to a radio**: giving a radio its base takes a person's command (`spec/SYSTEM.md` S-5a) —
+`rak provision <device id> confirm` typed here, or the same consent given for this unit on
+meshmaster.dk and carried by the one job `twinoak.fw.provision` (task p20-03). Nothing automatic
+reaches it either way.
+
+**Two ways in, both of them a file and neither of them a radio.** `image receive base` takes it
+over the cable from `walterctl push --as base`; `fetch <base-url> base` takes it from a release on
+a server, through the same §4a rules, the same two store doors and the same record (task p20-02) —
+so a person at a cable with no `walterctl` can give a slot its base, and meshmaster.dk can offer
+one to a unit on a mast (`twinoak.fw.offer`'s `into: base`, [`update.md`](update.md)).
+
+```
+> fetch https://meshmaster.dk/agent/v1/firmware/7 base
+fetch: https://meshmaster.dk/agent/v1/firmware/7 into the base of slot 0: manifest.json, its .sig, checks 1 to 4 and 5p, the provision file
+fetch: check 1, the signature: passed (key this build trusts)
+fetch: check 2, the manifest: passed
+fetch: check 3, the image for this slot: passed - twinoak-base-rak4630-s140-6.1.1.hex, 471028 bytes, version 0.3.0+abc1234
+fetch: check 5p, the manifest's region against this build's: passed
+...
+fetch: check 4, the file's size and hash: passed
+fetch: check 5p, the base against this build's region for the board: passed
+fetch: stored: 0.3.0+abc1234 (twinoak-base-rak4630-s140-6.1.1.hex, 471028 bytes) is the board's base; 'image list' shows it
+```
 
 ```
 > image list
@@ -513,6 +538,14 @@ RUI3 and has none of the MBR, SoftDevice and bootloader our images are linked ag
 (§4a) is in the store (`image receive base`, *The board's base* above); this command puts it on
 the radio, and it is **the only thing in this firmware that erases a chip or writes UICR** —
 through one door that nothing automatic can reach (`README.md`, the rails).
+
+**The same sequence has a second door since 22 December 2026** (task p20-03): the job
+`twinoak.fw.provision`, which is this command's own object run from a claim when a person has
+named the radio on meshmaster.dk. It can do less than this command — an open access port only,
+never `locked` or `locked:<key16>` — and it refuses unless the unit holds no golden image for the
+slot, nothing answered a HELLO in the wake, and the chip does not hold this base already.
+[`provisioning.md`](provisioning.md), *A factory radio*, has the two side by side, and
+[`update.md`](update.md) has the job.
 
 | Command | What it does |
 |---|---|
@@ -914,8 +947,8 @@ existed - the default log level is unchanged, and only this command raises the l
 ## The agent's uplink
 
 From task p4-03 (`components/agent/modem_uplink.h`; `docs/ARCHITECTURE.md` §13). Two lines, no
-slot; `agent probe` needs the uplink up (`lte up` first) and both `server.url` and `server.token`
-set, and is refused in one line otherwise. Every call the agent makes to meshmaster.dk goes the
+slot; `agent probe` needs the uplink up (`lte up` first) and a `server.token` (`server.url` has a
+default), and is refused in one line otherwise. Every call the agent makes to meshmaster.dk goes the
 same road this command does: one request of the HTTPS client above, the chain verified, the token
 read from `server.token` for the call and wiped after it, `X-Agent-Version` this firmware's own.
 
@@ -927,8 +960,9 @@ agent url: https://meshmaster.dk
 ```
 
 `agent url` reads and does not call. The token is never printed: *set* or *unset*, as `get
-server.token` says it. Without a URL it says `server.url unset (the agent makes no call)`, and
-*not configured* until both are there.
+server.token` says it. The URL above is a unit on which nobody typed one: it is `server.url`'s
+default. With no token a third line follows, *not configured: no token, so no call is made ('set
+server.token <token>')*, and nothing is sent until one is typed.
 
 ```
 > agent probe
@@ -1086,6 +1120,15 @@ a sleep ends.
 | the timer | the check-in. The interval is the battery's (`docs/power.md`) unless `wake.interval` says otherwise |
 | the radio's line | a start bit on `WALTER_RX` (GPIO8, an RTC pin), low level, with the chip's pull-up held through the sleep so that a radio which is off, resetting or being flashed cannot hold the Walter awake. `wake.radio off` turns it off |
 | **USB: no** | this chip cannot wake from deep sleep when a cable is plugged in — `esp_sleep_enable_usb_wakeup()` answers `ESP_ERR_NOT_SUPPORTED` on the ESP32-S3 and the one USB wake ESP-IDF has is light sleep's. So the rule is: **a person presses reset, and a boot that finds a USB host stays awake** — while the host is there and for a minute after the cable goes. The boot says so in a line of its own, and `wake` and `status` repeat it |
+
+**What happens when the cable comes out**, which is the last step of provisioning a unit
+([`provisioning.md`](provisioning.md)): a boot that found a host **runs no wake cycle at all** —
+the console is the wake, and nothing of it goes to the server ([`cycle.md`](cycle.md)). A minute
+after the host goes the grace ends, the bound on the wake has nothing holding it off, and the wake
+is ended by a reset. The boot after that one finds no host, runs the wake cycle, and **that** is
+the unit's first check-in: a unit whose token was typed and whose cable was pulled is heard from
+within ten minutes, with nothing else typed. `agent wake` (after `lte up`) runs one over the cable
+for a person who would rather watch it than wait.
 
 A wake on the radio's line listens for up to §8's **whole repeat window** — about eleven seconds:
 the radio sends `0x00 0x00`, waits 300 ms and then repeats the event every second, ten times, and

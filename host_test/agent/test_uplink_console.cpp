@@ -139,17 +139,20 @@ TEST_CASE("agent url: the server, the version header and whether a token is set 
   CHECK(rig.http.socket.opens == 0);  // it reads; it does not call
 }
 
-TEST_CASE("agent url without a token or a URL says what is missing") {
+TEST_CASE("agent url with nothing set: the default URL, no token, and what is missing") {
   Rig rig;
   rig.kv.powerCut();
   rig.settings.begin();
   std::string text = rig.run("agent url");
-  CHECK(has(text, "agent url: server.url unset"));
+  // Since task p20-01 there is always a URL - `server.url`'s default - so the only half that can
+  // be missing is the token, and the line says *that*: "both are needed" sent a person at a cable
+  // looking for a URL to type.
+  CHECK(has(text, "agent url: https://meshmaster.dk"));
   CHECK(has(text, "server.token unset"));
-  CHECK(has(text, "not configured"));
+  CHECK(has(text, "not configured: no token, so no call is made ('set server.token <token>')"));
   rig.lteUp();
   text = rig.run("agent probe");
-  CHECK(has(text, "error: agent probe: not configured"));
+  CHECK(has(text, "error: agent probe: not configured: this unit has no token"));
   CHECK(rig.http.socket.opens == 0);
 }
 

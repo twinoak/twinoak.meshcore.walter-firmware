@@ -52,11 +52,17 @@
 // commits. A failure anywhere leaves the radio erased or as it was, and the command starts from
 // erased, so it is simply run again: no journal (S-5a).
 //
-// Who may call this: the console, from a typed line, with a grant it made from that line
-// (core/nrf52/provision_grant.h). Rail R3b holds that nothing else includes the door; a later
-// MeshMaster job (S-5a, *later*) would call run() with a grant of its own and get exactly these
-// checks. No ESP-IDF include, no heap; one Provision is ~11 KB (the base's reader and its
-// window, two run buffers) and belongs in static storage, which the console is.
+// Who may call this: **two callers, and S-5a names them both** (amended 2026-12-22, task p20-03).
+// The console, from a typed line, with a grant it made from that line; and the one job
+// `twinoak.fw.provision` (components/agent/firmware_jobs.cpp), with a grant made by
+// `grantFromJobCommand` from the device id a person typed on meshmaster.dk - which can be of the
+// device-id kind and of no other (core/nrf52/provision_grant.h). Both get exactly the checks
+// below, because both go through run(): nothing the server says is believed here, and the job
+// asks five conditions of its own before it calls at all (tasks/phase-20/CONTRACT.md §3). Rail
+// R3b holds the list to those two and nothing else includes the door. No ESP-IDF include, no
+// heap; one Provision is ~11 KB (the base's reader and its window, two run buffers) and belongs
+// in static storage, which the console is - and the console's is the one this build has, handed
+// to the job in main/.
 #pragma once
 
 #include <cstddef>
@@ -202,6 +208,10 @@ struct Result {
   std::uint32_t uicr_words = 0;
   std::uint32_t approtect_written = 0;    // the word written at UICR.APPROTECT (kErasedWord: none)
   std::uint32_t verified_words = 0;
+  // check(slot, true) only (task p20-03): the compare was run, and what it said. `holds_base` is
+  // false when it was not run at all - the port was closed, there was no base, nothing was asked.
+  bool base_compared = false;
+  bool holds_base = false;
   std::uint32_t approtect_read = 0;
   std::uint32_t mismatch_address = 0;
   std::uint32_t mismatch_expected = 0;
@@ -232,7 +242,17 @@ class Provision {
 
   // `rak provision check`: steps 1 and 2 with nothing written and no grant - what the radio is,
   // what the table would do, the base in the store, and `next` the exact line to type.
-  Result check(board::Slot slot);
+  //
+  // **`compare_base` reads the base back off the chip and compares it, with nothing written**
+  // (task p20-03, the contract's `held`): step 6's own compare, run before step 4 ever could,
+  // so that a chip which already holds this base is left as it is - it needs an image, not a
+  // base. `holds_base` is the answer and a difference is not a failure: the first word that
+  // differs ends the pass and the result says `holds_base` false, with `status` still whatever
+  // the attach made of the radio. Only on a port that reads open and only with a base in the
+  // store; a read that **fails** is kVerifyFailed, as it is in step 6. It is a second pass over
+  // the whole base - tens of seconds of the debug port on a real radio - which is why the
+  // console's own `check` does not ask for it.
+  Result check(board::Slot slot, bool compare_base = false);
 
   // `rak provision <radio> confirm`: the whole sequence with the grant the console made from
   // the typed text. One grant, one run.
@@ -256,6 +276,9 @@ class Provision {
   bool identifyAndLookUp(Session& s, Result* r);
   bool erase(Session& s, Result* r);
   bool writeBase(Session& s, Result* r);
+  // Every word of the base read back off the chip and compared, run by run. Step 6 is this plus
+  // UICR.APPROTECT; `check(slot, true)` is this alone, before anything has been written.
+  bool compareWords(Session& s, Result* r);
   bool verifyBase(Session& s, Result* r);
   bool resetAndLook(Session& s, board::Slot slot, Result* r);
   bool flushRun(Session& s, Result* r, std::uint64_t at, std::size_t n);

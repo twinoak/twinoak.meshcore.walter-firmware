@@ -305,6 +305,12 @@ void Console::begin() {
     if (w.usb_host && says(settings::Level::kInfo)) {
       print("wake: a USB host is on the port, so this Walter stays awake while you are here "
             "(and for a minute after the cable goes). 'stay' keeps it awake without one\n");
+      // **And what a bench session is**, which nothing said before task p20-01: a boot that
+      // finds a host runs no wake cycle at all (main/main.cpp, docs/cycle.md), so a person who
+      // has just typed `set server.token` and is watching the port sees nothing go to the
+      // server. The first check-in is the boot after the cable goes.
+      print("wake: no wake cycle runs while a host is here, so nothing goes to the server: the "
+            "first check-in is the wake after the cable goes ('agent wake' sends one now)\n");
     }
   }
   print("type 'help' for the commands\n");
@@ -2546,7 +2552,8 @@ void Console::imageReceive(image::Which which) {
   print("  FIRMWARE-MANIFEST section 5 run here - the laptop is not trusted\n");
   if (base) {
     print("  (a base is the board's MBR, SoftDevice and bootloader as Intel HEX, section 4a: it\n"
-          "  is written to a radio only by `rak provision`, and by nothing automatic)\n");
+          "  is written to a radio by a person's command and by nothing automatic - `rak provision`\n"
+          "  here, or the device id typed on meshmaster.dk)\n");
   }
 }
 
@@ -3936,19 +3943,23 @@ bool Console::agentOk() {
 
 void Console::agentUrl() {
   if (!agentOk()) return;
-  const char* url = agent_->url();
-  // The URL and the version header, and whether a token is set - never the token (S-12).
-  printf("agent url: %s%s\n", url[0] != 0 ? url : "server.url unset", url[0] != 0 ? "" : " (the agent makes no call)");
+  // The URL and the version header, and whether a token is set - never the token (S-12). The URL
+  // is always a URL since task p20-01 (`server.url`'s default), so the only half that can be
+  // missing is the token, and the line says *that* rather than "both are needed": a person who
+  // read the old line went looking for a URL to type.
+  printf("agent url: %s\n", agent_->url());
   printf("  X-Agent-Version: %s\n", agent_->version());
   printf("  server.token %s\n", agent_->tokenSet() ? "set" : "unset");
-  if (!agent_->configured()) print("  not configured: both are needed before a call is made\n");
+  if (!agent_->configured()) {
+    print("  not configured: no token, so no call is made ('set server.token <token>')\n");
+  }
 }
 
 void Console::agentProbe() {
   if (!agentOk() || !uplinkUp()) return;
   if (!agent_->configured()) {
-    print("error: agent probe: not configured: server.url and server.token are needed ('set server.url "
-          "https://...', 'set server.token ...')\n");
+    print("error: agent probe: not configured: this unit has no token ('set server.token <token>'; "
+          "'agent url' says what the server is)\n");
     return;
   }
   printf("agent probe: GET %s/agent/v1/config with the token (the chain is verified against this build's "
@@ -4217,19 +4228,30 @@ void Console::fetch(const char* base_url, image::Which which) {
     base_url = settings_->fetchUrl();
     printf("fetch: no base URL given; using fetch.url\n");
   }
-  printf("fetch: %s into the %s image of slot %u: manifest.json, its .sig, the six checks, the image\n",
-         base_url, image::name(which), static_cast<unsigned>(slot_.index));
+  // The base is not an image (§4a), so neither line calls it one: `image receive base` and
+  // `image list` say *the board's base*, and the checks it passes are 1 to 4 and 5p and not the
+  // six (task p20-02).
+  const bool base = which == image::Which::kBase;
+  if (base) {
+    printf("fetch: %s into the base of slot %u: manifest.json, its .sig, checks 1 to 4 and 5p, the "
+           "provision file\n",
+           base_url, static_cast<unsigned>(slot_.index));
+  } else {
+    printf("fetch: %s into the %s image of slot %u: manifest.json, its .sig, the six checks, the image\n",
+           base_url, image::name(which), static_cast<unsigned>(slot_.index));
+  }
   http_->setTrace(&out_);
   const update::FetchResult r = fetch_->run(base_url, which, slot_, net::Budget{});
   http_->setTrace(nullptr);
   switch (r.verdict) {
     case update::FetchVerdict::kStored:
-      printf("fetch: stored: %s (%s, %lu bytes) is the %s image; 'image list' shows it\n", r.version,
-             r.file_name, static_cast<unsigned long>(r.expected), image::name(which));
+      printf("fetch: stored: %s (%s, %lu bytes) is the %s%s; 'image list' shows it\n", r.version,
+             r.file_name, static_cast<unsigned long>(r.expected),
+             base ? "board's base" : image::name(which), base ? "" : " image");
       return;
     case update::FetchVerdict::kRefused:
-      printf("fetch: refused at %s: %s; nothing stored, the slot is empty\n",
-             image::describe(r.check), r.why);
+      printf("fetch: refused at %s: %s; nothing stored, the %s is empty\n",
+             image::describe(r.check), r.why, base ? "base" : "slot");
       return;
     case update::FetchVerdict::kBudget:
       printf("fetch: stopped on the budget with %lu of %lu bytes in flash: %s\n",
@@ -4406,8 +4428,11 @@ void Console::erase() {
         "counts are untouched\n");
   // Everything falls back now, and the things that hold a copy of a setting have to be told.
   applySettings();
-  printf("the fallbacks are in force: log.level %s, swd %ld kHz, no APN, no PIN, no server\n",
-         settings::name(settings_->level()), static_cast<long>(settings_->swdKhz()));
+  // `server.url` is the one fallback that is a value and not an absence (task p20-01): a unit
+  // handed on still knows where MeshMaster is, and still has no token to say anything with.
+  printf("the fallbacks are in force: log.level %s, swd %ld kHz, no APN, no PIN, no token, "
+         "server.url %s\n", settings::name(settings_->level()),
+         static_cast<long>(settings_->swdKhz()), settings_->serverUrl());
 }
 
 // What must happen when a key changes, in one place. The table's `effect` column (keys.cpp) says
@@ -4448,6 +4473,8 @@ void Console::settingChanged(const settings::KeyDef& key) {
       if (server_ != nullptr) {
         server_->setServer(settings_->serverHost(), settings_->serverPort());
         if (settings_->serverHost()[0] == 0) {
+          // Not an unset key any more (task p20-01): a URL that passed `validate` and that
+          // core/net/url.h will not take apart - a port over 65535, say.
           print("the URL has no host this firmware can reach: no server is configured and a "
                 "self-update's third condition does not apply\n");
         } else {
@@ -4475,10 +4502,24 @@ void Console::settingChanged(const settings::KeyDef& key) {
       printf("%s\n", key.effect);
       return;
     case settings::Key::kServerToken:
+      // Read where it is used and nowhere kept: by the agent's uplink, at every call.
+      printf("%s\n", key.effect);
+      // **And then the one thing a person at the cable wants to know** (task p20-01): the token
+      // is the last thing typed on a unit whose other four keys are defaults, so what follows the
+      // `ok` is what follows the cable. A boot with a USB host runs no wake cycle (docs/cycle.md),
+      // so nothing goes out while a person is here; the wake bound ends this wake a minute after
+      // the cable goes (core/cycle/wake_guard.h, kUsbGraceMs), the boot after it is a unit on a
+      // mast, and that wake's heartbeat is the first the server sees. `agent wake` runs one now,
+      // over the cable, for a person who would rather watch it than wait.
+      // A token is one to a hundred and sixty characters, so a `set` that got here set one.
+      if (server_ != nullptr) server_->tokenIs(true);
+      print("the first check-in is the wake after the cable goes, about a minute later; "
+            "'lte up' then 'agent wake' runs one now\n");
+      return;
     case settings::Key::kFetchUrl:
     case settings::Key::kUnitName:
-      // Read where they are used and nowhere kept: the token by the agent's uplink,
-      // `fetch.url` by the next `fetch`, `unit.name` by `status`. Nothing to tell anybody.
+      // Read where they are used and nowhere kept: `fetch.url` by the next `fetch`, `unit.name`
+      // by `status`. Nothing to tell anybody.
       printf("%s\n", key.effect);
       return;
     case settings::Key::kCount:
@@ -4499,7 +4540,12 @@ void Console::applySettings() {
                                                  : interfaces::PowerSavingMode::kOff,
                                 uplink::kPsmTauSeconds, uplink::kPsmActiveSeconds);
   }
-  if (server_ != nullptr) server_->setServer(settings_->serverHost(), settings_->serverPort());
+  if (server_ != nullptr) {
+    server_->setServer(settings_->serverHost(), settings_->serverPort());
+    // And whether there is a token (task p20-01): with the URL defaulted, that is what tells a
+    // provisioned unit from a unit out of the factory, and the third condition reads it.
+    server_->tokenIs(settings_->isSet(settings::Key::kServerToken));
+  }
   if (duty_ != nullptr) duty_->settingsChanged();
 }
 

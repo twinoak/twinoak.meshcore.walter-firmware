@@ -651,8 +651,11 @@ Parsed parseHttp(char* rest) {
   return p;
 }
 
-// `fetch <base-url> [candidate|scanner]` (task p3-02): a release into the store. The default is
-// the candidate slot; golden is never a target (it is reached by a promotion).
+// `fetch <base-url> [candidate|scanner|base]` (task p3-02, and the base at task p20-02): a release
+// into the store. The default is the candidate slot; golden is never a target (it is reached by a
+// promotion). `base` takes the release's `provision` file into the slot's base, which is what
+// `walterctl push --as base` over a cable did and nothing else could - so a person at a cable
+// needs no second tool either, and nothing is written to a radio by it.
 Parsed parseFetch(char* rest) {
   // No base URL at all: the `fetch.url` setting (task p3-03). The console is the one that knows
   // whether there is one, so an empty url here means "use the setting" and not a refusal.
@@ -672,6 +675,11 @@ Parsed parseFetch(char* rest) {
     p.command.which = static_cast<std::uint8_t>(image::Which::kScanner);
     return p;
   }
+  if (std::strcmp(rest, "base") == 0) {
+    Parsed p = accept(Verb::kFetch);
+    p.command.which = static_cast<std::uint8_t>(image::Which::kBase);
+    return p;
+  }
   char* url = rest;
   char* which = url;
   while (*which != 0 && !isSpace(*which)) ++which;
@@ -685,16 +693,20 @@ Parsed parseFetch(char* rest) {
   if (*which == 0) return p;
   char* after = which;
   while (*after != 0 && !isSpace(*after)) ++after;
-  if (*after != 0) return refuse("fetch takes a base URL and one word: fetch <base-url> [candidate|scanner]");
+  if (*after != 0) return refuse("fetch takes a base URL and one word: fetch <base-url> [candidate|scanner|base]");
   if (std::strcmp(which, "candidate") == 0) return p;
   if (std::strcmp(which, "scanner") == 0) {
     p.command.which = static_cast<std::uint8_t>(image::Which::kScanner);
     return p;
   }
+  if (std::strcmp(which, "base") == 0) {
+    p.command.which = static_cast<std::uint8_t>(image::Which::kBase);
+    return p;
+  }
   if (std::strcmp(which, "golden") == 0) {
     return refuse("fetch: the golden image is reached by a promotion (rak update), not by a fetch");
   }
-  return refuse2("fetch: not one of candidate, scanner: ", which);
+  return refuse2("fetch: not one of candidate, scanner, base: ", which);
 }
 
 }  // namespace

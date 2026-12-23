@@ -1,9 +1,11 @@
 # Provisioning a Walter
 
-What a person types to make a Walter theirs: the APN its SIM wants, the SIM's PIN if the card has
-one, **the server it checks in with and the token it checks in by**, and a name so that the unit
-says which unit it is. Over the module's USB-C and nothing else — not over the air, not over the box link,
-not from a server ([`console.md`](console.md) is every command and every key).
+**One line: `set server.token <token>`.** That is what makes a Walter theirs, and everything else
+has a default that is right — there is one MeshMaster (`server.url`), a Danish LTE-M SIM wants
+neither an APN nor a PIN, and the unit's name is a label. The token is typed over the module's
+USB-C and nothing else — not over the air, not over the box link, not from a server
+([`console.md`](console.md) is every command and every key). What *may* also be set, when a SIM or
+a server is not the usual one, is below the needed line.
 
 **The session below is a host test.** `host_test/core/console/test_provisioning_doc.cpp` reads this
 file, types every line after a `> ` prompt into the firmware's own console and compares what comes
@@ -13,18 +15,26 @@ is how the lines carrying a time, a count or a version are written.
 
 ## Before the cable
 
-- the unit built and flashed (`bench.md` §1), so that it boots and the console answers;
-- the SIM in its holder, and the PIN from the operator if the card has one — **a card has three
-  tries**, and this firmware never sends a PIN that has been refused once
+- **the SIM activated with its operator.** First, before anything else, and the one step nothing
+  on this unit can tell you about: a card that was never activated attaches to nothing and the
+  console says `no network` for ever. Thomas's are NexCon's ([nexcon.io](https://nexcon.io)):
+  activate the card on their page, and such a card needs **neither an APN nor a PIN** — leave both
+  unset.
+- the SIM in its holder, and the PIN from the operator **if the card has one** — **a card has
+  three tries**, and this firmware never sends a PIN that has been refused once
   (`core/uplink/policy.h`, *The PIN*);
-- the APN the operator wants, or nothing at all: unset is "let the network choose", which is what
-  a Danish LTE-M SIM wants;
-- **the server's URL and the unit's own token.** The token is made once, by a person, on
-  meshmaster.dk: *Exit nodes -> Register an exit node* (`/exit-nodes/new`) gives this unit its
-  identity on the server and a token nobody can read back afterwards — not from the page and not
-  from this console. Copy it straight into `set server.token`. The same host is what a
-  self-update's trial has to reach over TLS, so a unit with no server still updates itself on two
-  conditions instead of three (`spec/SYSTEM.md` S-6, §8).
+- the unit built and flashed ([`flashing.md`](flashing.md), *The Walter*; `bench.md` §1), so that
+  it boots and the console answers;
+- **the unit's own token.** It is made once, by a person, on meshmaster.dk: *Exit nodes ->
+  Register an exit node* (`/exit-nodes/new`) gives this unit its identity on the server and a
+  token nobody can read back afterwards — not from the page and not from this console. Copy it
+  straight into `set server.token`.
+
+**The server is already set**: `server.url` falls back to `https://meshmaster.dk`, which is the
+host the agent calls and the host a self-update's trial has to reach over TLS (`spec/SYSTEM.md`
+S-6, §8). A unit with **no token** makes no call at all, and its self-update's third condition
+does not apply — so an unprovisioned unit still takes an update on two conditions instead of
+three, exactly as a unit with no server used to ([`update.md`](update.md)).
 
 Nothing here needs a reboot: every `set` takes effect at once, and what it reaches is the right
 column of [`console.md`](console.md)'s *What happens when one changes*.
@@ -45,18 +55,27 @@ link: UART1 115200 8N1 on the radio's two pins, open
 boot 1: power-on reset
 the boot record starts here (a power cut, or the first boot)
 settings: 0 of 11 keys set; log.level info, swd 125 kHz ('get')
+wake: a USB host is on the port, so this Walter stays awake while you are here (and for a minute after the cable goes). 'stay' keeps it awake without one
+wake: no wake cycle runs while a host is here, so nothing goes to the server: the first check-in is the wake after the cable goes ('agent wake' sends one now)
 type 'help' for the commands
 >
 ```
 
+The last two lines are what a bench session **is**: while the cable is in, this Walter is a
+console and nothing else — no wake cycle runs, so nothing is sent to meshmaster.dk however long
+you sit there. That is why the session below ends with the cable, and not with a line that
+checks in.
+
 ## The session
+
+**The needed line, and the whole of it.** A unit out of the factory, a cable, and one `set`:
 
 ```console
 > get
 lte.apn unset
 lte.pin unset
 lte.psm unset (off)
-server.url unset
+server.url unset (https://meshmaster.dk)
 server.token unset
 fetch.url unset
 wake.interval unset (auto)
@@ -64,6 +83,26 @@ wake.radio unset (on)
 swd.khz unset (125)
 log.level unset (info)
 unit.name unset
+> set server.token mma_hRkQ2x7LpV4nT8yW1sB3dF5gH9jM0cZ
+ok server.token
+kept for the agent's calls ('agent probe', and every wake's heartbeat); nothing else reads it
+the first check-in is the wake after the cable goes, about a minute later; 'lte up' then 'agent wake' runs one now
+> get server.token
+server.token set
+>
+```
+
+`server.url unset (https://meshmaster.dk)` is the value in brackets being used: nobody typed it,
+and it is in force. **Pull the cable here and the unit is provisioned** — *After it* below is what
+happens next, and `agent probe` (also below) is the one thing worth typing first if you want to
+see the token accepted before you walk away.
+
+## What may also be set
+
+None of these is needed for a unit of Thomas's with a NexCon SIM. Each is for the case named
+beside it, and the same session answers them all:
+
+```console
 > set unit.name Window at Grenaa
 ok unit.name
 at once: what `status` and the boot line call this unit
@@ -76,13 +115,8 @@ the next uplink sends it; a refused PIN is never sent a second time
 > set server.url https://meshmaster.dk
 ok server.url
 a self-update's trial now has to reach meshmaster.dk:443, and the agent's calls go there
-> set server.token mma_hRkQ2x7LpV4nT8yW1sB3dF5gH9jM0cZ
-ok server.token
-kept for the agent's calls ('agent probe', and every wake's heartbeat); nothing else reads it
 > get lte.pin
 lte.pin set
-> get server.token
-server.token set
 > get
 lte.apn lpwa.telia.iot
 lte.pin set
@@ -141,12 +175,22 @@ it. The four `error:` lines are what a wrong value gets, and nothing is stored b
    partition, which is above the application slots, so a reflash of the application keeps them
    (`ARCHITECTURE.md` §11). A **merged** flash of the whole table does not.
 5. `erase confirm` is how a unit is handed on: every setting forgotten, and only the settings —
-   the images, the journal, the bad list and the supervisor's counts stay.
+   the images, the journal, the bad list and the supervisor's counts stay. `server.url` comes
+   back to its default, so a unit handed on still knows where MeshMaster is and has no token to
+   say anything with.
+6. **Pull the cable and leave it.** This is the step, and it needs nothing typed. A boot that
+   found a USB host runs no wake cycle at all, so nothing has gone to the server while you were
+   here; a minute after the cable goes the grace period ends, the bound on that wake ends it with
+   a reset, and the boot after it is a unit on a mast — it runs the wake cycle, attaches, and
+   heartbeats. **A unit whose token was typed and whose cable was pulled is *last seen* on
+   meshmaster.dk within ten minutes**, with nothing else typed
+   ([`cycle.md`](cycle.md), [`field.md`](field.md)).
 
 ## The agent's first call
 
-Once the uplink is up (`lte up`, step 1 above), two lines say whether the token is right — and
-they are the last thing typed at the cable before the unit is left alone.
+Nothing here is needed — the wake after the cable goes does it by itself — but once the uplink is
+up (`lte up`, step 1 above), two lines say whether the token is right, there and then, rather than
+on the server's page ten minutes later.
 
 **This block is a host test too**, replayed by `host_test/agent/test_uplink_console.cpp` against
 the firmware's own console over a scripted meshmaster.dk; it is marked `console-agent` because it
@@ -180,15 +224,38 @@ agent probe: /agent/v1/config -> http 200 ok,...
 
 What happens next needs no cable: the unit wakes on its own interval, heartbeats, claims the jobs
 the server has for it and sleeps again ([`field.md`](field.md)). `docs/bench.md` §§17–18 is the
-walk that watches it the first time.
+walk that watches it the first time. **And if nothing of this was typed at all**, the first wake
+after the cable is the first thing the server hears — within ten minutes of the cable going
+(*After it*, step 6).
 
 ## A factory radio
 
 Every RAK4630 arrives with RAK's own firmware (RUI3), not the MBR, SoftDevice S140 6.1.1 and
 bootloader a TwinOak application is linked against. Giving it that **base** is the one thing this
 firmware does to a radio that nothing automatic may ever do (`spec/SYSTEM.md` S-5a): it erases
-the chip whole — RUI3, any identity it had, UICR — so a person types it, naming the radio, and
-types the word. Once, per radio, at the bench, with the radio on the cable (`bench.md` §4a).
+the chip whole — RUI3, any identity it had, UICR — so a person names the radio and says the word.
+Once, per radio.
+
+**There are two ways that command reaches a radio, and both are a person's** (S-5a's second way,
+agreed 22 December 2026; task p20-03):
+
+- **typed here**, which is the session below: at the bench, with the radio on the cable
+  (`bench.md` §4a), and the only way to reach a radio whose access port is closed (`locked`,
+  `locked:<key16>`);
+- **named on meshmaster.dk**, where the unit's page shows the device id this unit read and a
+  person types it back. The server queues the one job `twinoak.fw.provision` and the unit carries
+  it out — the same seven steps, the same object, the same checks — but only if **all five** of
+  these hold, asked by the unit of what it finds and never of what the server says: this unit
+  holds no golden image for the slot (`golden`); nothing answered a HELLO in that wake
+  (`answers`); the access port reads open (`closed` — a closed radio stays the cable's); the chip
+  does not already hold this base (`held`, so a job run twice erases once); and the device id
+  typed is this chip's (`radio`). Where `golden` or `answers` refuses, **the debug port is not
+  opened at all**: a radio in service is not so much as read. A payload with no device id in it is
+  a *check*: the unit reads the radio, writes nothing, and reports what a provision would be
+  refused with now — which is where the device id on the page comes from.
+
+After either, the slot *awaits its first install* and the ordinary first install ends it
+([`update.md`](update.md), *The radio's base as a job*).
 
 **The session below is a host test too**, replayed by
 `host_test/core/provision/test_provision_console.cpp` against the firmware's console over a

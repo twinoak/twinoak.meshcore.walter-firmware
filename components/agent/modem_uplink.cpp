@@ -223,7 +223,9 @@ bool ModemUplink::call(CallKind what, const char* endpoint, const std::uint8_t* 
 
   if (!configured()) {
     counters_.not_configured = saturate(counters_.not_configured);
-    std::snprintf(out.error, sizeof out.error, "not configured: server.url and server.token are needed");
+    // `server.url` has a default since task p20-01, so the only half that can be missing is
+    // the token - and this unit is a unit nobody has provisioned yet.
+    std::snprintf(out.error, sizeof out.error, "not configured: this unit has no server.token");
     last_call_ = out;
     return false;
   }

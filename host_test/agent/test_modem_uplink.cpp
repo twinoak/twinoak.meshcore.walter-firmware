@@ -897,37 +897,43 @@ TEST_CASE("a deadline that cannot be met: reachable is false with *budget*, and 
 
 // ---------------------------------------------------------------------------- the settings
 
-TEST_CASE("not configured without a URL or a token: no call is made and the record says so") {
-  SUBCASE("no token") {
+TEST_CASE("not configured is a unit with no token, whatever the URL says") {
+  // Since task p20-01 `server.url` has a default, so there is no store state that leaves this
+  // uplink without a URL: a unit is provisioned or not by its token alone.
+  SUBCASE("a URL typed, no token") {
     Rig rig("https://server.example", false);
     CHECK_FALSE(rig.uplink.configured());
     CHECK_FALSE(rig.uplink.tokenSet());
     CHECK_FALSE(rig.uplink.fetchConfig());
-    CHECK(has(rig.uplink.lastCall().error, "not configured"));
+    CHECK(has(rig.uplink.lastCall().error, "not configured: this unit has no server.token"));
     CHECK(rig.socket().opens == 0);
     CHECK(rig.uplink.uplinkCounters().not_configured == 1);
   }
-  SUBCASE("no URL") {
-    Rig rig("", true);
+  SUBCASE("nothing typed at all") {
+    Rig rig("", false);
+    CHECK(std::string(rig.uplink.url()) == "https://meshmaster.dk");  // the default
     CHECK_FALSE(rig.uplink.configured());
-    CHECK(rig.uplink.tokenSet());
-    CHECK(std::string(rig.uplink.url()).empty());
+    CHECK_FALSE(rig.uplink.tokenSet());
     mm::HeartbeatReply reply;
     mm::Heartbeat hb;
     CHECK_FALSE(rig.uplink.postHeartbeat(hb, reply));
-    CHECK(has(rig.uplink.lastCall().error, "not configured"));
+    CHECK(has(rig.uplink.lastCall().error, "not configured: this unit has no server.token"));
     CHECK(rig.socket().opens == 0);
   }
 }
 
-TEST_CASE("https only: a server.url with another scheme is refused by the settings and nothing is sent") {
+TEST_CASE("https only: a server.url with another scheme is refused and the default stands") {
   Rig rig("http://server.example");
   CHECK(rig.settings.rejected() == 1);
   CHECK(std::string(rig.settings.firstRejected()) == "server.url");
-  CHECK_FALSE(rig.uplink.configured());
-  CHECK_FALSE(rig.uplink.fetchConfig());
-  CHECK(has(rig.uplink.lastCall().error, "not configured"));
-  CHECK(rig.socket().opens == 0);
+  // The key reads as unset, so what is in force is its default (task p20-01) - and the host
+  // somebody wrote into the store with the wrong scheme is reached by nothing at all.
+  CHECK(std::string(rig.uplink.url()) == "https://meshmaster.dk");
+  CHECK(rig.uplink.configured());
+  CHECK_FALSE(rig.uplink.fetchConfig());  // nothing is served under that host in this rig
+  for (const sim::SeenRequest& seen : rig.server().requests) {
+    CHECK(seen.host != std::string("server.example"));
+  }
   // The client's own rule stands behind it: a URL that is not https is refused before the modem
   // is touched (host_test/core/net/test_client.cpp).
 }

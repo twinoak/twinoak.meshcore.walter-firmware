@@ -37,33 +37,41 @@ const char* said(StoreError error) { return error == StoreError::kNone ? nullptr
 
 }  // namespace
 
+bool slotPicksBy(Store& store, Which which, board::Slot slot, const char** role, const char** board,
+                 char band[kBandSize]) {
+  const flasher::BoardProfile* profile = flasher::profileForSlot(slot);
+  if (profile == nullptr) return false;
+  // The band: what the slot already holds, if it holds anything, and the build's default if not.
+  // A copy, because a Record does not outlive this function.
+  std::memcpy(band, kDefaultBand, std::strlen(kDefaultBand) + 1);
+  Record record;
+  if (store.read(Which::kGolden, slot, &record) == StoreError::kNone && record.present) {
+    std::memcpy(band, record.descriptor.band, kBandSize);
+  } else if (store.read(Which::kCandidate, slot, &record) == StoreError::kNone && record.present) {
+    std::memcpy(band, record.descriptor.band, kBandSize);
+  }
+  band[kBandSize - 1] = 0;
+  if (role != nullptr) *role = roleFor(which);
+  if (board != nullptr) *board = profile->name;
+  return true;
+}
+
 // ------------------------------------------------------------------------- the store as a target
 
 bool StoreTarget::begin(Which which, board::Slot slot) {
-  const flasher::BoardProfile* profile = flasher::profileForSlot(slot);
-  if (profile == nullptr) {
+  // `band_` and not a local, because needs_ keeps a pointer into it.
+  const char* role = nullptr;
+  const char* board = nullptr;
+  if (!slotPicksBy(store_, which, slot, &role, &board, band_)) {
     reason_ = "this adapter has no radio in that slot";
     return false;
   }
   which_ = which;
   slot_ = slot;
-
-  // The band: what the slot already holds, if it holds anything, and the build's default if not.
-  // A copy, because needs_ keeps a pointer and a Record does not outlive this function.
-  std::memcpy(band_, kDefaultBand, std::strlen(kDefaultBand) + 1);
-  Record record;
-  if (store_.read(Which::kGolden, slot, &record) == StoreError::kNone && record.present) {
-    std::memcpy(band_, record.descriptor.band, kBandSize);
-  } else if (store_.read(Which::kCandidate, slot, &record) == StoreError::kNone &&
-             record.present) {
-    std::memcpy(band_, record.descriptor.band, kBandSize);
-  }
-  band_[kBandSize - 1] = 0;
-
   needs_ = SlotNeeds{};
   needs_.slot = slot;
-  needs_.role = roleFor(which);
-  needs_.board = profile->name;
+  needs_.role = role;
+  needs_.board = board;
   needs_.band = band_;
   reason_ = "";
   return true;

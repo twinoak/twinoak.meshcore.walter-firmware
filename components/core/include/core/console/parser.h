@@ -163,10 +163,11 @@
 //
 //   http get <url>        one GET over verified TLS: the status, the headers worth naming, the
 //                         first bytes as hex, the size, the time. https only
-//   fetch [base-url] [candidate|scanner]
+//   fetch [base-url] [candidate|scanner|base]
 //                         a release from <base-url>/manifest.json: the three steps, each check
 //                         printed as it passes, the image into the candidate (default) or scanner
-//                         slot. Without a base URL the `fetch.url` setting is used (task p3-03)
+//                         slot, or the release's `provision` file into the slot's base (task
+//                         p20-02). Without a base URL the `fetch.url` setting is used (task p3-03)
 //   trust tls             the roots this firmware trusts - subject, fingerprint, expiry - and
 //                         whether the modem's certificate slots hold them
 //

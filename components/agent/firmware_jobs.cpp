@@ -8,7 +8,14 @@
 #include <agent/Log.h>
 
 #include "core/image/descriptor.h"
+#include "core/image/receive.h"
 #include "core/link/client/words.h"
+// **The one file of this component that reaches the sequence of S-5a** (task p20-03), and so the
+// one that may name the grant: rail R3b holds both lines to this file, and holds
+// `grantFromJobCommand` to the one call below. The door's own header is not here and is not
+// needed - the job hands a grant to `Provision::run()`, which is the only thing that opens a door.
+#include "core/nrf52/provision_grant.h"
+#include "core/provision/provision.h"
 #include "core/version.h"
 #include "walter_agent/json_scan.h"
 
@@ -16,6 +23,7 @@ namespace agent {
 
 namespace upd = core::update;
 namespace img = core::image;
+namespace prov = core::provision;
 
 namespace {
 
@@ -158,6 +166,140 @@ const char* name(Refusal refusal) {
   return "";
 }
 
+// -- the radio's base as a job (task p20-03) -----------------------------------------------------
+
+const char* name(ProvisionOutcome outcome) {
+  switch (outcome) {
+    case ProvisionOutcome::kNone: return "";
+    case ProvisionOutcome::kChecked: return "checked";
+    case ProvisionOutcome::kProvisioned: return "provisioned";
+    case ProvisionOutcome::kHeld: return "held";
+    case ProvisionOutcome::kRefused: return "refused";
+    case ProvisionOutcome::kFailed: return "failed";
+  }
+  return "";
+}
+
+const char* name(ProvisionRefusal refusal) {
+  switch (refusal) {
+    case ProvisionRefusal::kNone: return "";
+    case ProvisionRefusal::kGolden: return "golden";
+    case ProvisionRefusal::kAnswers: return "answers";
+    case ProvisionRefusal::kClosed: return "closed";
+    case ProvisionRefusal::kHeld: return "held";
+    case ProvisionRefusal::kRadio: return "radio";
+    case ProvisionRefusal::kNoBase: return "no-base";
+    case ProvisionRefusal::kOtherBase: return "other-base";
+    case ProvisionRefusal::kBaseRefused: return "base-refused";
+    case ProvisionRefusal::kBattery: return "battery";
+    case ProvisionRefusal::kBusy: return "busy";
+    case ProvisionRefusal::kNotNrf52840: return "not-nrf52840";
+    case ProvisionRefusal::kVariant: return "variant";
+    case ProvisionRefusal::kSwd: return "swd";
+  }
+  return "";
+}
+
+// **Every `prov::Status` has a row here, and the compiler says so**: no `default`, so a status
+// added to core/provision/ fails this switch rather than reaching the server as a blank word.
+// The contract's §3 is the column on the right - and the statuses that are not a refusal at all
+// (a step that did not end, after the work began) answer kNone and `refusedRatherThanFailed()`
+// below says which of the two the outcome is.
+ProvisionRefusal refusalFor(prov::Status status) {
+  switch (status) {
+    case prov::Status::kOk: return ProvisionRefusal::kNone;
+    // step 1, the store: nothing was touched
+    case prov::Status::kNoStore: return ProvisionRefusal::kNoBase;
+    case prov::Status::kNoProfile: return ProvisionRefusal::kNoBase;
+    case prov::Status::kNoBase: return ProvisionRefusal::kNoBase;
+    case prov::Status::kBaseRefused: return ProvisionRefusal::kBaseRefused;
+    case prov::Status::kBaseUnreadable: return ProvisionRefusal::kBaseRefused;
+    // step 1, the radio in other hands, or a rail that is off
+    case prov::Status::kUpdateRunning: return ProvisionRefusal::kBusy;
+    case prov::Status::kSupervisorBusy: return ProvisionRefusal::kBusy;
+    case prov::Status::kSlotBusy: return ProvisionRefusal::kBusy;
+    case prov::Status::kKillAsserted: return ProvisionRefusal::kBusy;
+    case prov::Status::kBatteryLow: return ProvisionRefusal::kBattery;
+    case prov::Status::kBatteryFalling: return ProvisionRefusal::kBattery;
+    // step 2, the debug port: nothing was touched
+    case prov::Status::kPins: return ProvisionRefusal::kSwd;
+    case prov::Status::kSwd: return ProvisionRefusal::kSwd;
+    case prov::Status::kNotNrf52840: return ProvisionRefusal::kNotNrf52840;
+    // step 2, the grant against the chip. A job's grant is always a device id and is only ever
+    // made for a port that read open, so `closed` and `radio` are the two a job can see; the two
+    // `locked` statuses cannot be reached from here at all, and if they ever were they would be
+    // the same refusal - the name does not fit the radio.
+    case prov::Status::kGrantMalformed: return ProvisionRefusal::kRadio;
+    case prov::Status::kGrantMismatch: return ProvisionRefusal::kClosed;
+    case prov::Status::kWrongDevice: return ProvisionRefusal::kRadio;
+    case prov::Status::kApplicationAnswers: return ProvisionRefusal::kClosed;
+    case prov::Status::kWrongKey: return ProvisionRefusal::kClosed;
+    case prov::Status::kNoApplication: return ProvisionRefusal::kClosed;
+    case prov::Status::kDoor: return ProvisionRefusal::kRadio;
+    // step 3, the variant table
+    case prov::Status::kVariantUnknown: return ProvisionRefusal::kVariant;
+    // ... and the same table, after the erase: the chip is changed, so this is a `failed`
+    case prov::Status::kVariantUnknownErased: return ProvisionRefusal::kNone;
+    // steps 4 to 7: a step that did not end. `failed`, with the step and `erased`
+    case prov::Status::kEraseFailed: return ProvisionRefusal::kNone;
+    case prov::Status::kPortStillClosed: return ProvisionRefusal::kNone;
+    case prov::Status::kNotBlank: return ProvisionRefusal::kNone;
+    case prov::Status::kHaltFailed: return ProvisionRefusal::kNone;
+    case prov::Status::kBaseWords: return ProvisionRefusal::kNone;
+    case prov::Status::kWriteFailed: return ProvisionRefusal::kNone;
+    case prov::Status::kVerifyFailed: return ProvisionRefusal::kNone;
+    case prov::Status::kVerifyMismatch: return ProvisionRefusal::kNone;
+    case prov::Status::kResetFailed: return ProvisionRefusal::kNone;
+    case prov::Status::kLookFailed: return ProvisionRefusal::kNone;
+  }
+  return ProvisionRefusal::kNone;
+}
+
+// The other half of the same table: `refused` is *nothing was written and nothing was going to
+// be*, `failed` is *a step did not end*. The line between them is the erase, and `kVariantUnknown`
+// either side of it is why this is a second question and not `refusal != kNone`.
+bool refusedRatherThanFailed(prov::Status status) {
+  switch (status) {
+    case prov::Status::kOk:
+    case prov::Status::kNoStore:
+    case prov::Status::kNoProfile:
+    case prov::Status::kNoBase:
+    case prov::Status::kBaseRefused:
+    case prov::Status::kBaseUnreadable:
+    case prov::Status::kUpdateRunning:
+    case prov::Status::kSupervisorBusy:
+    case prov::Status::kSlotBusy:
+    case prov::Status::kKillAsserted:
+    case prov::Status::kBatteryLow:
+    case prov::Status::kBatteryFalling:
+    case prov::Status::kPins:
+    case prov::Status::kSwd:
+    case prov::Status::kNotNrf52840:
+    case prov::Status::kGrantMalformed:
+    case prov::Status::kGrantMismatch:
+    case prov::Status::kWrongDevice:
+    case prov::Status::kApplicationAnswers:
+    case prov::Status::kWrongKey:
+    case prov::Status::kNoApplication:
+    case prov::Status::kDoor:
+    case prov::Status::kVariantUnknown:
+      return true;
+    case prov::Status::kVariantUnknownErased:
+    case prov::Status::kEraseFailed:
+    case prov::Status::kPortStillClosed:
+    case prov::Status::kNotBlank:
+    case prov::Status::kHaltFailed:
+    case prov::Status::kBaseWords:
+    case prov::Status::kWriteFailed:
+    case prov::Status::kVerifyFailed:
+    case prov::Status::kVerifyMismatch:
+    case prov::Status::kResetFailed:
+    case prov::Status::kLookFailed:
+      return false;
+  }
+  return false;
+}
+
 const char* name(SessionOutcome outcome) {
   switch (outcome) {
     case SessionOutcome::kNone: return "";
@@ -297,15 +439,7 @@ void FirmwareJobs::beginWake(const WakeContext& context) {
 }
 
 const char* FirmwareJobs::type(int i) const {
-  switch (i) {
-    case 0: return kOfferType;
-    case 1: return kApplyType;
-    case 2: return kStateType;
-    case 3: return kPowerCycleType;
-    case 4: return kReportType;
-    case 5: return kSessionType;
-    default: return "";
-  }
+  return i >= 0 && i < kFirmwareJobTypes ? kFirmwareJobTypeList[i] : "";
 }
 
 bool FirmwareJobs::withhold(long long jobId) { return left_leased_ != 0 && jobId == left_leased_; }
@@ -458,6 +592,7 @@ bool FirmwareJobs::run(const mm::ClaimedJob& job, mm::JobContext& ctx, mm::Resul
   if (isType(job.type, kPowerCycleType)) return runPowerCycle(job, payload, ctx, out);
   if (isType(job.type, kReportType)) return runReport(job, payload, ctx, out);
   if (isType(job.type, kSessionType)) return runSession(job, payload, ctx, out);
+  if (isType(job.type, kProvisionType)) return runProvision(job, payload, ctx, out);
   return false;  // not ours: the runner answers `unsupported`
 }
 
@@ -543,14 +678,23 @@ bool FirmwareJobs::runOffer(const mm::ClaimedJob& job, const char* payload, mm::
     return true;
   }
 
-  // **Which of the slot's images the file goes into** (task p16-02): `into`, the one member the
-  // payload gained. Left out it is the candidate, so an offer of today is byte for byte what it
-  // was; `"scanner"` sends the same fetch into the scanner slot, where the manifest's image whose
-  // role is *scanner* is the one chosen for the board and the band (core/image/receive.cpp's
-  // `roleFor`). Everything else about the offer is unchanged: the manifest and its signature, the
-  // six checks, the ranges, the progress, the lease, and a download taken up again at the next
-  // wake. A unit on a mast has no console, and `fetch scanner` is the console's: without this
-  // member such a unit can never hold a scanner image at all.
+  // **Which of the slot's images the file goes into** (task p16-02), **and the base beside them**
+  // (task p20-02): `into`, the one member the payload gained. Left out it is the candidate, so an
+  // offer of today is byte for byte what it was; `"scanner"` sends the same fetch into the scanner
+  // slot, where the manifest's image whose role is *scanner* is the one chosen for the board and
+  // the band (core/image/receive.cpp's `roleFor`); `"base"` sends it into the slot's **base** -
+  // the one file of that image whose `use` is `provision` (spec/FIRMWARE-MANIFEST.md §4a), stored
+  // under §4a's rules exactly as the cable's `walterctl push --as base` stores it. Everything else
+  // about the offer is unchanged: the manifest and its signature, the checks, the ranges, the
+  // progress, the lease, and a download taken up again at the next wake. A unit on a mast has no
+  // console, and `fetch` is the console's: without this member such a unit can hold neither a
+  // scanner image nor a base at all.
+  //
+  // **Storing a base writes nothing to a radio** - giving a radio its base is a command of its own
+  // (S-5a) - so an offer into it is not refused for what the slot holds or what it runs, and the
+  // comment that stood here, *the base by `rak provision`, never by a download*, was about the
+  // writing and not about the file. The golden image is the one `into` still refuses: it is
+  // reached by a promotion and by nothing else (core/image/store.h).
   //
   // `json::text` answers false for a word longer than the buffer as well as for a member that is
   // not a string, so the member is asked for first and the word only then - otherwise
@@ -560,13 +704,12 @@ bool FirmwareJobs::runOffer(const mm::ClaimedJob& job, const char* payload, mm::
   if (into_value.found()) {
     char word[16] = {};
     const bool read = json::text(into_value, word, sizeof word) && img::whichFromName(word, &into);
-    // `whichFromName` knows all four, and only two of them are an offer's: the golden image is
-    // reached by a promotion and the base by `rak provision`, never by a download.
-    if (!read || (into != img::Which::kCandidate && into != img::Which::kScanner)) {
+    // `whichFromName` knows all four, and three of them are an offer's.
+    if (!read || into == img::Which::kGolden) {
       counters_.offers_refused = saturate(counters_.offers_refused);
       const std::size_t n = writeOfferResult(
           false, nullptr, nullptr, 0, 0,
-          "`into` names neither the candidate nor the scanner image of the slot", false);
+          "`into` names neither the candidate nor the scanner image nor the base of the slot", false);
       if (n != 0) out.data(data_, n);
       out.outcome(mm::Outcome::Failed);
       return true;
@@ -580,8 +723,18 @@ bool FirmwareJobs::runOffer(const mm::ClaimedJob& job, const char* payload, mm::
       out.outcome(mm::Outcome::Failed);
       return true;
     }
+    if (into == img::Which::kBase && walter) {
+      counters_.offers_refused = saturate(counters_.offers_refused);
+      const std::size_t n = writeOfferResult(
+          false, nullptr, nullptr, 0, 0,
+          "the base is the radio's; this unit's own firmware has no base", false);
+      if (n != 0) out.data(data_, n);
+      out.outcome(mm::Outcome::Failed);
+      return true;
+    }
   }
   const bool scanner = into == img::Which::kScanner;
+  const bool base_slot = into == img::Which::kBase;
   if (parts_.fetch == nullptr || parts_.store == nullptr || (walter && parts_.self == nullptr)) {
     const std::size_t n = writeOfferResult(false, nullptr, nullptr, 0, 0, "this build has no image store to fetch into", false);
     if (n != 0) out.data(data_, n);
@@ -637,12 +790,24 @@ bool FirmwareJobs::runOffer(const mm::ClaimedJob& job, const char* payload, mm::
         counters_.offers_stored = saturate(counters_.offers_stored);
         // `<role>.<board>.<band>`, which is what a manifest's own `id` is
         // (spec/FIRMWARE-MANIFEST.md §4) - the record keeps the three words and not the id.
+        //
+        // **A base's record has no descriptor to read them off** (task p20-02): its 96 bytes hold
+        // §4a's summary instead (core/image/store.h), so the three words are asked of the slot -
+        // which is where the manifest's image was chosen by them in the first place, and a base is
+        // listed under the repeater's image (§4a).
         char image_id[64];
-        const char* role = img::role_name(held.descriptor.role);
-        std::snprintf(image_id, sizeof image_id, "%s.%s.%s", role != nullptr ? role : "unknown",
-                      held.descriptor.board, held.descriptor.band);
+        char band[img::kBandSize] = {};
+        const char* role = nullptr;
+        const char* board = nullptr;
+        if (base_slot && img::slotPicksBy(*parts_.store, into, radio_.slot(), &role, &board, band)) {
+          std::snprintf(image_id, sizeof image_id, "%s.%s.%s", role, board, band);
+        } else {
+          role = img::role_name(held.descriptor.role);
+          std::snprintf(image_id, sizeof image_id, "%s.%s.%s", role != nullptr ? role : "unknown",
+                        held.descriptor.board, held.descriptor.band);
+        }
         char line[200];
-        std::snprintf(line, sizeof line, "the %s slot already holds %s %s, %lu bytes: nothing fetched",
+        std::snprintf(line, sizeof line, "the %s of the slot already holds %s %s, %lu bytes: nothing fetched",
                       img::name(into), image_id, held.version, static_cast<unsigned long>(held.size));
         ctx.log(line);
         // The ask was carried out - the release the server named is in the slot - and it took no
@@ -722,7 +887,8 @@ bool FirmwareJobs::runOffer(const mm::ClaimedJob& job, const char* payload, mm::
         ctx.log("the file the manifest chose is not the one the server expected; a different choice is not a refusal");
       }
       std::snprintf(line_text, sizeof line_text, "stored %s %s as the %s, %lu bytes%s", r.image_id, r.version,
-                    walter ? "other slot's image" : (scanner ? "scanner image" : "candidate"),
+                    walter ? "other slot's image"
+                           : (base_slot ? "board's base" : (scanner ? "scanner image" : "candidate")),
                     static_cast<unsigned long>(bytes), resumed ? " (resumed)" : "");
       ctx.log(line_text);
       const std::size_t n = writeOfferResult(true, r.image_id, hex, bytes, 0, nullptr, resumed);
@@ -1015,7 +1181,23 @@ bool FirmwareJobs::runApply(const mm::ClaimedJob& job, const char* payload, mm::
                                         : "no candidate is held", from);
     }
   }
-  if (!context_.may.update) {
+  // **A first install is not refused for a battery nobody can read** (task p20-02, the contract of
+  // 22 December §4). The band `no-reading` allows no update and no flash, for the reason
+  // docs/power.md gives: nothing that spends charge on the strength of a figure nobody has. But a
+  // radio with **no application has no gauge at all** - the INA3221 is on the radio's I2C and is
+  // read over the link (spec/SYSTEM.md §2, §5.8's POWER_GET) - so for a first install that band is
+  // not a battery that may be low, it is the absence of the one thing that could report it.
+  // Refusing there refused every first install by job on every new radio, which is the one job a
+  // new radio needs.
+  //
+  // It is the same exception the machine itself makes a step later (core/update/radio_update.cpp:
+  // a reading that cannot be had refuses, *except* for a first install and for a link the caller
+  // has classified as down) and the one the console's `rak update --first-install` has always had,
+  // where a person at the port is the gauge. **A reading that is low or falling still refuses**:
+  // `saving` and `critical` are readings, and they refuse a first install exactly as they refuse
+  // an update - and so does `no-reading` for an update that is not a first install.
+  const bool no_reading = context_.band == core::power::Band::kUnknown;
+  if (!context_.may.update && !(first_install && no_reading)) {
     return refuseApply(out, Refusal::kBattery, "the battery's band does not allow an update to be started", from);
   }
 
@@ -1512,10 +1694,12 @@ std::size_t FirmwareJobs::writeStateResult() {
   img::Record golden{};
   img::Record candidate{};
   img::Record scanner{};
+  img::Record base{};
   if (parts_.store != nullptr) {
     (void)parts_.store->read(img::Which::kGolden, slot, &golden);
     (void)parts_.store->read(img::Which::kCandidate, slot, &candidate);
     (void)parts_.store->read(img::Which::kScanner, slot, &scanner);
+    (void)parts_.store->read(img::Which::kBase, slot, &base);
   }
   w.beginObject();
   w.key("slots");
@@ -1546,6 +1730,35 @@ std::size_t FirmwareJobs::writeStateResult() {
       w.key("band");
       w.string(session.band);
     }
+  } else if (parts_.store != nullptr) {
+    // **An empty slot says what it is** (task p20-02, the contract of 22 December §2). With no
+    // golden image and no HELLO this slot used to say nothing but its number, and meshmaster.dk
+    // picks a release's image by exactly these three words (its `FirmwareRollout.PickImage`): a
+    // radio that has never been installed could therefore never be offered its first image, which
+    // is the whole of what a new unit needs. The words are the unit's own - the ones it would pick
+    // a candidate's image by itself (core/image/receive.h, `slotPicksBy`) - so the server picks
+    // the image the unit will, and not one the unit would then refuse at check 3.
+    char band[img::kBandSize] = {};
+    const char* role = nullptr;
+    const char* board = nullptr;
+    if (img::slotPicksBy(*parts_.store, img::Which::kCandidate, slot, &role, &board, band)) {
+      w.key("role");
+      w.string(role);
+      w.key("board");
+      w.string(board);
+      w.key("band");
+      w.string(band);
+    }
+  }
+  // **The base the unit holds for the slot** (the contract §2): 64 hex digits, left out when it
+  // holds none. It is not one of the held images - a base is not an image (§4a) - so it is one
+  // member and not an object: the server has only to know which base the slot has, to name it in
+  // the provision job that gives it to the radio.
+  if (base.present) {
+    char base_hex[2 * img::kSha256Size + 1];
+    hexOf(base.sha256, img::kSha256Size, base_hex);
+    w.key("baseSha256");
+    w.string(base_hex);
   }
   if (session.up) {
     w.key("running");
@@ -2038,6 +2251,44 @@ std::size_t writeSessionResult(const SessionResult& result, const JobJournalLine
     w.key("refusal");
     w.string(result.refusal);
   }
+  w.endObject();
+  return w.overflowed() ? 0 : w.length();
+}
+
+// `FirmwareProvisionResult.json`, every member every time and in the contract's order (task
+// p20-03). A free function, so that a test can write the fixture's own values and compare the
+// bytes rather than a reading of them.
+std::size_t writeProvisionResult(const ProvisionResult& result, char* out, std::size_t cap) {
+  mm::JsonWriter w(out, cap);
+  w.beginObject();
+  w.key("outcome");
+  w.string(name(result.outcome));
+  w.key("slot");
+  w.integer(result.slot);
+  w.key("deviceId");
+  w.string(result.device_id);
+  w.key("variant");
+  w.string(result.variant);
+  w.key("port");
+  w.string(result.port != nullptr ? result.port : "unread");
+  w.key("answers");
+  w.boolean(result.answers);
+  w.key("golden");
+  w.boolean(result.golden);
+  w.key("baseSha256");
+  w.string(result.base_sha256);
+  w.key("holdsBase");
+  w.boolean(result.holds_base);
+  w.key("refusal");
+  w.string(name(result.refusal));
+  w.key("reason");
+  w.string(result.reason);
+  w.key("step");
+  w.integer(result.step);
+  w.key("erased");
+  w.boolean(result.erased);
+  w.key("ms");
+  w.integer(static_cast<long long>(result.ms));
   w.endObject();
   return w.overflowed() ? 0 : w.length();
 }
@@ -2597,6 +2848,297 @@ bool FirmwareJobs::runSession(const mm::ClaimedJob& job, const char* payload, mm
   out.outcome(result.outcome == SessionOutcome::kRestored ? mm::Outcome::Ok : mm::Outcome::Failed);
   parts_.session->clear();
   return true;
+}
+
+// -- twinoak.fw.provision (task p20-03) ------------------------------------------------------------
+//
+// S-5a's second way: the person's command arrives as a job instead of as a typed line, and the
+// unit asks the contract's five conditions of what it finds before it carries it out. Nothing of
+// the sequence is decided here - `core/provision/` checks, erases, writes, verifies and resets,
+// and the door checks the grant against FICR itself - and nothing the server says opens the door.
+// `tasks/phase-20/CONTRACT.md` §3 is the shape and the words.
+
+namespace {
+
+// The DEVICEID as S-5a writes it, upper case: "%08X%08X" of word 1 then word 0.
+void deviceIdText(const std::uint32_t words[2], char out[17]) {
+  std::snprintf(out, 17, "%08lX%08lX", static_cast<unsigned long>(words[1]),
+                static_cast<unsigned long>(words[0]));
+}
+
+}  // namespace
+
+// One ending, and every path out of the job goes through it: the result shape, the envelope's
+// outcome, the unit's own journal line and the counters.
+bool FirmwareJobs::endProvision(const mm::ClaimedJob& job, mm::ResultWriter& out,
+                                ProvisionResult& result, const std::uint32_t* device_id_words) {
+  const bool ok = result.outcome == ProvisionOutcome::kChecked ||
+                  result.outcome == ProvisionOutcome::kProvisioned ||
+                  result.outcome == ProvisionOutcome::kHeld;
+  if (result.outcome == ProvisionOutcome::kProvisioned) {
+    counters_.provisioned = saturate(counters_.provisioned);
+  }
+
+  // **The unit's own record** (deliverable 5). S-5a gives the typed command no journal, because a
+  // failure leaves the radio erased and the command simply starts again from erased; a command
+  // that came from somewhere else leaves a line all the same, so that a person reading the unit
+  // and a person reading meshmaster.dk see the same event. A check writes one too: it is the
+  // reading the device id on the page came from.
+  JobEntry entry;
+  entry.job_id = job.id;
+  entry.state = JobEntryState::kEnded;
+  entry.outcome = static_cast<ApplyOutcome>(result.outcome);  // a ProvisionOutcome in that byte
+  entry.product = kProductForBase;
+  entry.slot = static_cast<std::uint8_t>(result.slot);
+  entry.at_epoch = nowEpoch();
+  if (device_id_words != nullptr) {
+    for (std::size_t i = 0; i < 4; ++i) {
+      entry.hash16[i] = static_cast<std::uint8_t>(device_id_words[1] >> (24 - 8 * i));
+      entry.hash16[4 + i] = static_cast<std::uint8_t>(device_id_words[0] >> (24 - 8 * i));
+    }
+  }
+  (void)journal(entry);
+  LOG_I("jobs: job %lld asked for the radio's base in slot %u: %s%s%s (device id %s, step %d)",
+        job.id, static_cast<unsigned>(result.slot), name(result.outcome),
+        result.refusal != ProvisionRefusal::kNone ? ", " : "",
+        result.refusal != ProvisionRefusal::kNone ? name(result.refusal) : "",
+        result.device_id[0] != 0 ? result.device_id : "unread", result.step);
+
+  const std::size_t n = writeProvisionResult(result, data_, kDataBytes);
+  if (n != 0) out.data(data_, n);
+  out.outcome(ok ? mm::Outcome::Ok : mm::Outcome::Failed);
+  return true;
+}
+
+bool FirmwareJobs::runProvision(const mm::ClaimedJob& job, const char* payload,
+                                mm::JobContext& ctx, mm::ResultWriter& out) {
+  counters_.provisions = saturate(counters_.provisions);
+  const std::uint64_t began_ms = clock_.nowMs();
+  const std::size_t plen = std::strlen(payload);
+  long long slot_asked = 0;
+  (void)json::integer(json::member(payload, plen, "slot"), &slot_asked);
+  char base_hex[2 * img::kSha256Size + 1] = {};
+  (void)json::text(json::member(payload, plen, "baseSha256"), base_hex, sizeof base_hex);
+  char radio_text[32] = {};
+  const bool wants_provision =
+      json::text(json::member(payload, plen, "radio"), radio_text, sizeof radio_text) &&
+      radio_text[0] != 0;
+
+  ProvisionResult result;
+  result.slot = static_cast<long long>(radio_.slot().index);
+  result.outcome = ProvisionOutcome::kRefused;
+
+  // A refusal that needs nothing of the radio at all, said before anything else is asked.
+  auto refuse = [&](ProvisionRefusal why, const char* reason) {
+    result.refusal = why;
+    copyText(result.reason, sizeof result.reason, reason);
+    result.ms = static_cast<std::uint32_t>(clock_.nowMs() - began_ms);
+    ctx.log(reason);
+    return endProvision(job, out, result, nullptr);
+  };
+
+  if (provision_ == nullptr || parts_.store == nullptr) {
+    return refuse(ProvisionRefusal::kBusy, "this build has no sequence for the radio's base");
+  }
+  if (slot_asked != result.slot) {
+    char reason[121];
+    std::snprintf(reason, sizeof reason, "this unit has no slot %lld: its radio is slot %lld",
+                  slot_asked, result.slot);
+    return refuse(ProvisionRefusal::kBusy, reason);
+  }
+  if (!wants_provision && std::strlen(radio_text) != 0) {
+    return refuse(ProvisionRefusal::kRadio, "the payload's radio is not a name this unit can read");
+  }
+
+  // ---- condition 1, `golden`: the debug port is not opened where this refuses -----------------
+  //
+  // A slot with a golden image is a radio this unit has installed, which is a radio in service:
+  // it is not read, not reset and not named. A check is held by the same rule.
+  img::Record golden{};
+  result.golden = parts_.store->read(img::Which::kGolden, radio_.slot(), &golden) ==
+                      img::StoreError::kNone &&
+                  golden.present;
+  // The base the unit holds, which the result names whatever happens next.
+  img::Record base{};
+  const bool have_base =
+      parts_.store->read(img::Which::kBase, radio_.slot(), &base) == img::StoreError::kNone &&
+      base.present;
+  if (have_base) hexOf(base.sha256, img::kSha256Size, result.base_sha256);
+  if (result.golden) {
+    return refuse(ProvisionRefusal::kGolden,
+                  "this unit holds a golden image for the slot: the radio is in service and is not touched");
+  }
+
+  // ---- condition 2, `answers`: the same rule ---------------------------------------------------
+  //
+  // The wake's own step 2 has already asked a HELLO; a session that stands is a radio that
+  // answered, and where it does not stand one more is asked here. A factory RUI3 radio answers
+  // neither, and a radio that answers has an application and so has something to lose.
+  result.answers = radio_.session().up || radio_.hello().ok();
+  if (result.answers) {
+    return refuse(ProvisionRefusal::kAnswers,
+                  "something answered a HELLO on the slot's link in this wake: the radio is not touched");
+  }
+
+  // ---- the base in the store, before the debug port -------------------------------------------
+  if (!have_base) {
+    return refuse(ProvisionRefusal::kNoBase, "this unit holds no base for the slot");
+  }
+  if (base_hex[0] != 0) {
+    std::uint8_t wanted[img::kSha256Size];
+    if (!bytesOf(base_hex, img::kSha256Size, wanted)) {
+      return refuse(ProvisionRefusal::kOtherBase, "baseSha256 is not 64 hex digits");
+    }
+    if (!img::sha256Equal(wanted, base.sha256)) {
+      return refuse(ProvisionRefusal::kOtherBase,
+                    "the base this unit holds is another file than the one the job names");
+    }
+  }
+
+  // ---- the lease and the bound, before a port is opened ----------------------------------------
+  //
+  // The whole of what follows is one call this end cannot interrupt, so the lease asked for is the
+  // server's ceiling and the wake's bound is raised to kProvisionBoundMs (its arithmetic is in the
+  // header). The guard counts from the boot and this job from here, so what the wake has already
+  // spent is asked for too, as an apply does it.
+  extendLease(job.id, ctx, kLeaseFlashSeconds);
+  if (parts_.guard != nullptr) parts_.guard->allow(parts_.guard->awakeMs() + kProvisionBoundMs);
+  server_.setDeadline(clock_.nowMs() + kProvisionBoundMs);
+
+  // ---- steps 1 and 2, with nothing written, and step 6's compare over the chip -----------------
+  //
+  // **One `prov::Result` for both calls and not two**: it is some hundreds of bytes, and this runs
+  // on the main task's stack under the whole of the wake (rail R22). The seven steps overwrite it
+  // below, and nothing of the check is read after that but the two words of `named`.
+  prov::Result looked = provision_->check(radio_.slot(), /*compare_base=*/true);
+  result.port = !looked.attached              ? "unread"
+                : looked.port_open_at_attach  ? "open"
+                                              : "closed";
+  if (looked.identified) {
+    deviceIdText(looked.identity.device_id, result.device_id);
+    copyText(result.variant, sizeof result.variant, looked.variant.text);
+  }
+  result.holds_base = looked.holds_base;
+  // A check runs two of S-5a's steps and no more: `step` is 2 where the debug port was attached to
+  // and 1 where it was not. A refusal that needed nothing of the radio leaves it 0, which is the
+  // honest answer - no step of S-5a ran at all.
+  result.step = looked.attached ? 2 : 1;
+
+  // What a provision would be refused with now: the first refusal of steps 1 and 2, then the
+  // three conditions the chip itself answers. One list, read by the check and by the provision.
+  ProvisionRefusal would = ProvisionRefusal::kNone;
+  char why[121] = {};
+  if (looked.check_status != prov::Status::kOk) {
+    would = refusalFor(looked.check_status);
+    copyText(why, sizeof why, prov::describe(looked.check_status));
+    result.step = 1;
+  } else if (!looked.ok()) {
+    would = refusalFor(looked.status);
+    copyText(why, sizeof why, prov::describe(looked.status));
+  } else if (!looked.port_open_at_attach) {
+    // Condition 3. A closed port is the cable's: `locked` and `locked:<key16>` are words a person
+    // types where a person can see the radio, and no job carries them.
+    would = ProvisionRefusal::kClosed;
+    copyText(why, sizeof why,
+             "the access port is closed: a closed radio is named at a cable, never by a job");
+  } else if (looked.holds_base) {
+    // Condition 4. Nothing is written: this chip needs an image, not a base.
+    would = ProvisionRefusal::kHeld;
+    copyText(why, sizeof why, "this chip holds this base already: it needs an image, not a base");
+  }
+
+  // ---- a check: nothing was written, and `refusal` is what a provision would say now ------------
+  if (!wants_provision) {
+    result.outcome = ProvisionOutcome::kChecked;
+    result.refusal = would;
+    copyText(result.reason, sizeof result.reason,
+             would == ProvisionRefusal::kNone ? "a provision would run on this radio now" : why);
+    result.ms = static_cast<std::uint32_t>(clock_.nowMs() - began_ms);
+    ctx.log(result.reason);
+    return endProvision(job, out, result, looked.identified ? looked.identity.device_id : nullptr);
+  }
+
+  // ---- a provision: the four conditions above, then the fifth ----------------------------------
+  if (would == ProvisionRefusal::kHeld) {
+    result.outcome = ProvisionOutcome::kHeld;
+    result.refusal = ProvisionRefusal::kNone;
+    copyText(result.reason, sizeof result.reason, why);
+    result.ms = static_cast<std::uint32_t>(clock_.nowMs() - began_ms);
+    ctx.log(why);
+    return endProvision(job, out, result, looked.identity.device_id);
+  }
+  if (would != ProvisionRefusal::kNone) {
+    result.refusal = would;
+    copyText(result.reason, sizeof result.reason, why);
+    result.ms = static_cast<std::uint32_t>(clock_.nowMs() - began_ms);
+    ctx.log(why);
+    return endProvision(job, out, result, looked.identified ? looked.identity.device_id : nullptr);
+  }
+
+  // Condition 5, `radio`: the name a person typed against the chip this unit read. Asked here in
+  // the unit's own words, and asked again by the door against FICR - the door is what decides.
+  std::uint32_t named[2] = {0, 0};
+  if (!core::nrf52::deviceIdFromText(radio_text, &named[1], &named[0])) {
+    return refuse(ProvisionRefusal::kRadio,
+                  "the payload's radio is not sixteen hex digits: a job names a radio by its device id");
+  }
+  if (named[0] != looked.identity.device_id[0] || named[1] != looked.identity.device_id[1]) {
+    char reason[121];
+    std::snprintf(reason, sizeof reason, "the radio named is not this chip: this one is %s",
+                  result.device_id);
+    result.refusal = ProvisionRefusal::kRadio;
+    copyText(result.reason, sizeof result.reason, reason);
+    result.ms = static_cast<std::uint32_t>(clock_.nowMs() - began_ms);
+    ctx.log(reason);
+    return endProvision(job, out, result, looked.identity.device_id);
+  }
+
+  // ---- the seven steps, with the one grant a job can make ---------------------------------------
+  //
+  // `grantFromJobCommand` is called here and nowhere else in this firmware (rail R3b). It makes
+  // the device-id kind and no other, so neither this line nor any line after it can open a door
+  // on a radio whose port is closed.
+  ctx.log("the five conditions hold: S-5a's seven steps begin");
+  did_.asks = static_cast<std::uint8_t>(did_.asks | interfaces::askBit(interfaces::Ask::kUpdateRadio));
+  did_.carried = interfaces::Ask::kUpdateRadio;
+  looked = provision_->run(radio_.slot(), core::nrf52::grantFromJobCommand(named[1], named[0]));
+  const prov::Result& done = looked;
+  // **The last step that *ended*** (the contract): `Result::ended` is the step a run ended *in*,
+  // so a failure in step 6 is "5 ended". A run that finished is kDone, which is seven.
+  const int ended_in = static_cast<int>(done.ended);
+  result.step = done.ended == prov::Step::kDone ? 7 : (ended_in > 0 ? ended_in - 1 : 0);
+  result.erased = done.erased;
+  if (done.identified) {
+    deviceIdText(done.identity.device_id, result.device_id);
+    copyText(result.variant, sizeof result.variant, done.variant.text);
+  }
+  result.port = !done.attached             ? "unread"
+                : done.port_open_at_attach ? "open"
+                                           : "closed";
+  result.ms = static_cast<std::uint32_t>(clock_.nowMs() - began_ms);
+  if (done.ok()) {
+    result.outcome = ProvisionOutcome::kProvisioned;
+    result.holds_base = true;
+    copyText(result.reason, sizeof result.reason,
+             done.port_open_after_reset
+                 ? "the radio holds the base and awaits its first install"
+                 : "the base was verified; the access port reads closed after the reset");
+  } else if (refusedRatherThanFailed(done.status)) {
+    result.outcome = ProvisionOutcome::kRefused;
+    result.refusal = refusalFor(done.status);
+    copyText(result.reason, sizeof result.reason, prov::describe(done.status));
+  } else {
+    result.outcome = ProvisionOutcome::kFailed;
+    result.refusal = refusalFor(done.status);
+    copyText(result.reason, sizeof result.reason, prov::describe(done.status));
+  }
+  ctx.log(result.reason);
+
+  // **The radio was taken away for the length of this job** (task p18-02): it is in its
+  // bootloader with no application now, which is exactly what *awaiting its first install* means,
+  // so no further claim is made in this wake whatever the outcome was.
+  theRadioAfterAJob(false);
+  return endProvision(job, out, result, done.identified ? done.identity.device_id : named);
 }
 
 }  // namespace agent

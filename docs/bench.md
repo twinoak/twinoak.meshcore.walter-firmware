@@ -103,6 +103,9 @@ Needs: a Walter, a USB-C cable, `esptool` on the laptop (`pip install esptool`),
   esptool --chip esp32s3 --baud 921600 write-flash --flash-mode dio --flash-size 16MB 0x0 out/images/twinoak-walter-factory.bin
   ```
 
+  `esptool` **4** spells it `write_flash --flash_mode dio --flash_size 16MB` and refuses the line
+  above; `esptool version` says which is installed ([`flashing.md`](flashing.md), *The Walter*).
+
   Open the port at any baud (USB Serial/JTAG ignores it). After a reset the console prints
   `twinoak-walter 0.0.0-dev` on its own line, then the `heap:` line (the item below), then
   `running from ota_0 at 0x010000 (3072 KB), ota state undefined (...)`, then
@@ -553,13 +556,28 @@ is the walk.
 Needs: §4 walked (`rak swd id` answers through the filters); a **factory RAK4630 with RUI3** on the
 production chain — the LTE box's D-sub to the LoRa box's, through the bulkheads, as in the field
 (the hardware repository's `walter-swd-bench/README.md`, *What you need*); a repeater release
-that carries the board's `provision` file, pushed with `walterctl.py push --as base` (§8), and its
+that carries the board's `provision` file, pushed with `walterctl.py push --as base` (§8) **or
+fetched from the server with `fetch <base-url> base`** (the item below, task p20-02), and its
 `swd` image pushed `--as candidate`; the RAK's USB-C and a laptop for the end. The firmware's side
 is `components/core/provision/` over the door of `core/nrf52/provision_door` (task p5-02); the
 session, line for line, is `provisioning.md` *A factory radio*, and what the host tests proved —
 every factory state, every refusal with nothing written, a power cut at every operation — is
 `tasks/phase-5/reports/03.md`.
 
+**The same command has a second way in since 22 December 2026** (task p20-03): the device id typed
+on meshmaster.dk and carried by the job `twinoak.fw.provision`, which runs this same sequence on an
+open access port only. Walk this section first, with the cable, on the first radio: §18's own item
+(*The radio's base from meshmaster.dk, with no cable at all*) is the job, and it is the one that
+proves a factory radio on a mast needs no visit.
+
+- [ ] **The base into the store with no `walterctl` at all** (task p20-02): `lte up`, then
+  `fetch <base-url> base` with the repeater release's base URL. Expected: *into the base of slot 0
+  … checks 1 to 4 and 5p, the provision file*, both 5p lines passing, and
+  *is the board's base; 'image list' shows it*. Then `image list` and `image verify base` must say
+  exactly what a `walterctl push --as base` leaves — the same SHA-256, the same bootloader address,
+  the same S140 version — which is the one thing to compare if a radio provisioned from a fetched
+  base ever behaves differently from one provisioned from a pushed one. **Write down how long the
+  download took: ______.** (§13 must be walked first: this needs the uplink up.)
 - [ ] **`rak provision check` on the factory radio.** Expected: the base's line (`bootloader
   0x000f4000, S140 6.1.1`, with the real base's byte count and *check 5p again … ok* — **write
   down the milliseconds**, which is 5p over ~450 KB of HEX out of the Walter's flash); `battery:
@@ -1791,10 +1809,13 @@ it is the one section a person walks on **every** unit before it leaves the benc
   `set lte.pin <the right one>`: the line says the refusal is forgotten, and `lte up` attaches.
   Do this with a SIM you can afford to lose, or with one whose PUK you have.
 - [ ] **`set server.url` and a self-update's third condition** (needs §13). Set it to a host the
-  unit can reach over TLS, then `self status`: the trial's third condition is *a TLS handshake
-  with `<host>:443`*. Unset (after `erase confirm`), the same line says the condition does not
-  apply. That is the difference between a unit that has a server and one that has not, and it is
-  what keeps a factory image from rejecting its own first update.
+  unit can reach over TLS, then `status`: its `backend:` line names that host and port as *the
+  agent's server and a self-update's third condition*. After `erase confirm` the key is unset and
+  its **default** is in force, so the same line names `meshmaster.dk:443` (task p20-01) — what
+  makes the condition not apply on a unit nobody has provisioned is **no `server.token`**, and
+  that is what keeps a factory image from rejecting its own first update. The only way to
+  *no server (set server.url)* on that line is a URL this firmware cannot take apart:
+  `set server.url https://meshmaster.dk:99999` says so in the reply as well.
 - [ ] **`set log.level error`, then reboot.** The boot says only the invitation and the prompt;
   `get log.level` still answers, and so does every other command. Then `set log.level info` and
   reboot again: the boot lines are back. A unit on a mast with a noisy port is why this exists.
@@ -1939,12 +1960,12 @@ everything in §18 needs this section first.
       *Register an exit node*). On meshmaster.dk: *Exit nodes -> Register an exit node*
       (`/exit-nodes/new`), **with no repeater chosen** — a unit may be registered before anybody
       has registered the radio it looks after. It gives a token, once; copy it into
-      `set server.token …` at the cable (`docs/provisioning.md`, *The agent's first call*) with
-      `set server.url https://meshmaster.dk`. The page then shows the unit *never seen*, with no
-      key beside it. Nothing is on the wire yet.
+      `set server.token …` at the cable (`docs/provisioning.md`, *The session*) and **type
+      nothing else** — `server.url` already points at meshmaster.dk (task p20-01). The page then
+      shows the unit *never seen*, with no key beside it. Nothing is on the wire yet.
 - [ ] **`agent probe` against meshmaster.dk** (task p4-03; §12 walked, a SIM, and a token from
-      `/exit-nodes/new` on meshmaster.dk typed once as `set server.token …`, with `set server.url
-      https://meshmaster.dk`). `lte up`, then `agent probe`: *-> http 200 ok*, the bytes and the
+      `/exit-nodes/new` on meshmaster.dk typed once as `set server.token …`; no `server.url` is
+      typed since task p20-01). `lte up`, then `agent probe`: *-> http 200 ok*, the bytes and the
       milliseconds, and the config printed - the agent's id and label as the register shows them,
       `transport native`, the budget, the poll interval, the server's time within a few seconds
       of a watch. Write the milliseconds in the table below against `kLeastCallMs`: the first
@@ -2057,6 +2078,20 @@ up, a token, `agent id` showing the radio's key), and — for the firmware items
 printed **185 heartbeats, 49 jobs, 2 offers (both stored), 2 applies (1 committed, 1 rolled back),
 8192 bytes downloaded, every wake slept**.
 
+- [ ] ★ **A token is enough: the cable pulled, and the unit heard from within ten minutes**
+      (task p20-01). The one item of this section that is walked by typing **nothing but the
+      token**. A Walter flashed with the release's factory file and a SIM activated with its
+      operator: `set server.token <token>` at the cable — no `server.url`, no `lte.apn`, no
+      `lte.pin`, no `unit.name` — and then **pull the cable and look at a clock**. The boot's own
+      lines must have said *no wake cycle runs while a host is here, so nothing goes to the
+      server*, and the exit node's page must show *last seen* **within ten minutes**: a minute of
+      grace, the bound's reset, and the boot after it runs the wake cycle and heartbeats. Write
+      down how long it actually took. **If the page still says *never seen* after fifteen
+      minutes**, go to the items below with the cable back in — `lte up` says whether the SIM was
+      activated, `agent url` says `https://meshmaster.dk` and `server.token set`, and
+      `agent probe` says whether the token is this unit's. (The host test of the same is
+      `host_test/agent/test_a_token_is_enough.cpp`; what it cannot show is an attach, which is
+      most of those ten minutes.)
 - [ ] ★ **`agent wake` with the cable in, once — the first heartbeat recognised.** `lte up` first,
       then `agent wake`: it runs one pass of the loop through step 8's seam and prints each part —
       the config call (the first boot only), the heartbeat with this wake's intent, the offline
@@ -2497,6 +2532,63 @@ printed **185 heartbeats, 49 jobs, 2 offers (both stored), 2 applies (1 committe
       agent's calls carry, and it must be the banner's version. A download carries the same one
       now, which the server's own log is the place to confirm.
 
+- [ ] ★ **A base by an offer, and `image list` naming it** (task p20-02). The one firmware item of
+      pile 20 that needs the server: *offer the release's base* into slot 0 from the exit node's
+      page (meshmaster.dk's 4.68 has to be deployed for the page to offer it) and `agent wake`.
+      Expected on the console: `fetch: check 5p, the manifest's region against this build's:
+      passed`, the ranges, `fetch: check 5p, the base against this build's region for the board:
+      passed`, and the job's result `stored: true` with `imageId` *repeater.rak4630-single.868*.
+      Then `image list`: the slot's `base` line, with **the release's own SHA-256** and
+      `bootloader 0x000f4000, S140 6.1.1`, and `image verify base` passing 5p over the stored
+      bytes. **Write down how long the download took and how many bytes it was** (~450 KB of Intel
+      HEX, which is minutes on LTE): the host suite's base fixtures are 688 bytes and ~132 KB, so
+      the real file's time over a metered link is the one figure no simulator gives. Offer the same
+      base **again** afterwards: the second job must answer `stored: true` with **no range and no
+      manifest requested at all**, which the server's own log is the place to confirm.
+- [ ] **An empty slot asking for its first image** (task p20-02). On a unit whose slot holds no
+      golden image and whose radio answers no `HELLO` — a new RAK, or §4a's factory radio before
+      its first install — run a `twinoak.fw.state` from the page. Expected: the slot now carries
+      `role: repeater`, `board: rak4630-single` and `band: 868` where it used to carry nothing but
+      `slot: 0`, with `baseSha256` beside them once the base is there. The reading that matters is
+      the page's: meshmaster.dk must now be able to **offer that slot an image**, which it could
+      not before.
+- [ ] ★ **A first install by job, on a radio with no gauge** (task p20-02). The end of the walk
+      §4a begins: a radio that has its base and no application, so nothing answers `POWER_GET` and
+      the band is `no-reading`. Offer the repeater release's image, then *apply* it as a **first
+      install** from the page. Expected: the job runs — before this task it came back `refused`
+      with `battery` on every such radio — and ends `committed`, with the console's
+      `update: committing -> done` and the radio answering `HELLO` as the new image. **Write down
+      what the pack read before and after**: this is the one flash the firmware makes with no
+      battery figure at all, and whether that is safe on a half-empty pack is a measurement and
+      not a rule. A reading that is low must still refuse it: `set wake.interval`, let the pack
+      fall into `saving`, and the same job must come back `refused` with `battery`.
+- [ ] ★ **The radio's base from meshmaster.dk, with no cable at all** (task p20-03;
+      `spec/SYSTEM.md` S-5a's second way). ⚠ **erases the radio whole** — phase 6 only, and only on
+      a radio `bench.local.json` names `"radio": "disposable"`. A factory RAK4630 with RUI3 on the
+      production chain and the base in the store (§4a's first items, by `fetch` or by `walterctl`),
+      the unit asleep on its battery and no cable on its console. From the exit node's page:
+      1. **a check first** — `twinoak.fw.provision` with no device id. Expected `checked`, with
+         `deviceId` the sixteen digits this unit read, `variant` the chip's four characters,
+         `port: open`, `golden: false`, `answers: false`, `holdsBase: false` and an **empty**
+         `refusal`. **Write the device id down here: ______** and hold it against what `rak swd id`
+         says at the cable afterwards — they are the same sixteen digits or something is wrong.
+         Nothing was written: the chip is as it was.
+      2. **then the provision**, with that device id typed on the page. Expected `provisioned`,
+         `step: 7`, `erased: true`, and **`ms` written down here: ______** — the host suite cannot
+         give it, the typed command on this bench took about a minute and a half (§4a), and the job
+         adds one compare pass, so anything over five minutes is a finding against
+         `kProvisionBoundMs`. The unit's own `journal` must carry the line that a job asked, with
+         that id.
+      3. **the same job once more.** Expected `held`, with nothing written — `image verify base`
+         and the chip's own contents unchanged. A job run twice erases once.
+      4. **then the first install by job** (the item above), and then, for the record,
+         `rak provision check` at a cable: the device id the page showed, and the slot no longer
+         *awaiting its first install*.
+      Then the two refusals that must **not** touch the port, each on a radio that has something
+      to lose: offer the job to a slot **with a golden image** (`refusal: golden`, `port: unread`)
+      and to a slot whose radio **answers a HELLO** (`refusal: answers`, `port: unread`). In both,
+      `rak events` and the supervisor's counts must show **no reset pulse and no SWD traffic at
+      all** — that is the whole promise, and the only place it can be seen on silicon.
 - [ ] ★ **The stall, with the trace on** (task p10-06). The one item of this pile that is meant
       to come back with a *paste* rather than a tick, and the reason the pile exists: with a backlog
       of adverts the answer to an observations POST is lost almost every time, and the server's log
@@ -2616,7 +2708,7 @@ case — and nothing here changes what the unit does, only what it says it did.
       heartbeated must carry *the backend was reached*; after a wake that sent nothing it must
       carry **none** of that and instead *nothing sent: …* with the reason — and the one to look
       for is `nothing sent: a wait still owed, N s` on a timer wake, which is §19's symptom made
-      visible. A unit before `server.url` is set says *nothing sent: not configured* in its wake
+      visible. A unit before `server.token` is set says *nothing sent: not configured* in its wake
       record line at every wake and writes **no** journal entry for it: one entry a wake would
       wrap the 1024-entry log in ten days, and this is the item that catches it if it does.
 
