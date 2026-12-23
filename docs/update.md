@@ -1119,24 +1119,33 @@ sentence is what a `twinoak.fw.offer` posts as its `reason`, what the console's 
 `http get` print and what the job's log carries. A `detail` that holds the request's own token is
 dropped whole rather than trimmed.
 
-## Which slot a download fills (task p16-02)
+## Which slot a download fills (task p16-02, and the base at task p20-02)
 
-A radio's download goes into one of the slot's **two downloadable images**, and the caller says
-which. The golden image is reached by a promotion and never by a fetch, and the base is `rak
-provision`'s.
+A radio's download goes into one of the slot's **two downloadable images or its base**, and the
+caller says which. The golden image is the one thing a download never fills: it is reached by a
+promotion.
 
 | who asks | how it says which |
 |---|---|
-| the console | `fetch [base-url] [candidate\|scanner]` — the word after the URL ([`console.md`](console.md)) |
-| meshmaster.dk | `twinoak.fw.offer`'s `into`: left out or `candidate`, or `scanner` |
+| the console | `fetch [base-url] [candidate\|scanner\|base]` — the word after the URL ([`console.md`](console.md)) |
+| meshmaster.dk | `twinoak.fw.offer`'s `into`: left out or `candidate`, or `scanner`, or `base` |
 
 The *role* follows the slot and nothing else: a fetch into the candidate chooses the manifest's
 image whose role is `repeater`, and one into the scanner slot the image whose role is `scanner`,
 each for this board and the band the slot already holds (`core/image/receive.cpp`). So a release
 with no scanner image for this board and band is refused at **check 3**, with the reason, and
-nothing is stored. A word in `into` that is neither, and `scanner` offered for the Walter's own
-product — which has no scanner slot — are answered `stored: false` with a reason before a single
-request goes out.
+nothing is stored. `base` chooses the same image the candidate does — a base is listed under the
+repeater's image (`spec/FIRMWARE-MANIFEST.md` §4a) — and of that image the one file whose `use` is
+`provision`, judged by checks 1 to 4 and **5p** instead of 5 and 6, against this build's own region
+for the board. A word in `into` that is none of the three, and `scanner` or `base` offered for the
+Walter's own product — which has neither — are answered `stored: false` with a reason before a
+single request goes out.
+
+**Storing a base writes nothing to a radio.** Giving a radio its base is a command of its own
+(`spec/SYSTEM.md` S-5a), so an offer into the base is not refused for what the slot holds or what
+it runs: it is a file into the Walter's flash, with the record a cable's `walterctl push --as base`
+leaves, and the server's copy of the inventory then says which base the slot has
+(`twinoak.fw.state`'s `baseSha256`, below).
 
 Both slots keep a download's progress the same way, so a wake whose budget ends a scanner
 image's download posts no result, leaves the bytes and the store's progress record, has the next
@@ -1144,7 +1153,37 @@ sleep shortened in `plenty` and is taken up again by the next wake's claim of th
 ([`cycle.md`](cycle.md)). And a slot that **already holds the offered file**, its bytes read back
 and hashed, is answered `stored` with no range asked for at all: the server's `expectedSha256`
 and the store's own record settle it, and on a metered link that is the difference between a few
-hundred kilobytes and none.
+hundred kilobytes and none. A base is held the same way: a slot that already holds that very base
+is answered `stored` with no manifest and no range fetched, so the same offer twice downloads once.
+
+## What a slot says of itself (task p20-02)
+
+`twinoak.fw.state`'s slot gained two things, both of them for a radio nobody has installed yet.
+
+**`baseSha256`** — the SHA-256 of the base the unit holds for the slot, 64 lower-case hex digits,
+left out when it holds none. It is one member and not an object, because a base is not an image: it
+has no version to compare and no descriptor, and what the server needs of it is only which base the
+slot has, to name it in the job that gives it to the radio.
+
+**The three words of an empty slot.** A slot with no golden image whose radio answers no `HELLO`
+used to say nothing but its number, and meshmaster.dk picks a release's image by `role`, `board`
+and `band`: a radio that has never been installed could therefore never be offered its first image.
+It now says the three words **the unit itself would pick a candidate's image by** — `repeater`, the
+build's board for the slot, and the band the slot is known to be (`core/image/receive.h`,
+`slotPicksBy`) — so the server picks the image the unit will, and not one the unit would refuse at
+check 3. A slot with a golden image, or one whose radio answers, says what it said before.
+
+## A first install with no battery reading (task p20-02)
+
+A radio with no application reports no battery, and no battery reading is the band `no-reading`,
+which allows no flash — so `twinoak.fw.apply` with `firstInstall` was refused on every new radio,
+which is the one apply a new radio needs. A first install is no longer refused for a reading nobody
+can have: the gauge is on the radio's I²C and is read over the link, so on a radio with no
+application there is no figure to protect the pack with and never will be in that moment. A reading
+that is **low or falling still refuses** it, and `no-reading` still refuses every update that is
+not a first install. It is the exception the update machine itself has always made for that one
+kind, and the one a person at the console has in `rak update --first-install`
+([`power.md`](power.md), *The bands*).
 
 ## What is not here
 

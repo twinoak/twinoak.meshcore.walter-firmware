@@ -556,13 +556,22 @@ is the walk.
 Needs: §4 walked (`rak swd id` answers through the filters); a **factory RAK4630 with RUI3** on the
 production chain — the LTE box's D-sub to the LoRa box's, through the bulkheads, as in the field
 (the hardware repository's `walter-swd-bench/README.md`, *What you need*); a repeater release
-that carries the board's `provision` file, pushed with `walterctl.py push --as base` (§8), and its
+that carries the board's `provision` file, pushed with `walterctl.py push --as base` (§8) **or
+fetched from the server with `fetch <base-url> base`** (the item below, task p20-02), and its
 `swd` image pushed `--as candidate`; the RAK's USB-C and a laptop for the end. The firmware's side
 is `components/core/provision/` over the door of `core/nrf52/provision_door` (task p5-02); the
 session, line for line, is `provisioning.md` *A factory radio*, and what the host tests proved —
 every factory state, every refusal with nothing written, a power cut at every operation — is
 `tasks/phase-5/reports/03.md`.
 
+- [ ] **The base into the store with no `walterctl` at all** (task p20-02): `lte up`, then
+  `fetch <base-url> base` with the repeater release's base URL. Expected: *into the base of slot 0
+  … checks 1 to 4 and 5p, the provision file*, both 5p lines passing, and
+  *is the board's base; 'image list' shows it*. Then `image list` and `image verify base` must say
+  exactly what a `walterctl push --as base` leaves — the same SHA-256, the same bootloader address,
+  the same S140 version — which is the one thing to compare if a radio provisioned from a fetched
+  base ever behaves differently from one provisioned from a pushed one. **Write down how long the
+  download took: ______.** (§13 must be walked first: this needs the uplink up.)
 - [ ] **`rak provision check` on the factory radio.** Expected: the base's line (`bootloader
   0x000f4000, S140 6.1.1`, with the real base's byte count and *check 5p again … ok* — **write
   down the milliseconds**, which is 5p over ~450 KB of HEX out of the Walter's flash); `battery:
@@ -2517,6 +2526,36 @@ printed **185 heartbeats, 49 jobs, 2 offers (both stored), 2 applies (1 committe
       agent's calls carry, and it must be the banner's version. A download carries the same one
       now, which the server's own log is the place to confirm.
 
+- [ ] ★ **A base by an offer, and `image list` naming it** (task p20-02). The one firmware item of
+      pile 20 that needs the server: *offer the release's base* into slot 0 from the exit node's
+      page (meshmaster.dk's 4.68 has to be deployed for the page to offer it) and `agent wake`.
+      Expected on the console: `fetch: check 5p, the manifest's region against this build's:
+      passed`, the ranges, `fetch: check 5p, the base against this build's region for the board:
+      passed`, and the job's result `stored: true` with `imageId` *repeater.rak4630-single.868*.
+      Then `image list`: the slot's `base` line, with **the release's own SHA-256** and
+      `bootloader 0x000f4000, S140 6.1.1`, and `image verify base` passing 5p over the stored
+      bytes. **Write down how long the download took and how many bytes it was** (~450 KB of Intel
+      HEX, which is minutes on LTE): the host suite's base fixtures are 688 bytes and ~132 KB, so
+      the real file's time over a metered link is the one figure no simulator gives. Offer the same
+      base **again** afterwards: the second job must answer `stored: true` with **no range and no
+      manifest requested at all**, which the server's own log is the place to confirm.
+- [ ] **An empty slot asking for its first image** (task p20-02). On a unit whose slot holds no
+      golden image and whose radio answers no `HELLO` — a new RAK, or §4a's factory radio before
+      its first install — run a `twinoak.fw.state` from the page. Expected: the slot now carries
+      `role: repeater`, `board: rak4630-single` and `band: 868` where it used to carry nothing but
+      `slot: 0`, with `baseSha256` beside them once the base is there. The reading that matters is
+      the page's: meshmaster.dk must now be able to **offer that slot an image**, which it could
+      not before.
+- [ ] ★ **A first install by job, on a radio with no gauge** (task p20-02). The end of the walk
+      §4a begins: a radio that has its base and no application, so nothing answers `POWER_GET` and
+      the band is `no-reading`. Offer the repeater release's image, then *apply* it as a **first
+      install** from the page. Expected: the job runs — before this task it came back `refused`
+      with `battery` on every such radio — and ends `committed`, with the console's
+      `update: committing -> done` and the radio answering `HELLO` as the new image. **Write down
+      what the pack read before and after**: this is the one flash the firmware makes with no
+      battery figure at all, and whether that is safe on a half-empty pack is a measurement and
+      not a rule. A reading that is low must still refuse it: `set wake.interval`, let the pack
+      fall into `saving`, and the same job must come back `refused` with `battery`.
 - [ ] ★ **The stall, with the trace on** (task p10-06). The one item of this pile that is meant
       to come back with a *paste* rather than a tick, and the reason the pile exists: with a backlog
       of adverts the answer to an observations POST is lost almost every time, and the server's log

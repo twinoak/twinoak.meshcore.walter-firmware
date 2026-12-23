@@ -187,10 +187,10 @@ const CommandDef kCommands[kCommandCount] = {
     {"http get <url>", "http get", Group::kUplink,
      "one GET over TLS whose chain is verified: the status, the headers worth naming, the first "
      "bytes as hex, the size, the time. https only; 'lte up' first"},
-    {"fetch [base-url] [candidate|scanner]", "fetch", Group::kUplink,
-     "a release from <base-url>/manifest.json into the candidate (default) or scanner image: the "
-     "three steps, each of the six checks as it passes, the image in ranges (minutes). Without a "
-     "base URL it uses the setting fetch.url"},
+    {"fetch [base-url] [candidate|scanner|base]", "fetch", Group::kUplink,
+     "a release from <base-url>/manifest.json into the candidate (default) or scanner image, or "
+     "its provision file into the slot's base: the three steps, each of the six checks as it "
+     "passes, the file in ranges (minutes). Without a base URL it uses the setting fetch.url"},
     {"trace", "trace", Group::kUplink,
      "whether the modem library's TX and RX lines are going to this port, what the trace is for, "
      "and how many lines it has printed"},

@@ -6,9 +6,10 @@
 //   2. checks 1, 2, 3 and the manifest's half of 6 (ImageVerdict::judgeManifest) - the signature
 //      by a key this build trusts, the manifest, the image for this slot - **before a single byte
 //      of the image is asked for**;
-//   3. the one file into the candidate (or scanner) slot, in ranges, resumable
-//      (core/net/download.h); then checks 4, 5 and the rest of 6 over the bytes as they lie in
-//      the Walter's flash, and the record written with the verdict's token.
+//   3. the one file into the candidate (or the scanner image, or the slot's base) in ranges,
+//      resumable (core/net/download.h); then checks 4, 5 and the rest of 6 - or, for a base,
+//      4 and 5p - over the bytes as they lie in the Walter's flash, and the record written with
+//      the verdict's token.
 //
 // What this class does **not** decide: where releases live, or that there is a new one. The base
 // URL is the caller's - the console's `fetch <base-url>` today, the wake cycle's backend seam
@@ -102,8 +103,11 @@ class Fetch {
         image::ImageVerdict& verdict, interfaces::Clock& clock, interfaces::TextOut* out);
 
   // `base_url` is where `manifest.json`, `manifest.json.sig` and the files beside them are; with
-  // or without a trailing slash. `which` is the candidate or the scanner image - never golden,
-  // which is reached by a promotion (core/image/store.h). `authorization` goes with every request
+  // or without a trailing slash. `which` is the candidate, the scanner image or the slot's base -
+  // never golden, which is reached by a promotion (core/image/store.h). The base is the release's
+  // `provision` file and is judged by checks 1 to 4 and 5p (spec/FIRMWARE-MANIFEST.md §4a, §5),
+  // exactly as the cable's `image receive base` judges it; storing one writes nothing to a radio
+  // (task p20-02). `authorization` goes with every request
   // (nullptr for none), and a request that carries one is *sensitive*: the transport wipes the
   // head it wrote once it is on the wire (core/net/client.h, task p4-03's rule).
   //

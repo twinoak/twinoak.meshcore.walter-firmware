@@ -8,6 +8,7 @@
 #include <agent/Log.h>
 
 #include "core/image/descriptor.h"
+#include "core/image/receive.h"
 #include "core/link/client/words.h"
 #include "core/version.h"
 #include "walter_agent/json_scan.h"
@@ -543,14 +544,23 @@ bool FirmwareJobs::runOffer(const mm::ClaimedJob& job, const char* payload, mm::
     return true;
   }
 
-  // **Which of the slot's images the file goes into** (task p16-02): `into`, the one member the
-  // payload gained. Left out it is the candidate, so an offer of today is byte for byte what it
-  // was; `"scanner"` sends the same fetch into the scanner slot, where the manifest's image whose
-  // role is *scanner* is the one chosen for the board and the band (core/image/receive.cpp's
-  // `roleFor`). Everything else about the offer is unchanged: the manifest and its signature, the
-  // six checks, the ranges, the progress, the lease, and a download taken up again at the next
-  // wake. A unit on a mast has no console, and `fetch scanner` is the console's: without this
-  // member such a unit can never hold a scanner image at all.
+  // **Which of the slot's images the file goes into** (task p16-02), **and the base beside them**
+  // (task p20-02): `into`, the one member the payload gained. Left out it is the candidate, so an
+  // offer of today is byte for byte what it was; `"scanner"` sends the same fetch into the scanner
+  // slot, where the manifest's image whose role is *scanner* is the one chosen for the board and
+  // the band (core/image/receive.cpp's `roleFor`); `"base"` sends it into the slot's **base** -
+  // the one file of that image whose `use` is `provision` (spec/FIRMWARE-MANIFEST.md §4a), stored
+  // under §4a's rules exactly as the cable's `walterctl push --as base` stores it. Everything else
+  // about the offer is unchanged: the manifest and its signature, the checks, the ranges, the
+  // progress, the lease, and a download taken up again at the next wake. A unit on a mast has no
+  // console, and `fetch` is the console's: without this member such a unit can hold neither a
+  // scanner image nor a base at all.
+  //
+  // **Storing a base writes nothing to a radio** - giving a radio its base is a command of its own
+  // (S-5a) - so an offer into it is not refused for what the slot holds or what it runs, and the
+  // comment that stood here, *the base by `rak provision`, never by a download*, was about the
+  // writing and not about the file. The golden image is the one `into` still refuses: it is
+  // reached by a promotion and by nothing else (core/image/store.h).
   //
   // `json::text` answers false for a word longer than the buffer as well as for a member that is
   // not a string, so the member is asked for first and the word only then - otherwise
@@ -560,13 +570,12 @@ bool FirmwareJobs::runOffer(const mm::ClaimedJob& job, const char* payload, mm::
   if (into_value.found()) {
     char word[16] = {};
     const bool read = json::text(into_value, word, sizeof word) && img::whichFromName(word, &into);
-    // `whichFromName` knows all four, and only two of them are an offer's: the golden image is
-    // reached by a promotion and the base by `rak provision`, never by a download.
-    if (!read || (into != img::Which::kCandidate && into != img::Which::kScanner)) {
+    // `whichFromName` knows all four, and three of them are an offer's.
+    if (!read || into == img::Which::kGolden) {
       counters_.offers_refused = saturate(counters_.offers_refused);
       const std::size_t n = writeOfferResult(
           false, nullptr, nullptr, 0, 0,
-          "`into` names neither the candidate nor the scanner image of the slot", false);
+          "`into` names neither the candidate nor the scanner image nor the base of the slot", false);
       if (n != 0) out.data(data_, n);
       out.outcome(mm::Outcome::Failed);
       return true;
@@ -580,8 +589,18 @@ bool FirmwareJobs::runOffer(const mm::ClaimedJob& job, const char* payload, mm::
       out.outcome(mm::Outcome::Failed);
       return true;
     }
+    if (into == img::Which::kBase && walter) {
+      counters_.offers_refused = saturate(counters_.offers_refused);
+      const std::size_t n = writeOfferResult(
+          false, nullptr, nullptr, 0, 0,
+          "the base is the radio's; this unit's own firmware has no base", false);
+      if (n != 0) out.data(data_, n);
+      out.outcome(mm::Outcome::Failed);
+      return true;
+    }
   }
   const bool scanner = into == img::Which::kScanner;
+  const bool base_slot = into == img::Which::kBase;
   if (parts_.fetch == nullptr || parts_.store == nullptr || (walter && parts_.self == nullptr)) {
     const std::size_t n = writeOfferResult(false, nullptr, nullptr, 0, 0, "this build has no image store to fetch into", false);
     if (n != 0) out.data(data_, n);
@@ -637,12 +656,24 @@ bool FirmwareJobs::runOffer(const mm::ClaimedJob& job, const char* payload, mm::
         counters_.offers_stored = saturate(counters_.offers_stored);
         // `<role>.<board>.<band>`, which is what a manifest's own `id` is
         // (spec/FIRMWARE-MANIFEST.md §4) - the record keeps the three words and not the id.
+        //
+        // **A base's record has no descriptor to read them off** (task p20-02): its 96 bytes hold
+        // §4a's summary instead (core/image/store.h), so the three words are asked of the slot -
+        // which is where the manifest's image was chosen by them in the first place, and a base is
+        // listed under the repeater's image (§4a).
         char image_id[64];
-        const char* role = img::role_name(held.descriptor.role);
-        std::snprintf(image_id, sizeof image_id, "%s.%s.%s", role != nullptr ? role : "unknown",
-                      held.descriptor.board, held.descriptor.band);
+        char band[img::kBandSize] = {};
+        const char* role = nullptr;
+        const char* board = nullptr;
+        if (base_slot && img::slotPicksBy(*parts_.store, into, radio_.slot(), &role, &board, band)) {
+          std::snprintf(image_id, sizeof image_id, "%s.%s.%s", role, board, band);
+        } else {
+          role = img::role_name(held.descriptor.role);
+          std::snprintf(image_id, sizeof image_id, "%s.%s.%s", role != nullptr ? role : "unknown",
+                        held.descriptor.board, held.descriptor.band);
+        }
         char line[200];
-        std::snprintf(line, sizeof line, "the %s slot already holds %s %s, %lu bytes: nothing fetched",
+        std::snprintf(line, sizeof line, "the %s of the slot already holds %s %s, %lu bytes: nothing fetched",
                       img::name(into), image_id, held.version, static_cast<unsigned long>(held.size));
         ctx.log(line);
         // The ask was carried out - the release the server named is in the slot - and it took no
@@ -722,7 +753,8 @@ bool FirmwareJobs::runOffer(const mm::ClaimedJob& job, const char* payload, mm::
         ctx.log("the file the manifest chose is not the one the server expected; a different choice is not a refusal");
       }
       std::snprintf(line_text, sizeof line_text, "stored %s %s as the %s, %lu bytes%s", r.image_id, r.version,
-                    walter ? "other slot's image" : (scanner ? "scanner image" : "candidate"),
+                    walter ? "other slot's image"
+                           : (base_slot ? "board's base" : (scanner ? "scanner image" : "candidate")),
                     static_cast<unsigned long>(bytes), resumed ? " (resumed)" : "");
       ctx.log(line_text);
       const std::size_t n = writeOfferResult(true, r.image_id, hex, bytes, 0, nullptr, resumed);
@@ -1015,7 +1047,23 @@ bool FirmwareJobs::runApply(const mm::ClaimedJob& job, const char* payload, mm::
                                         : "no candidate is held", from);
     }
   }
-  if (!context_.may.update) {
+  // **A first install is not refused for a battery nobody can read** (task p20-02, the contract of
+  // 22 December §4). The band `no-reading` allows no update and no flash, for the reason
+  // docs/power.md gives: nothing that spends charge on the strength of a figure nobody has. But a
+  // radio with **no application has no gauge at all** - the INA3221 is on the radio's I2C and is
+  // read over the link (spec/SYSTEM.md §2, §5.8's POWER_GET) - so for a first install that band is
+  // not a battery that may be low, it is the absence of the one thing that could report it.
+  // Refusing there refused every first install by job on every new radio, which is the one job a
+  // new radio needs.
+  //
+  // It is the same exception the machine itself makes a step later (core/update/radio_update.cpp:
+  // a reading that cannot be had refuses, *except* for a first install and for a link the caller
+  // has classified as down) and the one the console's `rak update --first-install` has always had,
+  // where a person at the port is the gauge. **A reading that is low or falling still refuses**:
+  // `saving` and `critical` are readings, and they refuse a first install exactly as they refuse
+  // an update - and so does `no-reading` for an update that is not a first install.
+  const bool no_reading = context_.band == core::power::Band::kUnknown;
+  if (!context_.may.update && !(first_install && no_reading)) {
     return refuseApply(out, Refusal::kBattery, "the battery's band does not allow an update to be started", from);
   }
 
@@ -1512,10 +1560,12 @@ std::size_t FirmwareJobs::writeStateResult() {
   img::Record golden{};
   img::Record candidate{};
   img::Record scanner{};
+  img::Record base{};
   if (parts_.store != nullptr) {
     (void)parts_.store->read(img::Which::kGolden, slot, &golden);
     (void)parts_.store->read(img::Which::kCandidate, slot, &candidate);
     (void)parts_.store->read(img::Which::kScanner, slot, &scanner);
+    (void)parts_.store->read(img::Which::kBase, slot, &base);
   }
   w.beginObject();
   w.key("slots");
@@ -1546,6 +1596,35 @@ std::size_t FirmwareJobs::writeStateResult() {
       w.key("band");
       w.string(session.band);
     }
+  } else if (parts_.store != nullptr) {
+    // **An empty slot says what it is** (task p20-02, the contract of 22 December §2). With no
+    // golden image and no HELLO this slot used to say nothing but its number, and meshmaster.dk
+    // picks a release's image by exactly these three words (its `FirmwareRollout.PickImage`): a
+    // radio that has never been installed could therefore never be offered its first image, which
+    // is the whole of what a new unit needs. The words are the unit's own - the ones it would pick
+    // a candidate's image by itself (core/image/receive.h, `slotPicksBy`) - so the server picks
+    // the image the unit will, and not one the unit would then refuse at check 3.
+    char band[img::kBandSize] = {};
+    const char* role = nullptr;
+    const char* board = nullptr;
+    if (img::slotPicksBy(*parts_.store, img::Which::kCandidate, slot, &role, &board, band)) {
+      w.key("role");
+      w.string(role);
+      w.key("board");
+      w.string(board);
+      w.key("band");
+      w.string(band);
+    }
+  }
+  // **The base the unit holds for the slot** (the contract §2): 64 hex digits, left out when it
+  // holds none. It is not one of the held images - a base is not an image (§4a) - so it is one
+  // member and not an object: the server has only to know which base the slot has, to name it in
+  // the provision job that gives it to the radio.
+  if (base.present) {
+    char base_hex[2 * img::kSha256Size + 1];
+    hexOf(base.sha256, img::kSha256Size, base_hex);
+    w.key("baseSha256");
+    w.string(base_hex);
   }
   if (session.up) {
     w.key("running");

@@ -158,7 +158,7 @@ supervisor's stop is printed at every level.
 | `lte time` | the network's time, or a refusal in words when the modem answered with its own default |
 | `lte id` | the modem's IMEI and the SIM's ICCID and IMSI, for the label on the box. **The only place this firmware prints them**, and they are in no log line, no journal entry and no `status` |
 | `http get <url>` | (task p3-02) one GET over TLS whose chain is verified against this build's roots: the status, the headers worth naming (`Content-Type`, `ETag`, `Last-Modified`, `Accept-Ranges`, `Content-Length` or chunked), the first 32 bytes as hex, the size, the time, and (task p9-02) the socket id each of this request's connections took and what the close accounting did. The response is read to 1 KB and cut there. `https://` only; the uplink must be up (`lte up` first). See *HTTPS* |
-| `fetch [base-url] [candidate\|scanner]` | a release from `<base-url>/manifest.json` and `manifest.json.sig` into the store's candidate (default) or scanner image: the three steps, each of the six checks printed as it passes, the image in ranges with every range's line; resumable across wakes. **Minutes.** Never the golden image. With no base URL on the line the `fetch.url` setting is used, and `fetch` says so |
+| `fetch [base-url] [candidate\|scanner\|base]` | a release from `<base-url>/manifest.json` and `manifest.json.sig` into the store's candidate (default) or scanner image, or — with `base` (task p20-02) — the release's `provision` file into the slot's **base**, under §4a's rules and checks 1 to 4 and 5p, exactly as `image receive base` stores it and writing nothing to a radio (*The board's base* below): the three steps, each check printed as it passes, the file in ranges with every range's line; resumable across wakes. **Minutes.** Never the golden image. With no base URL on the line the `fetch.url` setting is used, and `fetch` says so |
 | `trace` | (task p10-06) whether the modem library's own TX and RX lines are going to this port, how many it has printed in this boot and how many had a secret taken out, and the three things to know before using it: it is for the bench, it is not a setting, and it is kept in no `dump`. In the release build it also says the lines are not in this build at all (task p11-01). It reads |
 | `trace modem on\|off` | (task p10-06) switch the library's account of **every AT command and everything the modem answers** on, or off again. It is what a stall is read with (`docs/bench.md`, *HTTPS*) and it ends at the next boot. **It needs a build of its own** (`docs/bench.md` §13): the release build compiles no debug log line, and there the command says so in one line and switches nothing on (task p11-01). The SIM PIN and the server token are taken out of every line before it is printed. `status` says so while it is on |
 | `agent url` | (task p4-03) the server the agent's uplink is configured for (`server.url` as it is used, a trailing slash off), whether `server.token` is set, and the `X-Agent-Version` header every call to it carries - this firmware's own version. It reads; it does not call |
@@ -424,6 +424,25 @@ as its image's `provision` file (`spec/FIRMWARE-MANIFEST.md` §4a).
 The Walter keeps one base per radio slot, beside the three images, and **storing one writes
 nothing to a radio**: giving a radio its base is `rak provision <device id> confirm`, typed by a
 person (`spec/SYSTEM.md` S-5a), and nothing automatic can reach it.
+
+**Two ways in, both of them a file and neither of them a radio.** `image receive base` takes it
+over the cable from `walterctl push --as base`; `fetch <base-url> base` takes it from a release on
+a server, through the same §4a rules, the same two store doors and the same record (task p20-02) —
+so a person at a cable with no `walterctl` can give a slot its base, and meshmaster.dk can offer
+one to a unit on a mast (`twinoak.fw.offer`'s `into: base`, [`update.md`](update.md)).
+
+```
+> fetch https://meshmaster.dk/agent/v1/firmware/7 base
+fetch: https://meshmaster.dk/agent/v1/firmware/7 into the base of slot 0: manifest.json, its .sig, checks 1 to 4 and 5p, the provision file
+fetch: check 1, the signature: passed (key this build trusts)
+fetch: check 2, the manifest: passed
+fetch: check 3, the image for this slot: passed - twinoak-base-rak4630-s140-6.1.1.hex, 471028 bytes, version 0.3.0+abc1234
+fetch: check 5p, the manifest's region against this build's: passed
+...
+fetch: check 4, the file's size and hash: passed
+fetch: check 5p, the base against this build's region for the board: passed
+fetch: stored: 0.3.0+abc1234 (twinoak-base-rak4630-s140-6.1.1.hex, 471028 bytes) is the board's base; 'image list' shows it
+```
 
 ```
 > image list

@@ -4227,19 +4227,30 @@ void Console::fetch(const char* base_url, image::Which which) {
     base_url = settings_->fetchUrl();
     printf("fetch: no base URL given; using fetch.url\n");
   }
-  printf("fetch: %s into the %s image of slot %u: manifest.json, its .sig, the six checks, the image\n",
-         base_url, image::name(which), static_cast<unsigned>(slot_.index));
+  // The base is not an image (§4a), so neither line calls it one: `image receive base` and
+  // `image list` say *the board's base*, and the checks it passes are 1 to 4 and 5p and not the
+  // six (task p20-02).
+  const bool base = which == image::Which::kBase;
+  if (base) {
+    printf("fetch: %s into the base of slot %u: manifest.json, its .sig, checks 1 to 4 and 5p, the "
+           "provision file\n",
+           base_url, static_cast<unsigned>(slot_.index));
+  } else {
+    printf("fetch: %s into the %s image of slot %u: manifest.json, its .sig, the six checks, the image\n",
+           base_url, image::name(which), static_cast<unsigned>(slot_.index));
+  }
   http_->setTrace(&out_);
   const update::FetchResult r = fetch_->run(base_url, which, slot_, net::Budget{});
   http_->setTrace(nullptr);
   switch (r.verdict) {
     case update::FetchVerdict::kStored:
-      printf("fetch: stored: %s (%s, %lu bytes) is the %s image; 'image list' shows it\n", r.version,
-             r.file_name, static_cast<unsigned long>(r.expected), image::name(which));
+      printf("fetch: stored: %s (%s, %lu bytes) is the %s%s; 'image list' shows it\n", r.version,
+             r.file_name, static_cast<unsigned long>(r.expected),
+             base ? "board's base" : image::name(which), base ? "" : " image");
       return;
     case update::FetchVerdict::kRefused:
-      printf("fetch: refused at %s: %s; nothing stored, the slot is empty\n",
-             image::describe(r.check), r.why);
+      printf("fetch: refused at %s: %s; nothing stored, the %s is empty\n",
+             image::describe(r.check), r.why, base ? "base" : "slot");
       return;
     case update::FetchVerdict::kBudget:
       printf("fetch: stopped on the budget with %lu of %lu bytes in flash: %s\n",
