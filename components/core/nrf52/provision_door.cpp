@@ -119,6 +119,28 @@ ProvisionGrant grantFromTypedCommand(const char* text) {
   return g;
 }
 
+// The sixteen digits by themselves, for a caller that has no line to parse (task p20-03): the
+// same parseHex16 the grammar's third form above uses, so there is one reader of them.
+bool deviceIdFromText(const char* text, std::uint32_t* device_id_1, std::uint32_t* device_id_0) {
+  if (text == nullptr || device_id_1 == nullptr || device_id_0 == nullptr) return false;
+  std::uint32_t high = 0, low = 0;
+  if (!parseHex16(text, &high, &low)) return false;
+  *device_id_1 = high;
+  *device_id_0 = low;
+  return true;
+}
+
+// **The second maker** (task p20-03): the words, and no way to say anything else. The grant is
+// the same value grantFromTypedCommand() makes from the same sixteen digits - the door compares
+// it with FICR exactly as it compares the typed one, and spends it exactly once.
+ProvisionGrant grantFromJobCommand(std::uint32_t device_id_1, std::uint32_t device_id_0) {
+  ProvisionGrant g;
+  g.device_id_[1] = device_id_1;
+  g.device_id_[0] = device_id_0;
+  g.kind_ = GrantKind::kDeviceId;
+  return g;
+}
+
 // ----------------------------------------------------------------------------------- the door
 
 const char* describe(ApprotectKind kind) {

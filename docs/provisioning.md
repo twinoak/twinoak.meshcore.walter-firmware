@@ -233,8 +233,29 @@ after the cable is the first thing the server hears — within ten minutes of th
 Every RAK4630 arrives with RAK's own firmware (RUI3), not the MBR, SoftDevice S140 6.1.1 and
 bootloader a TwinOak application is linked against. Giving it that **base** is the one thing this
 firmware does to a radio that nothing automatic may ever do (`spec/SYSTEM.md` S-5a): it erases
-the chip whole — RUI3, any identity it had, UICR — so a person types it, naming the radio, and
-types the word. Once, per radio, at the bench, with the radio on the cable (`bench.md` §4a).
+the chip whole — RUI3, any identity it had, UICR — so a person names the radio and says the word.
+Once, per radio.
+
+**There are two ways that command reaches a radio, and both are a person's** (S-5a's second way,
+agreed 22 December 2026; task p20-03):
+
+- **typed here**, which is the session below: at the bench, with the radio on the cable
+  (`bench.md` §4a), and the only way to reach a radio whose access port is closed (`locked`,
+  `locked:<key16>`);
+- **named on meshmaster.dk**, where the unit's page shows the device id this unit read and a
+  person types it back. The server queues the one job `twinoak.fw.provision` and the unit carries
+  it out — the same seven steps, the same object, the same checks — but only if **all five** of
+  these hold, asked by the unit of what it finds and never of what the server says: this unit
+  holds no golden image for the slot (`golden`); nothing answered a HELLO in that wake
+  (`answers`); the access port reads open (`closed` — a closed radio stays the cable's); the chip
+  does not already hold this base (`held`, so a job run twice erases once); and the device id
+  typed is this chip's (`radio`). Where `golden` or `answers` refuses, **the debug port is not
+  opened at all**: a radio in service is not so much as read. A payload with no device id in it is
+  a *check*: the unit reads the radio, writes nothing, and reports what a provision would be
+  refused with now — which is where the device id on the page comes from.
+
+After either, the slot *awaits its first install* and the ordinary first install ends it
+([`update.md`](update.md), *The radio's base as a job*).
 
 **The session below is a host test too**, replayed by
 `host_test/core/provision/test_provision_console.cpp` against the firmware's console over a

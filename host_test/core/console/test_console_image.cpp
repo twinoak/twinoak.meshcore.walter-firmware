@@ -306,7 +306,10 @@ TEST_CASE("the base in image list, image verify and image erase (task p5-01)") {
     CHECK(has(text, "image receive: slot 0's base"));
     CHECK(has(text, "tools/walterctl.py push --as base"));
     CHECK(has(text, "checks 1 to 4 and 5p"));
-    CHECK(has(text, "written to a radio only by `rak provision`"));
+    CHECK(has(text, "written to a radio by a person's command and by nothing automatic"));
+    // Both doors S-5a names, and nothing else (task p20-03).
+    CHECK(has(text, "`rak provision`"));
+    CHECK(has(text, "the device id typed on meshmaster.dk"));
   }
   SUBCASE("status names the base beside the three images") {
     const std::string text = rig.run("status");

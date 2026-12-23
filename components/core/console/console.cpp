@@ -2552,7 +2552,8 @@ void Console::imageReceive(image::Which which) {
   print("  FIRMWARE-MANIFEST section 5 run here - the laptop is not trusted\n");
   if (base) {
     print("  (a base is the board's MBR, SoftDevice and bootloader as Intel HEX, section 4a: it\n"
-          "  is written to a radio only by `rak provision`, and by nothing automatic)\n");
+          "  is written to a radio by a person's command and by nothing automatic - `rak provision`\n"
+          "  here, or the device id typed on meshmaster.dk)\n");
   }
 }
 

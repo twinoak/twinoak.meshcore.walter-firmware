@@ -212,7 +212,11 @@ void AgentBackend::sayRadio(bool radio_known, bool radio_up) const {
   }
   // What is left to offer: the extension's own types, which need no key - a firmware job is about
   // this unit's store and its two MCUs, and a power cycle is exactly for a radio that is silent.
-  char types[128];
+  // The seven types with their separators are 143 characters since task p20-03
+  // (`twinoak.fw.provision` is the seventh): 128 cut the last one in half, which is a line that
+  // says *this unit claims* and then stops mid-word. An eighth of the library's
+  // `kMaxExtensionTypes` would be 30 more.
+  char types[192];
   std::size_t at = 0;
   const int count = p_.firmware != nullptr ? p_.firmware->typeCount() : 0;
   for (int i = 0; i < count && at + 1 < sizeof types; ++i) {
@@ -886,6 +890,14 @@ void AgentBackend::jobs(interfaces::TextOut& out) {
          static_cast<unsigned long>(f.sessions), static_cast<unsigned long>(f.sessions_refused),
          static_cast<unsigned long>(f.lines_posted), static_cast<unsigned long>(f.lines_unanswered),
          static_cast<unsigned long>(f.steps_lossy));
+    // **The radio's base by a job** (task p20-03): a line only when one has been asked for, since
+    // a unit whose radio has long had its base is never asked again and a nought here would say
+    // nothing. `provisions` counts checks and provisions alike; `provisioned` is the ones that
+    // wrote the base, and the journal says which radio.
+    if (f.provisions != 0) {
+      sayf(&out, "          %lu provision job(s) of the radio's base: %lu wrote it\n",
+           static_cast<unsigned long>(f.provisions), static_cast<unsigned long>(f.provisioned));
+    }
     // **And the results the server's door would not take** (task p18-06): a fifth line, for the
     // reason the four above are four. Nought is the ordinary number; anything else says a body
     // this firmware sent broke a contract, and the journal's `kNotTaken` entry says which job.

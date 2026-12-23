@@ -480,7 +480,7 @@ bool Provision::compareRun(Session& s, Result* r, std::uint64_t at, std::size_t 
   return true;
 }
 
-bool Provision::verifyBase(Session& s, Result* r) {
+bool Provision::compareWords(Session& s, Result* r) {
   words_.begin(file_, judged_.runs);
   std::uint64_t run_at = 0;
   std::size_t n = 0;
@@ -499,7 +499,11 @@ bool Provision::verifyBase(Session& s, Result* r) {
     r->status = Status::kBaseWords;
     return false;
   }
-  if (!compareRun(s, r, run_at, n)) return false;
+  return compareRun(s, r, run_at, n);
+}
+
+bool Provision::verifyBase(Session& s, Result* r) {
+  if (!compareWords(s, r)) return false;
   // UICR.APPROTECT, read through the door's blank check (the only reader of that register
   // outside the door is the door), against the table's value.
   nrf52::BlankCheck bc;
@@ -568,7 +572,7 @@ bool Provision::resetAndLook(Session& s, board::Slot slot, Result* r) {
 
 // ------------------------------------------------------------------------------------- check
 
-Result Provision::check(board::Slot slot) {
+Result Provision::check(board::Slot slot, bool compare_base) {
   Result r;
   const std::uint64_t t0 = clock_.nowMs();
   step_began_ms_ = t0;
@@ -600,6 +604,21 @@ Result Provision::check(board::Slot slot) {
   r.ended = Step::kAttach;
   if (attach(s, slot, &r, false) && r.port_open_at_attach) {
     if (r.variant.kind == VariantKind::kUnknown) r.status = Status::kVariantUnknown;
+    // **Does this chip hold this base already?** (task p20-03, the contract's `held`.) Step 6's
+    // compare, with nothing written and no door opened: the reads go through the nRF52 session's
+    // memory access port, which is the same port `rak swd id` reads FICR over. Only when there
+    // is a base to compare with - checkStore() above left `file_` and `judged_` set when it
+    // returned true, which is exactly when check_status is not one of its own refusals.
+    if (compare_base && r.base_present && r.check_status != Status::kNoBase &&
+        r.check_status != Status::kBaseRefused && r.check_status != Status::kBaseUnreadable &&
+        r.check_status != Status::kNoStore && r.check_status != Status::kNoProfile) {
+      const Status before = r.status;
+      r.base_compared = true;
+      r.holds_base = compareWords(s, &r);
+      // A word that differs is the answer, not a failure: the chip holds something else, which is
+      // what a provision is for. A read that failed is step 6's own kVerifyFailed and stands.
+      if (!r.holds_base && r.status == Status::kVerifyMismatch) r.status = before;
+    }
   }
   step(Step::kAttach, &r, nullptr);
   r.total_ms = low32(clock_.nowMs() - t0);

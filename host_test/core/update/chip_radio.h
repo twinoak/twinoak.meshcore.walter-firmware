@@ -54,6 +54,45 @@ struct ChipRadio {
     seen_resets = chip.counters().resets;
   }
 
+  // INFO.VARIANT as the two kinds of part read (task p20-03; the same two values
+  // host_test/core/provision/provision_bench.h names, which predates this and keeps its own copy
+  // for the console's own tests).
+  static constexpr std::uint32_t kVariantImproved = 0x41414630;  // "AAF0": build code F, revision 3
+  static constexpr std::uint32_t kVariantLegacy = 0x41414330;    // "AAC0": build code C, legacy
+  static constexpr std::uint32_t kVariantUnknown = 0x41414530;   // "AAE0": not in the table
+
+  // **The chip as RAK ships it** (task p20-03): RUI3 in every flash word instead of a SoftDevice
+  // of ours, the access port as the variant and UICR leave it, and the windows a base may be
+  // written in (rail R4) - below the application region and from the bootloader up. `allow` arms
+  // the chip for the door; a test that shows the tripwire holding leaves it armed. The radio is
+  // booted afterwards and finds no application of ours, so it is silent on the link, which is
+  // what the condition `answers` is asked of.
+  void factory(bool improved = true, bool locked = false, bool allow = true,
+               std::uint32_t variant = 0) {
+    chip.info_variant = variant != 0 ? variant : (improved ? kVariantImproved : kVariantLegacy);
+    if (locked) {
+      chip.factoryLocked();
+    } else {
+      chip.factoryOpen();
+    }
+    if (allow) chip.allowProvisioning();
+    chip.onlyTouch(0, profile.app.begin);
+    chip.alsoTouch(profile.bootloader_start, chip.flashBytes());
+    radioBoots();
+    // Whatever the factory state did to the chip's reset count is where this bench starts from:
+    // `settle()` reads the difference, and a boot owed to a reset nobody asked for would make the
+    // radio answer in the middle of a job that needs it silent.
+    seen_resets = chip.counters().resets;
+    boot_pending = false;
+  }
+
+  // The whole array honestly the window: a chip that will be given its base **and** its first
+  // application (the base's two spans and the application region between them).
+  void wholeArray() {
+    chip.onlyTouch(0, chip.flashBytes());
+    chip.alsoTouch(0, 0);
+  }
+
   // Puts an image's bytes on the chip as an earlier flash would have left them: the bytes, and a
   // settings record the bootloader accepts (bank 0 valid, CRC check off, the image's size).
   void installOnChip(const Candidate& image) {

@@ -286,10 +286,12 @@ PSELRESET_NAME = re.compile(r"uicr::kPselReset\w*")
 
 
 def rail_no_chip_erase(r):
-    """spec/SYSTEM.md S-5: no chip erase, ever, by anything automatic; S-5a: a person's typed
-    `rak provision` is the one exception, through one door. The forbidden registers are named in
-    exactly two files - regs.h, for the simulator and the reader, and provision_door.cpp, the door
-    - and nowhere else under components/ and main/. Rail R3b holds the door to its one caller."""
+    """spec/SYSTEM.md S-5: no chip erase, ever, by anything automatic; S-5a: a person's command is
+    the one exception, through one door - typed as `rak provision` on this unit's console, or given
+    for this unit on meshmaster.dk and carried by the one job (amended 2026-12-22). The forbidden
+    registers are named in exactly two files - regs.h, for the simulator and the reader, and
+    provision_door.cpp, the door - and nowhere else under components/ and main/. Rail R3b holds the
+    door to those two callers and to nothing else."""
     pattern = "|".join(re.escape(name) for name in FORBIDDEN_REGISTERS)
     files = [p for p in sources("components", "main") if p not in MAY_NAME_FORBIDDEN]
     hits = [h for h in grep(pattern, files, code_only=False) if h[0] != RESET_PIN_READER]
@@ -350,12 +352,13 @@ def rail_no_chip_erase(r):
 
 # ---- R3b: the door has one caller --------------------------------------------------------------
 
-# Who may include the door and the grant (task p5-02). The door's header: the sequence
-# (core/provision/, task p5-03) and the door's own source. The grant's header: the sequence, the
-# file where a parsed console verb runs (console.cpp - the parser only recognises the words), and
-# the door's two files, which declare the type the door takes. Exact lists, not patterns; the
-# directories that must include neither are named too, and one that does not exist yet is a pass,
-# said so in the output.
+# Who may include the door and the grant (task p5-02; task p20-03 for the second caller). The
+# door's header: the sequence (core/provision/, task p5-03) and the door's own source. The grant's
+# header: the sequence, the file where a parsed console verb runs (console.cpp - the parser only
+# recognises the words), the file where the one job runs (components/agent/firmware_jobs.cpp - the
+# second way S-5a gained on 22 December 2026), and the door's two files, which declare the type the
+# door takes. Exact lists, not patterns; the directories that must include neither are named too,
+# and one that does not exist yet is a pass, said so in the output.
 DOOR_HEADER = "components/core/include/core/nrf52/provision_door.h"
 GRANT_HEADER = "components/core/include/core/nrf52/provision_grant.h"
 DOOR_INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]core/nrf52/provision_door\.h[>"]')
@@ -365,19 +368,36 @@ SEQUENCE_DIR = "components/core/provision/"
 # (tasks/phase-5/reports/02.md, deviation 2).
 SEQUENCE_DIRS = (SEQUENCE_DIR, "components/core/include/core/provision/")
 MAY_INCLUDE_DOOR = (DOOR_SOURCE,)
-MAY_INCLUDE_GRANT = (DOOR_HEADER, DOOR_SOURCE, "components/core/console/console.cpp")
+# **The two callers of the sequence, named** (task p20-03). A grant is made in exactly these two
+# files and nowhere else: the console, from a line a person typed on this unit's port, and the one
+# job, from the device id a person typed on meshmaster.dk. Everything else of components/agent/ is
+# held by MUST_INCLUDE_NEITHER below, which names that directory.
+THE_JOB_SOURCE = "components/agent/firmware_jobs.cpp"
+MAY_INCLUDE_GRANT = (DOOR_HEADER, DOOR_SOURCE, "components/core/console/console.cpp", THE_JOB_SOURCE)
+# And the maker each of the two may call: the typed line's is the console's and the sequence's own
+# (which makes a grant of no kind for its check), the job's is the job's. A call to either from
+# anywhere else is a third caller, whatever it includes.
+GRANT_MAKERS = {
+    "grantFromTypedCommand": ("components/core/console/console.cpp", "components/core/provision/provision.cpp"),
+    "grantFromJobCommand": (THE_JOB_SOURCE,),
+}
 MUST_INCLUDE_NEITHER = ("components/core/supervisor", "components/core/update", "components/core/flasher",
-                        "components/core/cycle", "components/core/agent", "components/core/link",
-                        "components/core/net", "components/core/uplink", "components/core/image",
-                        "components/core/board", "components/platform", "components/modem", "main")
+                        "components/core/cycle", "components/core/agent", "components/agent",
+                        "components/core/link", "components/core/net", "components/core/uplink",
+                        "components/core/image", "components/core/board", "components/platform",
+                        "components/modem", "main")
 
 
 def rail_one_door(r):
-    """spec/SYSTEM.md S-5a: nothing automatic leads to the erase - not the supervisor, not an
-    update, not the agent, not a job from the server. provision_door.h is included by
-    core/provision/ (the console command's sequence, task p5-03: its sources there, its headers
-    under include/core/provision/) and by nothing else; the grant's header by core/provision/ and
-    console.cpp (where the typed verb runs) and nothing else."""
+    """spec/SYSTEM.md S-5a, amended 2026-12-22: the erase is reached from a person's command and
+    from nothing else, and the command arrives one of two ways - typed on this unit's console, or
+    given for this unit on meshmaster.dk and carried by the one job `twinoak.fw.provision`. Nothing
+    automatic leads there: not the supervisor, not an update, not another job. provision_door.h is
+    included by core/provision/ (the sequence, task p5-03: its sources there, its headers under
+    include/core/provision/) and by nothing else; the grant's header by core/provision/,
+    console.cpp (where the typed verb runs) and components/agent/firmware_jobs.cpp (where the one
+    job runs) and nothing else; and each maker of a grant is called in the files named for it and
+    nowhere else."""
     r.problems(must_exist(DOOR_HEADER, GRANT_HEADER, DOOR_SOURCE), "the door or the grant is gone:")
     if must_exist(DOOR_HEADER, GRANT_HEADER, DOOR_SOURCE):
         return r
@@ -421,10 +441,25 @@ def rail_one_door(r):
             r.broken("%s/ reaches the door:" % d, offenders)
         else:
             r.looked_at("%s/: includes neither" % d)
+    # -- and the makers of a grant, each held to the files named for it (task p20-03)
+    for maker, may_call in GRANT_MAKERS.items():
+        callers = sorted({h[0] for h in grep(maker + r"\s*\(", files)
+                          if h[0] not in (GRANT_HEADER, DOOR_SOURCE)})
+        strangers = [p for p in callers if p not in may_call]
+        if strangers:
+            r.broken("%s() is called outside %s:" % (maker, ", ".join(may_call)), strangers)
+        elif not callers:
+            r.broken("%s() is called by nothing under components/ and main/: the grep is looking "
+                     "for the wrong name, or the caller is gone" % maker)
+        else:
+            r.looked_at("%s() is called by: %s" % (maker, ", ".join(callers)))
+
     sequence_exists = os.path.isdir(os.path.join(ROOT, SEQUENCE_DIR))
-    r.says("%s %s; the door's header is included by %d file(s), the grant's by %d"
+    r.says("%s %s; the door's header is included by %d file(s), the grant's by %d, and the two "
+           "makers of a grant by %d file(s) between them"
            % (SEQUENCE_DIR, "exists" if sequence_exists else "does not exist yet (task p5-03)",
-              len(door_users), len(grant_users)))
+              len(door_users), len(grant_users),
+              sum(len(v) for v in GRANT_MAKERS.values())))
     return r
 
 
@@ -1445,7 +1480,7 @@ RAILS = [
     ("R1", "nRESET is never output-high", rail_reset_never_high),
     ("R2", "radio-facing pins are inputs before KILL; two resets a second apart", rail_kill_and_spacing),
     ("R3", "no ERASEALL, no ERASEUICR, no write to UICR - outside regs.h and the one door", rail_no_chip_erase),
-    ("R3b", "the door has one caller: core/provision/, opened by a typed console command", rail_one_door),
+    ("R3b", "the door has two callers: a typed console command and the one job twinoak.fw.provision", rail_one_door),
     ("R4", "the flasher writes only inside the region and the settings page", rail_flash_region),
     ("R5", "nothing reaches the store or a radio without the six checks", rail_six_checks),
     ("R6", "a normal build trusts no test key and has no signing code", rail_no_test_key),

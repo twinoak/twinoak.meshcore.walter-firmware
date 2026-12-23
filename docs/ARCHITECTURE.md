@@ -24,10 +24,12 @@ components/
                         the region guard; regs.h names every register, the forbidden ones included
                         (task p1-04). provision_door.{h,cpp} and provision_grant.h (task p5-02,
                         S-5a): the one door - the CTRL-AP's erase and soft reset, the UICR and the
-                        base's flash - behind a grant that only a typed console line can make;
-                        the only file but regs.h that may name the forbidden registers (rail R3),
-                        included by core/provision/ alone (rail R3b)
-    provision/          `rak provision` (task p5-03, S-5a): the door's one caller - the sequence
+                        base's flash - behind a grant that only a person's command can make, by
+                        one of the two makers of one (task p20-03); the only file but regs.h that
+                        may name the forbidden registers (rail R3), included by core/provision/
+                        alone (rail R3b)
+    provision/          `rak provision` and `twinoak.fw.provision` (tasks p5-03 and p20-03, S-5a):
+                        the door's two callers' one sequence - the sequence
                         that gives a factory radio its base, step for step, refusing before the
                         first write and starting from erased after it - and the variant table it
                         acts on (variant.h: INFO.VARIANT's build code -> legacy or improved
@@ -637,13 +639,20 @@ nRF52840 Product Specification or the Armv7-M ARM):
   same opening.** Nothing else: no NVMC `ERASEALL`, no `ERASEUICR`, no partial erase — the
   control port's erase is the one S-5a needs and the one that works on a locked part. Who may
   open it: `core/provision/` (the sequence, task p5-03) is the only directory that may include
-  `provision_door.h`, and the grant's header may be included by it and by `console.cpp`, where a
-  parsed verb runs; rail R3b holds both lists by name and names the directories that must include
-  neither — supervisor, update, flasher, cycle, a future agent;
+  `provision_door.h`, and the grant's header may be included by it, by `console.cpp`, where a
+  parsed verb runs, and — since S-5a gained its second way on 22 December 2026 (task p20-03) — by
+  `components/agent/firmware_jobs.cpp`, where the one job runs; rail R3b holds those lists by
+  name, holds each maker of a grant to the file named for it, and names the directories that must
+  include neither — supervisor, update, flasher, cycle, and the whole of `components/agent/` but
+  that one file;
 - **the sequence** (`core/provision/provision.h`, task p5-03): S-5a step for step on the layers
-  above, and the door's one caller. The console makes a grant from the typed word and calls
-  `run()`; a later MeshMaster job (S-5a, *later*) would call the same with a grant of its own and
-  get the same checks. Seven steps, each a name in the result: (1) *check* — the base in the
+  above, and the one thing that opens the door. **Two callers, and S-5a names them both** (amended
+  22 December 2026, task p20-03): the console makes a grant from the typed word and calls `run()`;
+  the job `twinoak.fw.provision` makes one with `grantFromJobCommand` from the device id a person
+  typed on meshmaster.dk — a grant of the device-id kind and of no other — and calls the same
+  `run()`, on the same object, and gets the same checks. There is one `Provision` in the build (it
+  is ~11 KB and it is the console's member; `main/` hands it to the jobs) and the slot lock is what
+  makes *one at a time* true of the two. Seven steps, each a name in the result: (1) *check* — the base in the
   store for the slot, **judged again** by §4a against the board's region (the store is flash) and
   its bytes held to its record's hash; the radio not held by an update with a run in hand or by
   the supervisor's ladder; the kill line not driven; HELLO on the link (and IDENTITY when it
@@ -1681,6 +1690,7 @@ on the air:
 | `twinoak.fw.state` | read back the store's records, the running and golden versions, the journal and the supervisor's counts | the state, as bytes. The slot's `role`, `board` and `band` - the three words the server picks an image by - come from the **golden image's descriptor** when there is one, and from `HELLO` when there is none, which is every radio before its first install through the Walter commits; `band` is left out when the radio speaks link 1.0 and says none (task p8-05) |
 | `twinoak.power.cycle` | `RadioPins::killCycle` within the §2 bounds, then a `HELLO` to prove the radio came back | the cycle's outcome |
 | `twinoak.noisescope.session` | **a session of the radio as a scanner** (task p16-04): `core/update/scanner_session.h`'s machine run from a claimed job — the scanner image on, a program of one to six steps whose lines are posted as each step hands them over, and the golden image back and proved. The program comes out of the payload and is judged by task p16-03's own rules; the lease is extended for the server's whole ceiling before each of the two flashes; the journal goes out as `progress` a line at a time, the `room` line among it. A scanner's line goes into a post and nowhere else (S-12) | `restored`, `refused` with one word, or `stuck`, with a row for every step of the payload and the two line counts. **A board that restarts in the middle owes it**: the wake that ends the session posts it from the journal, `notRun` for every step it cannot vouch for ([`update.md`](update.md), *A session as a job*) |
+| `twinoak.fw.provision` | **the radio's base, by a person's command on meshmaster.dk** (task p20-03; `spec/SYSTEM.md` S-5a as amended 22 December 2026): `core/provision/`'s seven steps - the console's own object, the console's own checks - run from a claimed job, under five conditions this unit asks of what it finds. `golden` and `answers` refuse **without the debug port being opened at all**, so a radio in service is never touched; `closed` keeps a locked radio the cable's; `held` leaves a chip that already has this base alone; `radio` is the device id a person typed, which the door compares with `FICR` itself. The lease asked for is the server's whole ceiling and the wake's bound is `kProvisionBoundMs` (ten minutes), because the seven steps are one call that cannot stop to ask again | `checked` (a payload with no `radio`: nothing written, and `refusal` is what a provision would be refused with now), `provisioned`, `held`, `refused` with one of thirteen words, or `failed` with the last step that ended and whether the chip was erased. A journal line of this unit's own carries the job's id, the device id and how it ended |
 | `twinoak.report` | **what the unit says about itself** (task p13-01): the console's own lines by section — `wake`, `agent state`, `lte`, `agent obs`, `agent jobs`, `journal`, the radio's three, `power`, `reboots` and `heap`, the settings, `dump`. Read only: no section changes a counter, a queue or a record, and nothing goes on the air. The lines are not written twice — a section is the console command, printing into the result's buffer instead of into the port (`core/console/report_source.h`) | the sections asked for, in the order asked, each cut at a line end if the whole data object would pass 8 000 bytes; the ones not started in `left`, the names this firmware has no section for in `unknown` |
 
 Telemetry a job needs is read with §5.8's `LPP_GET`, never a chat line. The payloads and results are
@@ -1688,7 +1698,7 @@ read and written through meshmaster.dk's own fixture bytes (`unit-protocol.md` �
 `host_test/agent/test_firmware_jobs.cpp`.
 
 **A second deviation from p4-04's empty list.** §13's identity note above says the *mesh* job type
-list is not reduced by the local door. The extension's six `twinoak.*` types go further: they are
+list is not reduced by the local door. The extension's seven `twinoak.*` types go further: they are
 advertised in the heartbeat **even before the repeater has a key**, where the mesh list is empty,
 because they concern the unit and its own store rather than a neighbour, and the server routes them
 to it only once it is linked. `host_test/agent/test_agent_backend.cpp` holds both halves.

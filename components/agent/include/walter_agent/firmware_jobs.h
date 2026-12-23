@@ -1,4 +1,4 @@
-// The four firmware jobs of a repeater-v2 unit (task p4-05): meshmaster.dk's `twinoak.fw.offer`,
+// The firmware jobs of a repeater-v2 unit (task p4-05): meshmaster.dk's `twinoak.fw.offer`,
 // `twinoak.fw.apply`, `twinoak.fw.state` and `twinoak.power.cycle` as the copied library's
 // `mm::IJobExtension` (agent/IJobExtension.h), mapped onto what phase 2 and phase 3 built - the
 // image store, the fetch of a release, the radio's update machine, the Walter's own, the
@@ -44,6 +44,11 @@
 //   twinoak.power.cycle RadioPins::killCycle within the board's bounds (core/board/radio_pins.h)
 //                       and the band's permission (core/power/interval_policy.h), then HELLO
 //                       within the boot window; `offMs`, `radioBack` and the new `boot_id`.
+//   twinoak.fw.provision  **the radio's base** (task p20-03): the console's own sequence of S-5a,
+//                       driven by a job instead of by a typed line, under five conditions this
+//                       unit asks of what it finds. The one job that can reach the door that
+//                       erases a chip, and the only one of these that a person has to have asked
+//                       for by name on meshmaster.dk.
 //
 // Every result is bounded: the data is written into one buffer of this object by the library's
 // own writer and a result that would not fit is a bug a test catches. The journal of an apply is
@@ -81,6 +86,17 @@
 #include "interfaces/wall_clock.h"
 #include "walter_agent/modem_uplink.h"
 
+// **The sequence of S-5a is named here and included only in the .cpp** (task p20-03): the object
+// and its one status word, declared, so that nothing which includes this header is handed
+// `core/nrf52/provision_door.h` and `core/nrf52/provision_grant.h` along with it. Rail R3b holds
+// the include and the grant's maker to one file of this component.
+namespace core {
+namespace provision {
+class Provision;
+enum class Status : std::uint8_t;
+}  // namespace provision
+}  // namespace core
+
 namespace agent {
 
 namespace lc = core::link::client;
@@ -96,9 +112,42 @@ constexpr const char kReportType[] = "twinoak.report";
 // lines are posted as they come, and the golden image back - `core/update/scanner_session.h`'s
 // machine, which `rak session` is the other door of.
 constexpr const char kSessionType[] = "twinoak.noisescope.session";
-constexpr int kFirmwareJobTypes = 6;
+// **The radio's base by a person's command, given on meshmaster.dk** (task p20-03; spec/SYSTEM.md
+// S-5a as amended 2026-12-22; `tasks/phase-20/CONTRACT.md` §3). The one job that can reach the
+// door of S-5a, and only under five conditions this firmware asks of what it finds.
+constexpr const char kProvisionType[] = "twinoak.fw.provision";
+constexpr int kFirmwareJobTypes = 7;
 static_assert(kFirmwareJobTypes <= mm::kMaxExtensionTypes,
               "the heartbeat carries at most kMaxExtensionTypes extension types");
+
+// The seven in the order `type()` answers them, so that one loop can ask something of all of them.
+constexpr const char* kFirmwareJobTypeList[kFirmwareJobTypes] = {
+    kOfferType, kApplyType, kStateType, kPowerCycleType, kReportType, kSessionType, kProvisionType};
+
+// **A claimed type arrives cut to sixteen bytes** (`mm::kMaxJobTypeLen`), so these seven are told
+// apart by their first sixteen characters and by nothing else (`isType` in the .cpp): the
+// heartbeat advertises the whole word and the server routes by it, but the claim carries the short
+// form. Three of them are longer than sixteen - `twinoak.power.cycle`, `twinoak.noisescope.session`
+// and, since task p20-03, `twinoak.fw.provision`, whose first sixteen are `twinoak.fw.provi`.
+// Held at compile time and not only in a test, because an eighth type that collided with one of
+// these would be a job run by the wrong machine, and no test of that machine would notice.
+constexpr bool sameFirst16(const char* a, const char* b) {
+  for (std::size_t i = 0; i < mm::kMaxJobTypeLen; ++i) {
+    if (a[i] != b[i]) return false;
+    if (a[i] == 0) return true;
+  }
+  return true;
+}
+constexpr bool firstSixteenAreDistinct() {
+  for (int i = 0; i < kFirmwareJobTypes; ++i) {
+    for (int j = i + 1; j < kFirmwareJobTypes; ++j) {
+      if (sameFirst16(kFirmwareJobTypeList[i], kFirmwareJobTypeList[j])) return false;
+    }
+  }
+  return true;
+}
+static_assert(firstSixteenAreDistinct(),
+              "two job types share their first sixteen characters: a claim cannot tell them apart");
 constexpr const char kProductRepeater[] = "twinoak-repeater-firmware";
 constexpr const char kProductWalter[] = "twinoak-walter-firmware";
 // Where a release's files are under its base (unit-protocol.md §4).
@@ -290,6 +339,112 @@ std::size_t writeSessionResult(const SessionResult& result, const JobJournalLine
 bool readSessionPayload(const char* payload, std::size_t len, core::update::Program* program,
                         long long* slot, const char** why);
 
+// -- the radio's base as a job (task p20-03) -----------------------------------------------------
+//
+// `twinoak.fw.provision` is `core/provision/`'s seven steps - the same object, the same door, the
+// same grant type - driven by a claimed job instead of by a typed line (spec/SYSTEM.md S-5a as
+// amended 2026-12-22; `tasks/phase-20/CONTRACT.md` §3). **Nothing the server says decides
+// anything**: the five conditions below are asked by this unit of what it finds, in the
+// contract's order, and the payload's `radio` is only the name a person typed, which the door
+// compares with FICR itself.
+//
+//   golden    the store holds no golden image for this slot: this unit has never installed this
+//             radio. Asked first, and **the debug port is not opened at all** where it refuses -
+//             a radio in service is never touched by this job, and that holds for a check too
+//   answers   nothing answers a HELLO on the slot's link in this wake. The same: no port
+//   closed    the access port is open at attach. A closed port is the cable's - a job never
+//             carries `locked` or `locked:<key16>`, and `grantFromJobCommand` cannot express them
+//   held      the chip does not hold this base already. One that does is left exactly as it is:
+//             it needs an image, not a base, so a job run twice erases once
+//   radio     the payload's `radio` is this chip's device id
+//
+// A payload with no `radio` is a **check**: the unit reads the radio, writes nothing, and reports
+// what a provision would be refused with now. The debug port's rules above hold for it too.
+
+// `FirmwareProvisionOutcomes`: the five ways the job ends. `checked`, `provisioned` and `held`
+// are an envelope outcome of `ok`; `refused` and `failed` are `failed`.
+enum class ProvisionOutcome : std::uint8_t {
+  kNone = 0,
+  kChecked = 1,
+  kProvisioned = 2,
+  kHeld = 3,
+  kRefused = 4,
+  kFailed = 5,
+};
+const char* name(ProvisionOutcome outcome);
+
+// `FirmwareProvisionRefusals`: every word `refusal` may say. The five conditions first, in the
+// contract's order, then the eight a precondition of the sequence's own step 1 and step 2 becomes.
+// **Every `core::provision::Status` maps to one of these or to `failed`**, in one table in the
+// .cpp (`refusalFor(core::provision::Status)`), with a test per row.
+enum class ProvisionRefusal : std::uint8_t {
+  kNone = 0,
+  kGolden = 1,       // the store holds a golden image for the slot
+  kAnswers = 2,      // something answered a HELLO in this wake
+  kClosed = 3,       // the access port was closed at attach
+  kHeld = 4,         // the chip holds this base already
+  kRadio = 5,        // `radio` is not this chip's device id
+  kNoBase = 6,       // the store holds no base for the slot
+  kOtherBase = 7,    // it holds another file than the payload names
+  kBaseRefused = 8,  // the stored base fails §4a's rules again
+  kBattery = 9,      // a reading that is low or falling (no reading at all refuses nothing)
+  kBusy = 10,        // an update, the supervisor or another slot holds the radio
+  kNotNrf52840 = 11,
+  kVariant = 12,     // INFO.VARIANT is not in this build's table
+  kSwd = 13,         // the debug port did not answer
+};
+const char* name(ProvisionRefusal refusal);
+// The sequence's status as one `refusal` word, or kNone where the status is a failure after the
+// work began and the outcome is `failed` instead. One table, one row a status.
+ProvisionRefusal refusalFor(core::provision::Status status);
+// ... and whether that status is a `refused` (nothing was written and nothing was going to be) or
+// a `failed` (a step did not end). The two together are the whole of §3's mapping.
+bool refusedRatherThanFailed(core::provision::Status status);
+
+// `FirmwareProvisionResult.json`, member for member and in the contract's order. Every field is
+// written every time - the fixture's own `reason` says *every field of the shape, so a parser
+// meets each* - so a reader never has to know which outcome leaves which out.
+struct ProvisionResult {
+  ProvisionOutcome outcome = ProvisionOutcome::kNone;
+  long long slot = 0;
+  char device_id[17] = {};  // 16 hex digits, upper case; empty when the chip was not read
+  char variant[5] = {};     // the chip's variant as it reads; empty when not read
+  const char* port = "unread";  // `open`, `closed` or `unread`
+  bool answers = false;
+  bool golden = false;
+  char base_sha256[2 * core::image::kSha256Size + 1] = {};  // the base the unit holds; empty when none
+  bool holds_base = false;
+  ProvisionRefusal refusal = ProvisionRefusal::kNone;
+  char reason[121] = {};    // the unit's own sentence, at most 120 characters
+  int step = 0;             // 0 to 7: the last of S-5a's steps that ended
+  bool erased = false;
+  std::uint32_t ms = 0;
+};
+// The result into `out`; the length, or 0 when it did not fit. A free function, so that a test can
+// write the contract fixture's own values and compare the bytes.
+std::size_t writeProvisionResult(const ProvisionResult& result, char* out, std::size_t cap);
+
+// **What a whole run of this job may hold the wake open for.** The arithmetic, from
+// `docs/bench.md` §4a's measured and predicted figures for a real ~180 KB base at 125 kHz:
+//
+//   the check's compare pass      every word read back, 866 µs a word      ~40 s
+//   the erase                     tERASEALL 169 ms typical, polled         <1 s
+//   the write                     447 µs a word                           ~21 s
+//   step 6's compare again        866 µs a word                           ~40 s
+//   the pin reset and bootloader  spacing plus kBootloaderSettleMs         ~2 s
+//   the base's reader over the stored HEX, ~98 passes a walk, three walks  the rest
+//
+// which is the typed command's *about a minute and a half* and one compare pass more: under three
+// minutes on the figures this firmware has. Ten minutes is more than three times that, and a
+// **bound, not a budget** - a run that ends sooner gives the time back. The lease asked for before
+// the sequence is `kLeaseFlashSeconds`, the server's ceiling, because the seven steps are one call
+// that cannot stop to ask again, exactly as a flash is.
+constexpr std::uint32_t kProvisionBoundMs = 600000;
+static_assert(kProvisionBoundMs <= core::cycle::kRaisedBoundMax,
+              "the provision's bound has to be one a wake may ask for");
+static_assert(static_cast<std::uint64_t>(kLeaseFlashSeconds) * 1000u >= kProvisionBoundMs,
+              "one lease has to cover the whole of a run this end cannot interrupt");
+
 // -- the words of the result shapes --------------------------------------------------------------
 
 // `FirmwareApplyOutcomes`: the four ways an apply ends.
@@ -375,10 +530,20 @@ struct JobEntry {
   std::uint16_t http_status = 0;
 };
 
-// The `product` byte's three values, for the entries this object writes and reads back.
+// The `product` byte's four values, for the entries this object writes and reads back.
 constexpr std::uint8_t kProductForRadio = 0;
 constexpr std::uint8_t kProductForWalter = 1;
 constexpr std::uint8_t kProductForSession = 2;
+// **The radio's base by job** (task p20-03). S-5a gives the console's own command no journal - a
+// failure leaves the radio erased and the command starts from erased, so there is nothing to
+// resume - but a command that arrived from somewhere else leaves the unit's own record of it:
+// that a job asked, which job, which radio, and how it ended. On an entry of this product the
+// `outcome` byte carries a **ProvisionOutcome** and `hash16`'s first eight bytes carry the
+// chip's DEVICEID, FICR's word 1 first, as the sixteen digits are written - the same overloading
+// a session's three outcomes already make of that byte, and nothing but this object's own log
+// line reads either back.
+constexpr std::uint8_t kProductForBase = 3;
+constexpr std::size_t kDeviceIdBytes = 8;
 
 constexpr std::size_t kJobEntryBytes = 48;
 static_assert(kJobEntryBytes <= core::update::kPayloadMax, "the entry has to fit a journal payload");
@@ -474,6 +639,12 @@ struct FirmwareJobCounters {
   // comes and the journal keeps the status; this is how many times it has happened. An eighth
   // member after the `std::uint64_t` above, which is where the padding already was.
   std::uint32_t results_not_taken = 0;
+  // The radio's base by job (task p20-03), in a pair for the reason the two above are one: a
+  // check and a provision that was asked for, and of those the ones that wrote the base. A
+  // refusal is `provisions - provisioned - checks`, so three numbers answer every question and
+  // two of them are all that is kept.
+  std::uint32_t provisions = 0;   // `twinoak.fw.provision`: jobs run, checks and provisions alike
+  std::uint32_t provisioned = 0;  // ... of those, the ones that ended `provisioned`
 };
 
 class FirmwareJobs final : public mm::IJobExtension, public ResultGate {
@@ -509,6 +680,13 @@ class FirmwareJobs final : public mm::IJobExtension, public ResultGate {
   // console is built **after** this object - it is handed the agent's four probes - so main/ and
   // the bench hand it over here, in the one line after the console exists.
   void readTheUnitFrom(core::console::ReportSource* report) { parts_.report = report; }
+
+  // **The one sequence of S-5a this build has** (task p20-03), the console's own member - handed
+  // over here for the same reason the console is above, and because there is one of it: eleven
+  // kilobytes of the base's reader and two run buffers, and a slot lock that makes *one at a
+  // time* true of the typed command and the job together. Null in a build with no console, and
+  // `twinoak.fw.provision` then answers `failed` in one sentence.
+  void theRadiosBaseFrom(core::provision::Provision* provision) { provision_ = provision; }
 
   // Once a wake, before the loop runs: what this wake knows (the band's say, S-7's state).
   void beginWake(const WakeContext& context);
@@ -602,6 +780,16 @@ class FirmwareJobs final : public mm::IJobExtension, public ResultGate {
   // p16-03's machine driven in slices inside this wake, the lines posted step by step, the
   // journal posted as it is written, and the result.
   bool runSession(const mm::ClaimedJob& job, const char* payload, mm::JobContext& ctx, mm::ResultWriter& out);
+  // The radio's base by a person's command on meshmaster.dk (task p20-03): the five conditions of
+  // the contract's §3 asked of what this unit finds, then - and only then - the console's own
+  // sequence with a grant made from the device id the payload carries.
+  bool runProvision(const mm::ClaimedJob& job, const char* payload, mm::JobContext& ctx,
+                    mm::ResultWriter& out);
+  // One ending of that job: the result into data_, the envelope's outcome, the journal line and
+  // the counter. Every path out of runProvision goes through it, so there is one place the shape
+  // is written and one place the journal is told.
+  bool endProvision(const mm::ClaimedJob& job, mm::ResultWriter& out, ProvisionResult& result,
+                    const std::uint32_t* device_id_words);
   // One refused session: the word, the `check` line and the result, with nothing touched.
   bool refuseSession(mm::ResultWriter& out, core::update::Refusal refusal, const char* note,
                      std::size_t steps);
@@ -689,6 +877,9 @@ class FirmwareJobs final : public mm::IJobExtension, public ResultGate {
   void theRadioAfterAJob(bool back);
 
   Parts parts_;
+  // The console's own `Provision`, handed over by `theRadiosBaseFrom()` (task p20-03). A pointer
+  // and not a member: there is one of it in this build and it is eleven kilobytes.
+  core::provision::Provision* provision_ = nullptr;
   core::board::RadioPins& pins_;
   core::board::SlotLock& slots_;
   lc::Client& radio_;

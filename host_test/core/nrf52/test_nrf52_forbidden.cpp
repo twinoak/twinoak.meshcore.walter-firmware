@@ -141,7 +141,7 @@ TEST_CASE("no file under components/ but regs.h and the door names a forbidden r
                 << " lines of regs.h name them");
 }
 
-TEST_CASE("R3b: the door's header is included by core/provision/ and nothing else; the grant's by it and console.cpp") {
+TEST_CASE("R3b: the door's header is included by core/provision/ and nothing else; the grant's by it, console.cpp and the one job") {
   const fs::path root = fs::path(TWINOAK_REPO_ROOT);
   const fs::path components = root / "components";
   const std::string door_source = "components/core/nrf52/provision_door.cpp";
@@ -167,17 +167,31 @@ TEST_CASE("R3b: the door's header is included by core/provision/ and nothing els
     const bool allowed = p == door_source || in_sequence(p);
     if (!allowed) FAIL_CHECK("the door's header is included outside core/provision/: " << p);
   }
+  // **Two callers since 22 December 2026** (task p20-03), and they are named one by one: the
+  // console, where a line a person typed becomes a grant, and components/agent/firmware_jobs.cpp,
+  // where the device id a person typed on meshmaster.dk does. Nothing else of components/agent/
+  // is in this list, which the directory sweep below holds as well.
+  const std::string the_job = "components/agent/firmware_jobs.cpp";
   for (const std::string& p : grant_users) {
-    const bool allowed = p == door_source || p == door_header || p == "components/core/console/console.cpp" ||
-                         in_sequence(p);
-    if (!allowed) FAIL_CHECK("the grant's header is included outside core/provision/ and console.cpp: " << p);
+    const bool allowed = p == door_source || p == door_header ||
+                         p == "components/core/console/console.cpp" || p == the_job || in_sequence(p);
+    if (!allowed) {
+      FAIL_CHECK("the grant's header is included outside core/provision/, console.cpp and the one job: " << p);
+    }
   }
-  // The directories S-5a names, by name - whether they exist yet or not.
-  const char* const never[] = {"supervisor", "update", "flasher", "cycle", "agent"};
-  for (const char* d : never) {
-    const std::string prefix = "components/core/" + std::string(d) + "/";
+  CHECK(std::find(grant_users.begin(), grant_users.end(), the_job) != grant_users.end());
+  // The directories S-5a names, by name - whether they exist yet or not. components/agent/ is one
+  // of them with its one file struck out: the job is the second caller and the rest of the agent
+  // is as sealed as the supervisor is.
+  const char* const never[] = {"components/core/supervisor/", "components/core/update/",
+                               "components/core/flasher/",    "components/core/cycle/",
+                               "components/core/agent/",      "components/agent/"};
+  for (const char* prefix : never) {
     for (const std::string& p : door_users) CHECK(p.rfind(prefix, 0) != 0);
-    for (const std::string& p : grant_users) CHECK(p.rfind(prefix, 0) != 0);
+    for (const std::string& p : grant_users) {
+      if (p == the_job) continue;
+      CHECK(p.rfind(prefix, 0) != 0);
+    }
   }
   MESSAGE("provision_door.h is included by " << door_users.size() << " file(s), provision_grant.h by "
                                              << grant_users.size() << "; core/provision/ "

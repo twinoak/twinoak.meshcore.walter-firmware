@@ -562,7 +562,12 @@ struct WakeWalter {
                                                &w.images.store, nullptr, &update, &journal, &self,
                                                supervisor.get(), &uplink, &http_client, &fetch,
                                                nullptr, &settings, &trial, duty.get(),
-                                               cycle.get(), nullptr, &agent->mesh_probe,
+                                               // The battery, as main/ hands it over (task
+                                               // p20-03): it is the sequence of S-5a's, and
+                                               // `twinoak.fw.provision` runs that sequence, so a
+                                               // bench whose console had none would accept a
+                                               // reading a board would refuse on.
+                                               cycle.get(), &battery, &agent->mesh_probe,
                                                &agent->uplink_probe, &agent->identity_probe,
                                                &agent->backend, nullptr, &wall, nullptr,
                                                nullptr, &dumps));
@@ -571,6 +576,8 @@ struct WakeWalter {
       // `twinoak.report` reads the unit out of this console. The cast is main.cpp's
       // `agentLogLevel`, whose static_assert holds the two enumerations' four values together.
       agent->firmware.readTheUnitFrom(console.get());
+      // ... and the one sequence of S-5a, which `twinoak.fw.provision` runs (task p20-03).
+      agent->firmware.theRadiosBaseFrom(&console->theRadiosBase());
       w.agent->console = console.get();
       AgentWorld::sink_owner = w.agent.get();
       agent->platform.beginLog(&AgentWorld::logLine, static_cast<mm::LogLevel>(settings.level()));
@@ -594,6 +601,7 @@ struct WakeWalter {
     // neither must `twinoak.report` (task p13-01).
     if (w.agent) w.agent->console = nullptr;
     if (agent) agent->firmware.readTheUnitFrom(nullptr);
+    if (agent) agent->firmware.theRadiosBaseFrom(nullptr);
 #endif
   }
 
