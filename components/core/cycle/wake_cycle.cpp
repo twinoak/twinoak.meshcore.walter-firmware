@@ -1414,7 +1414,9 @@ void WakeCycle::stepSleep() {
   bool lengthened = false;
   if (pass_.exchanged != interfaces::Exchanged::kFailed || answer_.sleep_at_least_s != 0) {
     const std::uint32_t at_least = answer_.sleep_at_least_s < kSleepAtMostS ? answer_.sleep_at_least_s : kSleepAtMostS;
-    if (at_least > seconds) {
+    // Against the sleep and not the interval (task p22-01): what is left of an hour can be
+    // shorter than a wait the hour would have covered.
+    if (at_least > (pass_.shortened ? seconds : duty_.sleepIfNow())) {
       seconds = at_least;
       lengthened = true;
     }
@@ -1450,7 +1452,13 @@ void WakeCycle::stepSleep() {
   // (core/cycle/agent_attention.h). A dry run does not reach this function and clears nothing.
   if (pass_.agent_attention != 0) duty_.reason().clearAgentAttention();
 
-  const SleepResult r = (pass_.shortened || pass_.lengthened) ? duty_.sleepFor(seconds, false) : duty_.sleepNow();
+  // The hour a unit with a full battery is on is the **server's**: the band says a quarter of an
+  // hour and meshmaster.dk answers with its own setting. So that one keeps the beat as well, and a
+  // run of faults is still given its time from the wake's end.
+  const bool every = lengthened && answer_.at_least_is_interval && pass_.decision.fault_doublings == 0;
+  const SleepResult r = every                                   ? duty_.sleepEvery(seconds)
+                        : (pass_.shortened || pass_.lengthened) ? duty_.sleepFor(seconds, false)
+                                                                : duty_.sleepNow();
   pass_.sleep = r;
   if (r.refusal != SleepRefusal::kNone) {
     finish(Step::kSleep, Outcome::kFailed, describe(r.refusal));

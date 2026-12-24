@@ -125,6 +125,12 @@ of its own, and the journal's duty-cycle line carries the same words where the w
 to write. **The off-button is the cap**: a half-built unit is put away by switching it off, not by
 leaving it to a timer.
 
+### From one wake's start to the next one's
+
+The interval is counted from when a wake **began** (task p22-01): the sleep is the interval less
+the wake, and never under a minute. A fault's doubled interval and the five minutes of a unit being
+built are slept whole, from the wake's end (`docs/cycle.md`, *The sleep, and when it is shortened*).
+
 ### `wake.interval`
 
 The setting (`docs/console.md`, *Settings*) overrides the first three bands' interval and

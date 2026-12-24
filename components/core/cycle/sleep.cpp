@@ -73,10 +73,12 @@ void encode(const Payload& p, std::uint8_t out[kPayloadBytes]) {
   out[26] = p.faults;
   out[27] = static_cast<std::uint8_t>(p.refusal);
   put32(out + 28, p.wakes);
+  put32(out + 32, p.every_s);
 }
 
 bool decode(const update::Entry& e, Payload* out) {
-  if (e.kind != update::kind::kDutyCycle || e.size < kPayloadBytes || out == nullptr) return false;
+  if (e.kind != update::kind::kDutyCycle || out == nullptr) return false;
+  if (e.size < kPayloadBytes && e.size != kPayloadBytesV1) return false;
   if (e.payload[0] > static_cast<std::uint8_t>(Wrote::kLineArmed)) return false;
   if (e.payload[1] >= static_cast<std::uint8_t>(Wake::kCount)) return false;
   if (e.payload[2] >= static_cast<std::uint8_t>(power::Band::kCount)) return false;
@@ -97,6 +99,7 @@ bool decode(const update::Entry& e, Payload* out) {
   out->faults = e.payload[26];
   out->refusal = static_cast<SleepRefusal>(e.payload[27]);
   out->wakes = get32(e.payload + 28);
+  out->every_s = e.size >= kPayloadBytes ? get32(e.payload + 32) : out->interval_s;
   return true;
 }
 
@@ -148,8 +151,9 @@ void Sleep::journal(Wrote what, const SleepResult& r, const power::Decision& d, 
       (r.radio_line_armed ? kFlagLineArmed : 0) | (d.charging ? kFlagCharging : 0) |
       (r.notice_sent ? kFlagNoticeSent : 0) | (by_hand ? kFlagByHand : 0) |
       (d.being_built ? kFlagBeingBuilt : 0));
-  if (d.interval_minutes * 60u != r.seconds) p.flags |= kFlagIntervalChanged;
+  if (d.interval_seconds != r.interval_s) p.flags |= kFlagIntervalChanged;
   p.interval_s = r.seconds;
+  p.every_s = r.interval_s;
   p.median_mv = d.median_mv;
   p.mean_ma = d.current_known ? d.mean_ma : 0;
   interfaces::WallTime now{};
@@ -166,19 +170,37 @@ void Sleep::journal(Wrote what, const SleepResult& r, const power::Decision& d, 
   (void)journal_->append(update::kind::kDutyCycle, bytes, kPayloadBytes);
 }
 
+std::uint32_t Sleep::dueIn(std::uint32_t interval_s) const {
+  // The clock starts at zero at every wake from deep sleep (interfaces/clock.h), so what it says
+  // is how long ago this wake began. To the nearest second and not down to it, so that the half
+  // seconds do not add up in one direction over a week of wakes.
+  const std::uint64_t awake_s = (clock_.nowMs() + 500u) / 1000u;
+  if (interval_s <= awake_s + kSleepAtLeastS) return kSleepAtLeastS;
+  return interval_s - static_cast<std::uint32_t>(awake_s);
+}
+
 SleepResult Sleep::go(const power::Decision& decision, bool arm_radio_line, bool by_hand) {
-  return sleepFor(decision.interval_seconds, decision, arm_radio_line, by_hand);
+  return sleepFor(decision.interval_seconds, decision, arm_radio_line, by_hand,
+                  !by_hand && keepsBeat(decision));
 }
 
 SleepResult Sleep::goFor(std::uint32_t seconds, const power::Decision& decision,
                          bool arm_radio_line, bool by_hand) {
-  return sleepFor(seconds, decision, arm_radio_line, by_hand);
+  return sleepFor(seconds, decision, arm_radio_line, by_hand, false);
+}
+
+SleepResult Sleep::goEvery(std::uint32_t interval_s, const power::Decision& decision,
+                           bool arm_radio_line) {
+  return sleepFor(interval_s, decision, arm_radio_line, false, true);
 }
 
 SleepResult Sleep::sleepFor(std::uint32_t seconds, const power::Decision& decision,
-                            bool arm_radio_line, bool by_hand) {
+                            bool arm_radio_line, bool by_hand, bool beat) {
+  const std::uint32_t interval_s = seconds;
+  if (beat) seconds = dueIn(interval_s);
   SleepResult r{};
   r.seconds = seconds;
+  r.interval_s = interval_s;
   r.radio_line_armed = arm_radio_line;
   r.band = decision.band;
   r.awake_s = static_cast<std::uint32_t>(clock_.nowMs() / 1000u);
@@ -238,6 +260,11 @@ SleepResult Sleep::sleepFor(std::uint32_t seconds, const power::Decision& decisi
   // 5. The pins safe, and then held (§2 rules 1 and 5), with the radio's line given the chip's
   // pull-up when it is to wake us.
   r.pins_held = pins_.holdForSleep(arm_radio_line);
+
+  // What the steps above took is the wake's too, and the modem's way down is seconds: the timer is
+  // asked for what is left of the interval **now**. The radio and the journal were told the figure
+  // of a moment ago, which is that much longer.
+  if (beat) r.seconds = seconds = dueIn(interval_s);
 
   // 6. The wake's duration into its entry, **the seconds the timer is being asked for** for the
   // boot on the other side to read (task p10-01: the one measure of a sleep this board has, since

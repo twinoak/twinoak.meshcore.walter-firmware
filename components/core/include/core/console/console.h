@@ -455,6 +455,7 @@ class Console final : public ReportSource {
   void printPower(const power::Decision& d, bool asked, bool had);
   void decideIfNeeded();  // a band for a sleep, from a reading, when this wake has none
   void sleepNow();
+  void printSleepIfNow();
   void sleepFor(std::uint32_t seconds);
   void stay(bool on);
   void printSleepResult(const cycle::SleepResult& r);

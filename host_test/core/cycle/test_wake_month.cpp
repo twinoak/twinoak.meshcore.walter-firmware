@@ -127,7 +127,7 @@ TEST_CASE("a simulated month of wakes: every one ends in sleep and every rail ho
     const std::uint32_t took = pass.spent_ms;
     ++wakes;
     simulated_ms += took;
-    simulated_s += pass.awake_s + pass.interval_s;
+    simulated_s += pass.awake_s + pass.sleep.seconds;
     if (took > longest_ms) {
       longest_ms = took;
       longest_wake = i;

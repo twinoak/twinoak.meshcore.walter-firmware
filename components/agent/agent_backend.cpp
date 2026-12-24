@@ -477,7 +477,13 @@ interfaces::Exchanged AgentBackend::run(const interfaces::BackendKnowledge& know
 
   // The intent: the policy's own interval and the band's cap (task p4-04's table). The budget:
   // what is left to the deadline the wake cycle gave, and the bytes one wake may post.
-  const mm::WakeIntent intent = intentFor(band, known.wake.next_interval_s);
+  // `nextCheckInS` is what the unit would sleep **if this wake ended here** (task p22-01): the
+  // heartbeat goes out before the wake is over, so what the wake still does after it comes off
+  // the sleep and cannot come off this. The interval itself stays `next_interval_s`, which is what
+  // the reply's accepted interval is held against below.
+  const bool decided = p_.duty != nullptr && p_.duty->decided();
+  const mm::WakeIntent intent =
+      intentFor(band, decided ? p_.duty->sleepIfNow() : known.wake.next_interval_s);
   mm::Budget budget;
   const std::uint64_t now = clock_.nowMs();
   const std::uint32_t left_s = deadline_ms > now ? static_cast<std::uint32_t>((deadline_ms - now) / 1000u) : 0;
@@ -553,7 +559,9 @@ interfaces::Exchanged AgentBackend::run(const interfaces::BackendKnowledge& know
     std::uint32_t at_least = report_.sleepAtLeastS;
     if (report_.heartbeat == mm::StepOutcome::Done && report_.acceptedIntervalS > 0 &&
         static_cast<std::uint32_t>(report_.acceptedIntervalS) > known.wake.next_interval_s) {
-      // The server's accepted interval, only when it is longer: the battery wins.
+      // The server's accepted interval, only when it is longer: the battery wins. Where it is the
+      // longer of the two it is an interval, which keeps the beat, and not a wait.
+      out->at_least_is_interval = static_cast<std::uint32_t>(report_.acceptedIntervalS) > at_least;
       at_least = static_cast<std::uint32_t>(report_.acceptedIntervalS) > at_least
                      ? static_cast<std::uint32_t>(report_.acceptedIntervalS)
                      : at_least;
@@ -619,7 +627,7 @@ interfaces::Beat AgentBackend::beat(std::uint64_t deadline_ms) {
   std::uint32_t interval_s = 0;
   if (p_.duty != nullptr) {
     band = p_.duty->decided() ? p_.duty->decision().band : p_.duty->reason().band();
-    interval_s = p_.duty->decided() ? p_.duty->decision().interval_seconds
+    interval_s = p_.duty->decided() ? p_.duty->sleepIfNow()
                                     : core::power::minutesFor(band) * 60u;
   }
   mm::WakeIntent intent = intentFor(band, interval_s);

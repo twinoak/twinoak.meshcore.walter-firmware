@@ -444,6 +444,9 @@ struct BackendAnswer {
   // interval the server accepted that is *longer* than this firmware's own. Never shorter: the
   // interval is the battery's (core/power/interval_policy.h) and this can only lengthen it.
   std::uint32_t sleep_at_least_s = 0;
+  // The figure above is the **interval the server accepted** and not a wait (task p22-01): it is
+  // counted from this wake's start, as the battery's own interval is, and not from its end.
+  bool at_least_is_interval = false;
 
   // -- what the wake did (task p10-02) ----------------------------------------------------------
   //

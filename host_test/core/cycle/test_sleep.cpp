@@ -52,7 +52,10 @@ TEST_CASE("a sleep: the notice last, the modem down, the pads held, the timer ar
 
   const SleepResult r = b.duty().sleepNow();
   CHECK(r.refusal == SleepRefusal::kNone);
-  CHECK(r.seconds == core::power::kPlentyMinutes * 60);
+  // The band's interval, less the three seconds and a little this wake has had (task p22-01).
+  CHECK(r.interval_s == core::power::kPlentyMinutes * 60);
+  CHECK(r.seconds < r.interval_s);
+  CHECK(r.seconds + 10 > r.interval_s);
   CHECK(r.band == core::power::Band::kPlenty);
   CHECK(r.radio_line_armed);
   CHECK(r.pins_held);
@@ -104,7 +107,9 @@ TEST_CASE("a wake with no link sleeps all the same, and says the notice did not 
   CHECK(r.notice_fault == core::link::client::Fault::kLinkDown);
   CHECK(r.pins_held);
   CHECK(r.band == core::power::Band::kUnknown);
-  CHECK(r.seconds == core::power::kUnknownMinutes * 60);
+  CHECK(r.interval_s == core::power::kUnknownMinutes * 60);
+  CHECK(r.seconds < r.interval_s);
+  CHECK(r.seconds + 15 > r.interval_s);
   CHECK(b.v().sleeper.sleeps == 1);
 }
 

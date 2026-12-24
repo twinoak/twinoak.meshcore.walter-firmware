@@ -93,6 +93,8 @@ const char* describe(SleepRefusal refusal);
 struct SleepResult {
   SleepRefusal refusal = SleepRefusal::kNone;
   std::uint32_t seconds = 0;          // what the timer was asked for
+  std::uint32_t interval_s = 0;       // from this wake's start to the next one's, on the beat;
+                                      // `seconds` for a sleep that is counted from its own start
   bool radio_line_armed = false;
   power::Band band = power::Band::kUnknown;
   bool notice_sent = false;           // SLEEP_NOTICE was answered
@@ -103,7 +105,15 @@ struct SleepResult {
   std::uint32_t epoch = 0;            // when it is expected back, when there is a time of day
 };
 
-// -- the journal entry's payload, 32 bytes ------------------------------------------------------
+// **A wake keeps its beat** (task p22-01). A wake is due one interval after the wake before it
+// *began*, so the sleep is the interval less what this wake has been awake for: slept from the
+// wake's end, an hour's interval was 60.5 minutes on the unit in service, and its hourly reading
+// stepped over a whole clock hour about every two days. Never under this many seconds, and
+// nothing is caught up: a wake that outlasted its interval sleeps the minute, and the beat is
+// taken up from the wake after it.
+constexpr std::uint32_t kSleepAtLeastS = 60;
+
+// -- the journal entry's payload, 36 bytes ------------------------------------------------------
 //
 //    0  what        u8   a Wrote
 //    1  wake        u8   the Wake this sleep is ending
@@ -120,7 +130,12 @@ struct SleepResult {
 //   26  faults      u8   crash or watchdog wakes in a row
 //   27  refusal     u8   a SleepRefusal: why it did not sleep
 //   28  wakes       u32  wakes counted since the retained record began
-constexpr std::size_t kPayloadBytes = 32;
+//   32  every_s     u32  the interval the sleep was cut from (task p22-01): `interval_s` again
+//                        where the two do not differ
+constexpr std::size_t kPayloadBytes = 36;
+// What every build before task p22-01 wrote. Still read, with `every_s` as `interval_s`, which is
+// what such an entry says: those sleeps were the whole interval.
+constexpr std::size_t kPayloadBytesV1 = 32;
 static_assert(kPayloadBytes <= update::kPayloadMax, "the payload has to fit a journal entry");
 
 enum class Wrote : std::uint8_t {
@@ -161,6 +176,7 @@ struct Payload {
   std::uint8_t faults = 0;
   SleepRefusal refusal = SleepRefusal::kNone;
   std::uint32_t wakes = 0;
+  std::uint32_t every_s = 0;
 };
 
 void encode(const Payload& payload, std::uint8_t out[kPayloadBytes]);
@@ -189,6 +205,9 @@ class Sleep {
   // Go to sleep for `seconds`, with the radio's line armed when `arm_radio_line` says so, in the
   // band `decision` settled on. **On the board this does not return.** `by_hand` marks a
   // person's `sleep now` in the journal.
+  //
+  // The sleep is what is left of the decision's interval (kSleepAtLeastS above) where the
+  // decision keeps the beat, and the whole interval where it does not or a person asked.
   SleepResult go(const power::Decision& decision, bool arm_radio_line, bool by_hand = false);
   // The same, for a number of seconds somebody else chose: the band is read but its interval is
   // not. `by_hand` is true for a person's `sleep <seconds>` and **false for the wake cycle's own
@@ -197,6 +216,21 @@ class Sleep {
   SleepResult goFor(std::uint32_t seconds, const power::Decision& decision, bool arm_radio_line,
                     bool by_hand = true);
 
+  // For an interval somebody else chose - the one the server accepted, where it is longer than the
+  // decision's - counted from this wake's start as `go()` counts the decision's own.
+  SleepResult goEvery(std::uint32_t interval_s, const power::Decision& decision,
+                      bool arm_radio_line);
+
+  // Whether a sleep this decision chose is counted from the wake's start. Two are not, and are
+  // the whole interval from the wake's end: a **fault's doubled** interval, which is time given to
+  // something that keeps going wrong, and the **five minutes of a unit being built**, which are
+  // the pause between two wakes that may each be most of an hour's flashing.
+  static bool keepsBeat(const power::Decision& decision) {
+    return decision.fault_doublings == 0 && !decision.being_built;
+  }
+  // The sleep that would put the next wake `interval_s` after this one began, if it started now.
+  std::uint32_t dueIn(std::uint32_t interval_s) const;
+
   // Whether a sleep would be refused now, without doing anything about it: what `status` and the
   // wake cycle ask before they start one.
   SleepRefusal wouldRefuse() const;
@@ -204,8 +238,9 @@ class Sleep {
   const SleepResult& last() const { return last_; }
 
  private:
+  // `beat` : `seconds` is an interval from this wake's start, and not a sleep from now.
   SleepResult sleepFor(std::uint32_t seconds, const power::Decision& decision,
-                       bool arm_radio_line, bool by_hand);
+                       bool arm_radio_line, bool by_hand, bool beat);
   void journal(Wrote what, const SleepResult& r, const power::Decision& d, bool by_hand);
   bool worthALine(const power::Decision& d, const SleepResult& r, bool by_hand) const;
 

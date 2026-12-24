@@ -255,13 +255,15 @@ TEST_CASE("a timer wake with no attention keeps the figure and the behaviour it 
   bench.world.rak.override_uptime = true;
   bench.world.rak.uptime_s = kUptimeBeforeSleep;
   (void)bench.oneWake();
+  const std::uint32_t slept_s = bench.v().sleeper.last().seconds;  // 900 s less the wake
   bench.world.rak.uptime_s = kUptimeBeforeSleep + 4000;  // a radio that says far more than it slept
   const Pass& pass = bench.oneWake();
 
   REQUIRE(pass.reason == core::cycle::Wake::kTimer);
   CHECK(bench.duty().reason().awayFrom() == core::cycle::WakeReason::AwayFrom::kTimer);
-  // 900 s asked for, less a tenth: the timer's figure, and not the radio's 4000.
-  CHECK(bench.duty().reason().timeAwayMs() == 810u * 1000u);
+  // What the timer was asked for, less a tenth: the timer's figure, and not the radio's 4000.
+  CHECK(slept_s > 870u);
+  CHECK(bench.duty().reason().timeAwayMs() == slept_s * 900u);
   CHECK((bench.duty().reason().at(0).did & core::cycle::kAwayByTimer) != 0);
   CHECK((bench.duty().reason().at(0).did & core::cycle::kAwayByRadio) == 0);
 }
@@ -283,10 +285,11 @@ TEST_CASE("agent state names the source of the time away, and a wait that was se
     bench.world.inService();  // the band's quarter of an hour, not a unit being built's five
     bench.modemWorks();
     (void)bench.oneWake();
+    const std::uint32_t slept_s = bench.v().sleeper.last().seconds;
     (void)bench.oneWake();
     const std::string said = bench.v().runLine("agent state");
     INFO(said);
-    CHECK(has(said, "810 s away, by the sleep timer\n"));
+    CHECK(has(said, (std::to_string(slept_s * 9u / 10u) + " s away, by the sleep timer\n").c_str()));
   }
   SUBCASE("nothing, and a wait a person's wake set aside") {
     aWaitThenASleep(bench);

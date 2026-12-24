@@ -97,8 +97,11 @@ TEST_CASE("a simulated month of wakes: a sinking battery, a radio that goes quie
     if (r.journalled) ++journal_entries;
     // The pads are held and the plan is the band's.
     CHECK(r.pins_held);
-    CHECK(r.seconds == d.interval_seconds);
-    CHECK(b.v().sleeper.last().seconds == d.interval_seconds);
+    // ... which is its interval less this wake (task p22-01).
+    CHECK(r.interval_s == d.interval_seconds);
+    CHECK(r.seconds + r.awake_s <= d.interval_seconds);
+    CHECK(r.seconds + r.awake_s + 15 >= d.interval_seconds);
+    CHECK(b.v().sleeper.last().seconds == r.seconds);
     CHECK(b.v().sleeper.last().radio_line == r.radio_line_armed);
     // **Nothing runs unbounded**: a wake that did its whole work is minutes, not hours.
     CHECK_MESSAGE(r.awake_s < core::cycle::kWakeBoundMs / 1000, r.awake_s);
@@ -165,7 +168,7 @@ TEST_CASE("a week with the radio silent: the band is never plenty and the interv
     // The notice could not be sent - there is nobody to send it to - and that is not a reason to
     // stay awake.
     CHECK_FALSE(r.notice_sent);
-    simulated_s += r.seconds;
+    simulated_s += r.interval_s;  // from one wake's start to the next one's (task p22-01)
   }
   CHECK(plenty == 0);
   CHECK(wakes == 7 * 24 * 60 / static_cast<int>(core::power::kUnknownMinutes));
