@@ -1,1 +1,0 @@
-A unit on an hour now checks in every sixty minutes. It used to be an hour and the time it was awake, so its hourly reading slid and now and then left a gap in a chart. Seen in simulation only, not yet on a board.
