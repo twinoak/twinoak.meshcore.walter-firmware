@@ -36,6 +36,10 @@ tasks from writing the same file. Two things belong in it:
 leaves no line and the release is shorter for it. `tasks/RUNBOOK.md` says the same, where a task
 reads it.
 
+**The one line no task writes** is the weekly bump of the agent library's, `agent-core-<tag>.md`:
+the workflow that makes the bump writes it, in the same commit, and a sync session that takes the
+bump over keeps it or rewrites it in place ([`../docs/upstream.md`](../docs/upstream.md)).
+
 ## What is already said for you
 
 The four things a person asks of a release are answered without anybody writing them twice. What

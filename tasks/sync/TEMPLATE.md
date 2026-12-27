@@ -65,7 +65,15 @@ Then, in this order:
    in this repository's host build (`agent_core_runner`, `agent_core_loop`),
    against the copied fakes and both fixture sets. They pass here as they pass
    there, or the copy is not whole.
-6. **Verify**: `tools/verify.ps1`, green. `-Verify` holds both trees against
+6. **Keep the bump's release line, or rewrite it in place.** If the watch pushed
+   the branch, `release-notes/unreleased/agent-core-{{TAG}}.md` is already on it:
+   one sentence saying which version of the library the agent is built on. Leave
+   it, or rewrite it when a person with a unit will notice more than that, by
+   the rules of `release-notes/README.md`. **Never a second file for the same
+   bump**, under this task's name or any other. If the file is not there, write
+   it: `python tools/release/release_notes.py bump --tag {{TAG}} --previous <the
+   version the copy was at, vX.Y.Z>`, which leaves an existing one alone.
+7. **Verify**: `tools/verify.ps1`, green. `-Verify` holds both trees against
    their manifests, the rails' entry A holds the library's boundary, and
    `host_test/rails/test_rail_agent_core.cpp` holds the pin's two places equal.
 
@@ -95,6 +103,7 @@ A bump is exactly when one gets quietly lost. All six are the library's own
 - [ ] `tools/verify.ps1` green at `{{NEW_PIN}}`, locally and in CI; the report gives the board image's size delta.
 - [ ] Both manifests name `{{NEW_PIN}}` and nothing else does.
 - [ ] The library's two suites pass here, with the same case counts as upstream's, or the report says which case changed and why.
+- [ ] `release-notes/unreleased/` holds one line for this bump, `agent-core-{{TAG}}.md`, and no second.
 - [ ] The six rails above still hold, each with the test or the entry that says so named in the report.
 - [ ] The report says what upstream changed that mattered — not "the pin moved", but which of their changes this session had to answer.
 

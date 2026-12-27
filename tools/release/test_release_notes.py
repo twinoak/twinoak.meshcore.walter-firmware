@@ -12,6 +12,7 @@ tests of the code that reads them. What is held here is what a release must not 
   * publish a line that cannot be read: empty, a page long, a heading, two paragraphs;
   * release with nothing to say; release the version that was already released; release from
     anything but main - each refused before a byte is built, with its own sentence;
+  * be impossible after a green bump of the agent library, which no task writes a line for;
   * leave `unreleased/` behind after a release, or leave VERSION where it was - the two that
     would make the next release publish the same lines again under the same tag.
 
@@ -209,6 +210,65 @@ class ALine(Scratch):
         for name, text in release_notes.unreleased():
             self.assertTrue(text, name)
             self.assertLessEqual(len(text), release_notes.MAX_CHARS, name)
+
+
+# ------------------------------------------------------------------ the line a bump leaves
+
+
+UPSTREAM_WORKFLOW = os.path.join(REPO, ".github", "workflows", "upstream.yml")
+
+
+class TheLineABumpLeaves(Scratch):
+    """Task p23-01. The weekly bump of the agent library is a workflow's pull request, so its line
+    is written by `bump` out of the two tags the workflow has."""
+
+    NAME = "agent-core-v0.7.20.md"
+
+    def bump(self, tag="v0.7.20", previous="v0.7.19"):
+        return release_notes.write_bump_line(tag, previous, self.notes)
+
+    def test_the_line_the_weekly_bump_writes_passes_the_notes_own_rules(self):
+        name, text, written = self.bump()
+        self.assertTrue(written)
+        self.assertEqual(name, self.NAME)
+        self.assertEqual(text, "The unit's MeshMaster agent is built on version 0.7.20 of its "
+                               "library, where it was on 0.7.19; not yet on a board.")
+        # Read the way the release reads it, and enough for a release by itself.
+        self.assertEqual(self.lines(), [(self.NAME, text)])
+        release_notes.preflight("0.1.5", "refs/heads/main", set(), self.lines())
+
+    def test_a_bump_whose_line_is_already_there_gains_no_second_file(self):
+        self.line(self.NAME, "What a sync session wrote instead. Not yet on a board.")
+        name, text, written = self.bump()
+        self.assertFalse(written)
+        self.assertEqual(text, "What a sync session wrote instead. Not yet on a board.")
+        self.assertEqual(self.lines(), [(name, text)])
+
+    def test_a_line_already_there_that_cannot_be_published_is_refused(self):
+        self.line(self.NAME, "")
+        with self.assertRaises(Refused):
+            self.bump()
+
+    def test_what_is_not_a_bump_is_refused_and_leaves_no_file(self):
+        for tag, previous in (("0.7.20", "v0.7.19"), ("v0.7.20", ""), ("v0.7", "v0.6.0"),
+                              ("v0.7.20", "v0.7.20"), ("v0.7.9", "v0.7.19")):
+            with self.assertRaises(Refused):
+                self.bump(tag, previous)
+        self.assertEqual(self.lines(), [])
+
+    def test_the_command_the_workflow_runs(self):
+        args = ["bump", "--tag", "v0.7.20", "--previous", "v0.7.19", "--repo", self.dir]
+        self.assertEqual(release_notes.main(args), 0)
+        self.assertEqual([name for name, _ in self.lines()], [self.NAME])
+        self.assertEqual(release_notes.main(["bump", "--repo", self.dir]), 1)
+
+    def test_the_workflow_commits_the_line_with_the_copy(self):
+        with open(UPSTREAM_WORKFLOW, encoding="utf-8") as fh:
+            text = fh.read()
+        self.assertIn('release_notes.py bump --tag "$TAG" --previous "$PREVIOUS_TAG"', text)
+        self.assertIn('git add components/agent-core host_test/agent-core docs/upstream.md \\\n'
+                      '            "release-notes/unreleased/agent-core-$TAG.md"\n', text)
+        self.assertEqual(text.count("git commit"), 1)
 
 
 # ------------------------------------------------------------------ the order they merged in

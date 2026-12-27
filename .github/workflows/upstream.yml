@@ -5,9 +5,11 @@
 # repository is the library's version, and this looks weekly - and on demand - for one newer than
 # the copy's. When there is one it re-runs the copy, pushes a branch `upstream/<tag>` and opens a
 # pull request "agent-core <tag>" whose body is the upstream changelog section and the commits
-# between the two pins. CI (ci.yml - tools/verify.ps1, nothing else) runs on that pull request like
-# any other; green means the new release compiled for the board and for the host, the library's own
-# two suites still pass against the copied fakes, every rail still holds, and a person merges it.
+# between the two pins. The same commit carries the line a release needs, so that a green bump can
+# be released as it is merged (docs/release.md). CI (ci.yml - tools/verify.ps1, nothing else) runs
+# on that pull request like any other; green means the new release compiled for the board and for
+# the host, the library's own two suites still pass against the copied fakes, every rail still
+# holds, and a person merges it.
 # Nobody spends a session on a green bump.
 #
 # Red is tier two, and the one command for it is tools/new-sync-task.ps1 (docs/upstream.md).
@@ -178,6 +180,19 @@ jobs:
           ./tools/sync-agent-core.ps1 -Ref '${{ steps.check.outputs.tag }}' -Repo /tmp/upstream -Quiet
           ./tools/sync-agent-core.ps1 -Verify
 
+      # A release needs a line waiting in release-notes/unreleased/, and no task writes this one.
+      # The sentence and the rules it is held to are release_notes.py's; it goes in the bump's one
+      # commit below, and into the pull request's body.
+      - name: The line a release needs
+        if: steps.credential.outputs.have == 'true' && steps.check.outputs.newer == 'true' && steps.branch.outputs.exists == 'false'
+        env:
+          PREVIOUS_TAG: ${{ steps.check.outputs.previous_version }}
+          TAG: ${{ steps.check.outputs.tag }}
+        run: |
+          set -euo pipefail
+          python3 tools/release/release_notes.py bump --tag "$TAG" --previous "$PREVIOUS_TAG" > /tmp/line.txt
+          cat /tmp/line.txt
+
       - name: What upstream changed
         if: steps.credential.outputs.have == 'true' && steps.check.outputs.newer == 'true' && steps.branch.outputs.exists == 'false'
         env:
@@ -204,6 +219,14 @@ jobs:
             git -C /tmp/upstream log --oneline --no-decorate "${PREVIOUS}..${NEW}" \
               || echo "(the two pins are not on one line of history; see the tags)"
             echo '```'
+            echo
+            echo "**The release note is in this commit**, as"
+            echo "\`release-notes/unreleased/agent-core-${TAG}.md\`:"
+            echo
+            echo "> $(cat /tmp/line.txt)"
+            echo
+            echo "So a green bump can be released as it is merged. The line may be edited on this"
+            echo "branch before the merge, if a person with a unit will notice more than that."
             echo
             echo "CI on this pull request is the test - \`tools/verify.ps1\`, which holds both copied"
             echo "trees against their manifests, builds the library for the board, compiles it on the"
@@ -243,7 +266,8 @@ jobs:
           row="| \`$TAG\` | \`${{ steps.check.outputs.sha }}\` | $(LC_ALL=C date -u '+%-d %B %Y') | the weekly bump (\`upstream.yml\`), pull request below |"
           awk -v m="$marker" -v r="$row" '{ print } index($0, m) { print r }' docs/upstream.md > /tmp/upstream.md
           mv /tmp/upstream.md docs/upstream.md
-          git add components/agent-core host_test/agent-core docs/upstream.md
+          git add components/agent-core host_test/agent-core docs/upstream.md \
+            "release-notes/unreleased/agent-core-$TAG.md"
           git diff --cached --stat
           git commit -m "agent-core $TAG"
           # Not --force: the step above established that this branch is not on origin, so a push

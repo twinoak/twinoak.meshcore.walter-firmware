@@ -80,6 +80,10 @@ Say in the report that the task was done in more than one session.
   `tools/release/test_release_notes.py`. The release workflow compiles the
   waiting lines into the release's body, in the order the tasks merged, so a
   line not written here is a change nobody is ever told about.
+  **A sync task adds no file of its own**: the bump's line is
+  `release-notes/unreleased/agent-core-<tag>.md`, already in the commit the
+  workflow pushed, and the session keeps it or rewrites it in place - one bump,
+  one line (`tasks/sync/TEMPLATE.md`, item 6).
 - **One command verifies the repository: `tools/verify.ps1`** (phase 0's task
   01 writes it; until it exists, the task's own commands are the
   verification). It runs what CI runs — the check of `spec/` against its

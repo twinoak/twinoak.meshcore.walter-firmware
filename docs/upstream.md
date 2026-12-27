@@ -116,10 +116,15 @@ mornings and on demand:
    made in `/tmp`, a branch `upstream/<tag>` carrying both re-copied trees and
    both rewritten manifests, pushed, and a pull request **agent-core \<tag\>**
    whose body is the upstream changelog section and `git log` between the two
-   pins — what changed, in their words.
+   pins — what changed, in their words. The same commit carries the bump's
+   release line, `release-notes/unreleased/agent-core-<tag>.md`: one sentence
+   naming the two versions, written by `tools/release/release_notes.py bump`,
+   quoted in the pull request and open to editing there before the merge.
 3. CI runs on it like any pull request. **Green means the bump compiled for the
    board and for the host, the library's own runner and loop suites still pass
-   against the copied fakes, and every rail still holds.** A person merges it.
+   against the copied fakes, and every rail still holds.** A person merges it,
+   and because its line came with it, **a green bump can be released as it is**
+   ([`release.md`](release.md)).
 
 **The one secret.** That repository is private and a workflow's own
 `GITHUB_TOKEN` cannot read it, so the watch needs `AGENT_CORE_READ_TOKEN` — a
@@ -141,10 +146,11 @@ that has the clone — which is every machine a session runs on:
 ```powershell
 .\tools\upstream-check.ps1 -Upstream ..\twinoak.meshmaster.exitnode-firmware
 .\tools\sync-agent-core.ps1 -Ref v0.3.0     # the bump, when there is one
+python tools/release/release_notes.py bump --tag v0.3.0 --previous v0.2.0   # its release line
 .\tools\verify.ps1                          # and then the test of it
 ```
 
-Nothing is lost but the Monday morning: the bump is the same two commands, and
+Nothing is lost but the Monday morning: the bump is the same commands, and
 CI on the branch is the same test.
 
 **One click before CI runs**, once the secret is there. The pull request is
@@ -186,7 +192,8 @@ when one gets quietly lost.
 
 If the watch pushed `upstream/<tag>`, the session continues that branch; if the
 watch had no credential, the session branches from `main` and makes the copy
-itself. Both are in the template.
+itself. Both are in the template, and so is the bump's release line: the session
+keeps it or rewrites it in place, and adds no second one.
 
 ## Tier three — a change to the wire protocol
 
