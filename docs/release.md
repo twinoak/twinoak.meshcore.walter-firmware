@@ -31,7 +31,9 @@ a major release is a person editing that file before pressing the button.
 leaves one or two sentences in `release-notes/unreleased/<task>.md`, in its own pull request; a
 task that changes nothing visible leaves none. A release with no line waiting is refused — a
 release nobody wrote a word about is not a release — and
-[`release-notes/README.md`](../release-notes/README.md) says what a line is.
+[`release-notes/README.md`](../release-notes/README.md) says what a line is. The weekly bump of the
+agent library brings its own, `agent-core-<tag>.md`, written by the workflow that makes the bump, so
+a green bump can be released as it is ([`upstream.md`](upstream.md), tier one).
 
 **The release key**, which exists: Thomas made it on 20 October 2026, key id `73efdd383a957596`,
 and the same key signs the repeater firmware's releases (`spec/SYSTEM.md` §10 item 1). Its public
@@ -245,11 +247,11 @@ once, would cost a unit on a mast:
 | `tools/release/boot_gate.py` | the boot gate: the factory image started in the pinned image's QEMU, through gdb, before anything is signed (*The boot gate* above). Run by `tools/verify.sh`'s `release` step and by the publish job |
 | `tools/release/sign_manifest.py` | the signature. The private key comes from `RELEASE_SIGNING_KEY` and from nowhere else — there is no `--key` argument and no key file |
 | `tools/release/verify_release.py` | the gate before publishing: §5, with the trusted keys |
-| `tools/release/release_notes.py` | the version and the words: `VERSION`, the waiting lines in merge order, the standing part, the three refusals before anything is built, and the move after a release |
+| `tools/release/release_notes.py` | the version and the words: `VERSION`, the waiting lines in merge order, the standing part, the three refusals before anything is built, the move after a release, and the line a bump of the agent library leaves |
 | `tools/release/test_release.py`, `test_release_notes.py` | their tests (`tools/verify.ps1 -Only release-tests`) |
 | `keys/` | the public halves: one key, `73efdd383a957596`, since 20 October 2026 |
 | `VERSION` | the version the next release gets, read by the workflow and moved on by it |
-| `release-notes/` | `unreleased/` (a line per task), `standing.md`, and what each release was published with |
+| `release-notes/` | `unreleased/` (a line per task, and one per bump of the agent library), `standing.md`, and what each release was published with |
 | `components/core/image/` | the descriptor: the builder that puts it in this image, and the parser and finder phase 2 reads a radio's images with. Host tests against the spec's fixtures |
 
 ## The same six checks inside the firmware

@@ -12,7 +12,9 @@ to carry by hand are in the repository instead:
     release-notes/unreleased/<task>.md      one line per task that changed something a person
                                             with a unit will notice: what they will notice, and
                                             what has and has not been on a board. A change
-                                            nobody can see leaves no file.
+                                            nobody can see leaves no file. The weekly bump of
+                                            the agent library is no task's, and its line is
+                                            written by `bump` below: agent-core-<tag>.md.
     release-notes/standing.md               the part of a release's body that is true of every
                                             release and cannot be generated - which repeater
                                             firmware it goes with, how a unit takes it. The task
@@ -32,6 +34,8 @@ none - a release nobody wrote a word about is still not a release.
     python tools/release/release_notes.py body           # the top of the next release's body
     python tools/release/release_notes.py preflight --ref refs/heads/main
     python tools/release/release_notes.py publish        # the move, after a release is out
+    python tools/release/release_notes.py bump --tag v0.7.20 --previous v0.7.19
+                                                         # the line an agent-core bump leaves
 
 `preflight` is what the workflow runs before anything is built, and each of its three refusals is
 one sentence (deliverable 5 of the task):
@@ -234,6 +238,52 @@ def unreleased(notes_dir=None, repo=None):
     return lines
 
 
+# ------------------------------------------------------------------ the line a bump leaves
+
+
+# A tag of the agent library, which is its version (docs/upstream.md; tools/upstream-check.ps1
+# reads the same family).
+LIBRARY_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
+
+
+def _library_version(tag):
+    match = LIBRARY_TAG.fullmatch(tag or "")
+    if not match:
+        raise Refused("%r is not a tag of the agent library, which is vX.Y.Z and nothing else "
+                      "(docs/upstream.md)." % tag)
+    return tuple(int(part) for part in match.groups())
+
+
+def bump_line(tag, previous):
+    """The one sentence a bump of the agent library leaves, out of its two tags. What changed in
+    the library is not in it: the bump's pull request has that. The last clause is the half of a
+    line release-notes/README.md asks of everybody, and is true of every bump when it is made."""
+    if _library_version(tag) <= _library_version(previous):
+        raise Refused("%s is not newer than %s, so there is no bump to write a line about."
+                      % (tag, previous))
+    return ("The unit's MeshMaster agent is built on version %s of its library, where it was on "
+            "%s; not yet on a board." % (tag[1:], previous[1:]))
+
+
+def write_bump_line(tag, previous, notes_dir=None):
+    """Leave the bump's line in unreleased/, unless it is there: (file name, the line, written).
+
+    The file is named for the tag, so one bump has one file. One that is already there was kept or
+    rewritten by a person or a sync session (tasks/sync/TEMPLATE.md) and is left as it is. Either
+    way the line is read back through the rules a release holds it to."""
+    text = bump_line(tag, previous)
+    name = "agent-core-%s.md" % tag
+    directory = os.path.join(notes_dir or NOTES_DIR, UNRELEASED)
+    path = os.path.join(directory, name)
+    written = not os.path.exists(path)
+    if written:
+        os.makedirs(directory, exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text + "\n")
+    with open(path, encoding="utf-8", newline="") as fh:
+        return name, _check_line(name, fh.read()), written
+
+
 def standing(notes_dir=None):
     """The part of a release's body that is true of every release and cannot be generated. Absent
     or empty is allowed: it is prose, not a gate."""
@@ -342,11 +392,13 @@ def publish(version, notes_dir=None, repo=None, text=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("command", choices=["version", "tag", "next", "lines", "body",
-                                            "preflight", "publish", "ci-commit"])
+                                            "preflight", "publish", "ci-commit", "bump"])
     parser.add_argument("--repo", default=REPO, help="the repository root (default: this one)")
     parser.add_argument("--ref", default="", help="preflight: the ref the run was started on")
     parser.add_argument("--sha", default="HEAD", help="ci-commit: the commit being released")
     parser.add_argument("--out", help="body: write it here instead of to stdout")
+    parser.add_argument("--tag", default="", help="bump: the library's new tag, vX.Y.Z")
+    parser.add_argument("--previous", default="", help="bump: the tag the copy was at")
     args = parser.parse_args(argv)
     notes_dir = os.path.join(args.repo, "release-notes")
     try:
@@ -386,6 +438,12 @@ def main(argv=None):
                 sys.stderr.write("      %s changes only %s and %s: its own ci run, if one ran at "
                                  "all, is not what speaks for it\n"
                                  % (passed[:7], RELEASE_OWN_FILES[0], RELEASE_OWN_FILES[1]))
+        elif args.command == "bump":
+            name, text, written = write_bump_line(args.tag, args.previous, notes_dir)
+            sys.stderr.write("ok    release-notes/%s/%s %s\n"
+                             % (UNRELEASED, name,
+                                "written" if written else "was already there and is left as it is"))
+            print(text)
         elif args.command == "publish":
             done = publish(version, notes_dir, args.repo)
             print("ok    %s holds what was published (%d line(s): %s); %s is now %s"
