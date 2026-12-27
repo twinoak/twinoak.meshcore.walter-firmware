@@ -1,14 +1,14 @@
 # The MeshMaster agent core, copied - never edited here.
-# source: twinoak/twinoak.meshmaster.exitnode-firmware/lib/agent-core at commit 74ccc272a68c39e3f96960799b54629332d314f5
+# source: twinoak/twinoak.meshmaster.exitnode-firmware/lib/agent-core at commit 5cf53deecdd12634de4c09c9804a830b267836c6
 # written by tools/sync-agent-core.ps1; docs/upstream.md says how and when
 #
 # sha256                                                           bytes  name
 f293f9467ee62436d4bb5efd5f7505c04eb8118026d80165e56fe0acca36d211     3097  CMakeLists.txt
-aa91279769de6a8d4656dff815a4dd01267e8a83006a157e02e557a8aebb3d21     1524  idf_component.yml
+6a8fcace1b1582d5549aac7ca6eb2e275d1f6ae8466d4880c6058783bf98c1b4     1524  idf_component.yml
 a7e6f450effbbc02b162935b0d1ba07943228c416ef2fe8758532e98738d5097    67097  include/agent/AgentLoop.h
 a3c7ea84e1ecf634ca623f37f4033289a80bd68e6a908734f55ebb6a262457fe     6081  include/agent/Airtime.h
 caceeef2dd5744813f41eff3c8196ca31372b3dea7a3d5df7fe9121746fe56be     1805  include/agent/Backoff.h
-0b8d2011e393eb9ef4b09664dcf840bf9cae0a01c28afc8b7f0d2bc43a4b8c93    12231  include/agent/CliReplies.h
+31680290fb94f8e245e5d225fe13667b596345c7e0f0df2b2c7aeb7a6b1da7ba    13596  include/agent/CliReplies.h
 2e867fa9e704bad3f2cfac50f6208f09b27f0181a1333fa99161f067d9bd0e10    14766  include/agent/ConfigApply.h
 30fdd2c8fbdc6332cdff59efaeb64d662cf93499592913b9762f6b46c5256501     9932  include/agent/ConfigRead.h
 4269cadd60aa5a213c241d60730477f2738c8aef016d23262988c2d53d30cf0b    14731  include/agent/ConfigReply.h
@@ -23,27 +23,27 @@ ba57873ab1fba4c1a428b0f89ed8d8ae0256a6e948452fb6b810a5189ec2e8b9      934  inclu
 93cfbdfdca54f6567bed162209f11f441bb10f9b7921bbefc90a2cc3cf8cb30c    14185  include/agent/IUplink.h
 106b639628d5a71bc36528a06bddc77af7cb9f49a13dcbeb7b79c0352f19dbb3    37752  include/agent/JobEnvelopes.h
 afb33da7fdf559c0953102547a2bd88cb438acaf13200062d715d02a19e50eb0     8530  include/agent/JobResults.h
-78abae585dbab2fdf6134735464945a268e663536bbde017c7b9d62353df7133    70263  include/agent/JobRunner.h
+016d0e0c25c29eade927b375238dde9f5e958b0766f31881c7a0c4cbd8d76f09    71248  include/agent/JobRunner.h
 eef72dfcc0bdfd7e1303fde132ca1173046b0db45ed94248e5ee673d81bd1eef     2539  include/agent/Json.h
 c21c9d43aa77057c3b917f1001e776476ca954d22ba32414b7570def199a9fa0    12151  include/agent/JsonWriter.h
 85f956e5c3da14c822d8b17ffae94ed613a85cf858bb9e92e028dbfcfc211515    11824  include/agent/KeptImage.h
 e2929d87308de992b602423a7ae18dc44d63070dd3322fe4231710db3643c3f9     2934  include/agent/Log.h
-1c98225ead5eed53466a404dc778b0a35dc29c297c6e2dc05ddf02799b67ab13    11185  include/agent/LoginSequence.h
+c5f6e8f993d34b05c69991398670e9cd4cad2ee1b254ca766afcc49d5155a5f8    11888  include/agent/LoginSequence.h
 e26fb28f0472d6f3d432d1c44f1c3dc0ccc5f28b0bd553284634a7bed48097a6     6337  include/agent/LogRing.h
 bd14c35a2dc57b493a4a122b026c71938c502c16a9dd7713d27cdf7ccf1c4dd7     5822  include/agent/Observations.h
 2031d29ed3063c62c9cf4e18928436dbef04e85cc17c3fc42feb5ee5787a1a47     1498  include/agent/RateLimit.h
 02316916641cf58eaaf6db62db79984cc18608a7d272cee7e86340777bd4ff1c    15005  include/agent/ReplyCodec.h
 7a128995b25e3522b271210f01384da8ab0b0158daca78c5c64b723ebdb68893     5654  include/agent/ResultBuffer.h
 68cd28de97c90fd303cfa69ab88041e4c049bc5eef33ee6ae3710d4d9da55db9     4748  include/agent/ServerPolicy.h
-79da78c1a1209dae09adc3f32db21d79f3f3d6ef948376e9669a2b83e82bab00    11263  include/agent/Sessions.h
+8ba5a693a6b47829138a551dbbbb70a7e491b1a7655defcddd3e96bc29bbdcf8    12500  include/agent/Sessions.h
 314e088b78b30870616ff2f0087d22c5cd12a55b86a5709e46a03da55b7f992f     1397  include/agent/TextOut.h
 3cf6f1d3dd4c91bf568afdd6f9f2f3ac49c56ec642a2fa2988e49cf71f4a5118     5379  include/agent/UplinkMeter.h
-ee4aa40641fcf463e25fb09093863f4144cd5feebba17069ab98bf88d6ddc4ae     1111  include/agent/Version.h
-6af575f871fc48e41acac34bff2c4da1ffb89a4355f456135c2a80dc29dcf2e4      927  library.json
+a672c04be86d1e412efbdba75d0b6e8182109516ef9bc89b8dfe12f8dd1299ab     1111  include/agent/Version.h
+a566981ce2c78d814cedf61c23b3518a2c296e7828e300e4c28c32c6e4af6eb8      927  library.json
 a6adcf64d990dfa9db23d422089f8ec1d2407bb933cc761f7a727b4e38b4a1cc    89494  src/AgentLoop.cpp
 3030838e7f58d721634dee4e4a89bd01332477c48896261d70f6c822f35cd526     4878  src/Airtime.cpp
 37c1cfd6e7a9afdac14caa13d6cb329f0392cf9e4cdc1e8f81c9060681721f7e      995  src/Backoff.cpp
-7fdfa90ed85321dbcc4b64acda627a464a88351dd8b5f308160f99c16117b5f0     6558  src/CliReplies.cpp
+79da418908ac050ee622d8784baf071cab8d84e8580171aa5171ab0f36bca1e5     6857  src/CliReplies.cpp
 85643faa9603cc42eba2614f6c7399746f0d4f4d9d2585de077a9dba2dea5598    23408  src/ConfigApply.cpp
 c096f3b2981a9248e58bb2711abe386f2af1e648e8980bb67bb828f3c406bfc1    10016  src/ConfigRead.cpp
 4929acc2525efd9e9f4b2c66e2a8ba58a8b581746d594fbda4089572e8e236ca    12954  src/ConfigReply.cpp
@@ -53,14 +53,14 @@ c096f3b2981a9248e58bb2711abe386f2af1e648e8980bb67bb828f3c406bfc1    10016  src/C
 213015c0a4e1f6b07d1cbd678dab870539e9db9d7fbef1cb3781ef045829872b     3361  src/Iso8601.cpp
 7e16722bcd639e578ee6c8f1b9b0c9a33b97b5a925f23b95b673b216704bfcdf    33751  src/JobEnvelopes.cpp
 0a78389c8a65bf704c09fb9d04bb4a7fac7d96e043bd45bde826a91d9fa91455     8696  src/JobResults.cpp
-d6e3b251a50e4db3f439fdef2c508ea99056b14f31cd98d34e5b360a90573fc9   195353  src/JobRunner.cpp
+d0e4845cea21f1f46cc4a0e384ce08a0921305c2440649c6104faec56cfce47e   200981  src/JobRunner.cpp
 4ec5a37096d9ad8ec00703a466580a38629bf97fb04d7cd4b18597df1c99e0b9    11080  src/KeptImage.cpp
 41bd34a24f0112b44ba630e7c11c226c6cb124c85aaaafc0bd89e9cfcf0683e0     3026  src/Log.cpp
-a742cb0c74421ef9f523abacaaca5070a7b83efe599524beafaf11063118ed3f     6041  src/LoginSequence.cpp
+83a07540aab53d0fbbdde33a8270afc0e38b90aa9fbe586772e7e72eb7d0a4f0     6559  src/LoginSequence.cpp
 9efa20a8a4c6f8ffe8d5650847a527423e64b76e9b22271a37c2f969ca01ea7e     5186  src/LogRing.cpp
 df4cbf939487201a397ce8b293d640dac70bf70cec18e8f076a22a49116e99a4     1530  src/Observations.cpp
 ebaade3b8d9dfe3bebc2a4c016f4390fcb55ee6419a77f4ada052ed359679705     1436  src/RateLimit.cpp
 62d16bc572a2184a1d2f78a1d93953557f1c9e23ed82ee7d3129e635730c8f73    15188  src/ReplyCodec.cpp
 a988296d7828eecede18ae3a1a6e793f46cd5d3f95ac23d32aaafa219f8a8c42     1790  src/ResultBuffer.cpp
 f460b5230662eba6dc156bd3007ec6f4518702f0bd679564605fad2fcac83924     3363  src/ServerPolicy.cpp
-63ab4c4bdf3f4e5cfb6cd3fd3aca2e7e128c8fc5360fcd72eeb6e8779c39fe43     6595  src/Sessions.cpp
+b26ab29c28e687f3554c20d442dab0f81fc5cff48c5310829164c4aa5adecb16     6942  src/Sessions.cpp
