@@ -567,10 +567,22 @@ const char* JobRunner::loginMaterial(const ClaimedJob& job) {
 JobRunner::LoginResult JobRunner::loginOnce(const ClaimedJob& job, Context& ctx, const char* material,
                                             const char* what) {
   if (!spend(job, ctx)) return LoginResult::Timeout;
-  // **The way back, before the login** (task p1.21-71), and before each try of it: the login's
-  // own reply then takes it, and a path that changed is told before anything has to come back
-  // along the old one. A login that floods is preceded by nothing.
-  tellTheWayBack(ctx, what);
+  // **The way back, before the login** (task p1.21-71): the login's own reply then takes it, and
+  // a path that changed is told before anything has to come back along the old one.
+  //
+  // **Once a job, and not before each try** (task p1.38-105). Until that task every try of a
+  // login was preceded by one, so jobs 89130 to 89132 of 20 December 2026 were each *the way back
+  // and a login, twice*: four packets where two asked anything. A way back told twice is the same
+  // way back, nothing answers one and nothing waits for one, so the first try's telling is the
+  // job's - and what brings another is evidence and never a count of tries: a reply that came
+  // home flooded all the same (`noteReplyRoute`, once a job), or one that could not be sent at
+  // all, which told nobody anything.
+  //
+  // **A login that floods is preceded by nothing**, at any try: there is no path to tell a way
+  // back along, and the reply to a flood comes home as a path return of the repeater's own. When
+  // that reply teaches this job hops it did not have, `noteReplyRoute` owes one before the job's
+  // next direct send, as it always did.
+  if (ctx.waysBackTold == 0 || ctx.wayBackOwed) tellTheWayBack(ctx, what);
   const uint32_t started = millis();
   uint32_t tag = 0;
   const FloodMode mode = scopeTheNextSend();
@@ -608,8 +620,10 @@ JobRunner::LoginResult JobRunner::loginOnce(const ClaimedJob& job, Context& ctx,
     ctx.rttMs = static_cast<int>(millis() - started);
   }
   const uint8_t permissions = login.hasAclPermissions ? login.aclPermissions : login.role();
-  const RepeaterSession* stored = sessions_.put(job.repeaterKey, job.credentialClass, permissions, millis(),
-                                               g_claimPath, ctx.claimPathLen, ctx.hasClaimPath);
+  // The session keeps the level this reply told (task p1.38-105), for the job that reuses it.
+  const RepeaterSession* stored =
+      sessions_.put(job.repeaterKey, job.credentialClass, permissions, millis(), g_claimPath, ctx.claimPathLen,
+                    ctx.hasClaimPath, login.hasFirmwareLevel, login.firmwareLevel);
   const uint8_t granted = stored != nullptr ? stored->role() : login.role();
   char level[24] = {0};
   if (login.hasFirmwareLevel) {
@@ -619,6 +633,14 @@ JobRunner::LoginResult JobRunner::loginOnce(const ClaimedJob& job, Context& ctx,
     // for still told us the level, and the job that follows it on the same repeater may use it.
     ctx.hasFirmwareLevel = true;
     ctx.firmwareLevel = login.firmwareLevel;
+    ctx.levelIsTheSessions = false;  // read by this job's own login now, and the result may say so
+  } else if (ctx.levelIsTheSessions) {
+    // A login of this job's own answered with no level, over a session that had one (task
+    // p1.38-105): the session it replaces is gone and its level with it, so this job is back to
+    // not having been told.
+    ctx.hasFirmwareLevel = false;
+    ctx.firmwareLevel = 0;
+    ctx.levelIsTheSessions = false;
   }
   if (stored == nullptr || !stored->satisfies(job.credentialClass)) {
     // **Guest is enough to read with** (meshmaster.dk's task p4.30-180, EXIT-NODES §7). The
@@ -699,8 +721,10 @@ class JobRunner::LoginOnTheAir : public LoginExchange {
       : runner_(runner), job_(job), ctx_(ctx), material_(material) {}
 
   LoginTry login(int attempt) override {
-    char what[40];
-    std::snprintf(what, sizeof what, "login (%s) try %d", credentialClassName(job_.credentialClass), attempt);
+    // **Which try of how many** (task p1.38-105), in the words a request and a line say theirs.
+    char what[48];
+    std::snprintf(what, sizeof what, "login (%s) try %d of %d", credentialClassName(job_.credentialClass), attempt,
+                  kMaxTries);
     return runner_.loginOnce(job_, ctx_, material_, what);
   }
 
@@ -807,8 +831,22 @@ Outcome JobRunner::ensureSession(const ClaimedJob& job, Context& ctx) {
     ctx.hasSession = true;
     ctx.sessionRole = live->role();
     ctx.sessionWasFresh = false;
-    g_log.add("session reused (%s, %s, %lu s old)", credentialClassName(live->credentialClass), live->tier(),
-              static_cast<unsigned long>((now - live->loggedInAtMs) / 1000));
+    // **And the firmware level that session's login was told is this job's** (task p1.38-105).
+    // A job on a reused session makes no login of its own, so until this task it had not been told
+    // one and its console lines went bare - on exactly the path where a reply arrives late enough
+    // to be taken for the next line's. `nextCliPrefix` and the owner-info request weigh it as they
+    // weigh a login's answer; the **result** still says a level only where a login of this job's
+    // own carried one (`levelIsTheSessions`), because the server reads that member as fresh
+    // evidence of a login and this job made none.
+    char level[24] = {0};
+    if (live->hasFirmwareLevel) {
+      ctx.hasFirmwareLevel = true;
+      ctx.firmwareLevel = live->firmwareLevel;
+      ctx.levelIsTheSessions = true;
+      std::snprintf(level, sizeof level, ", firmware level %u", static_cast<unsigned>(live->firmwareLevel));
+    }
+    g_log.add("session reused (%s, %s, %lu s old%s)", credentialClassName(live->credentialClass), live->tier(),
+              static_cast<unsigned long>((now - live->loggedInAtMs) / 1000), level);
     // **A reused session whose path has changed** (task p1.21-71). The way back the repeater
     // holds was told from the path the session was opened along; this claim names another, so a
     // reply along the old one would come back by hops this job is not using. It is told again
@@ -832,13 +870,14 @@ Outcome JobRunner::ensureSession(const ClaimedJob& job, Context& ctx) {
   const char* material = loginMaterial(job);
   if (material == nullptr) return Outcome::Unauthorized;
 
-  // The two tries, and on the one path that needs it the blank login between them (task
-  // p1.3-13): a job carrying the `new` candidate of an unverified rotation. The policy is
-  // agent/LoginSequence.h's, on a host; this puts its logins on the air.
+  // The three tries (task p1.38-105; two until then), and on the one path that needs it the blank
+  // login after the first of them (task p1.3-13): a job carrying the `new` candidate of an
+  // unverified rotation. The policy is agent/LoginSequence.h's, on a host; this puts its logins
+  // on the air.
   const bool probes = probesBetweenTries(job.credentialCandidate, material);
   LoginOnTheAir exchange(*this, job, ctx, material);
-  // The two tries and the probe between them are **one** flooded transaction: the first flood of
-  // it is scoped, the second unscoped while `flood.unscoped` is `retry`, and one of the three
+  // The tries and the probe among them are **one** flooded transaction: the first flood of it is
+  // scoped, the ones after it unscoped while `flood.unscoped` is `retry`, and one of the three
   // counts moves when it ends (agent/FloodScope.h).
   const FloodTransaction transaction(flood_);
   const LoginVerdict verdict = loginSequence(exchange, probes);
@@ -910,13 +949,24 @@ bool JobRunner::probeReachable(const ClaimedJob& job, Context& ctx) {
 
 // ------------------------- whether a console line may go out again (task p1.36-102)
 //
-// A job that logs in keeps the rule its caller gave it. A job that logs in to **nobody** asks the
-// contract's own table instead (agent/CliReplies.h), and `exchange` below then sends the line
-// `kNoLoginMaxTries` times: there is no login whose answer could say what a silence was, so the
-// one packet worth paying for is the same packet again.
+// A job that logs in to **nobody** asks the contract's own table (agent/CliReplies.h), and
+// `exchange` below then sends the line `kMaxTries` times: there is no login whose answer could say
+// what a silence was, so the one packet worth paying for is the same packet again.
+//
+// **A job that logs in asks the same table, less the lines that write** (task p1.38-105). Until
+// that task it kept the rule its caller gave it and nothing else, which for a `cli`, an
+// `advert.request` and a `clock.sync` was *once* - so on 20 December 2026, while no pair had risen
+// to admin and every command was therefore a job that logs in, an `advert` whose login had just
+// been answered had one try on a path that answers one exchange in three. Now a line that only
+// asks, and the two adverts, go `kMaxTries` times there too. **What a job that logs in sends once
+// it still sends once**: `set …`, `time …` and `setperm …` (`cliLineWritesAValue`), and every
+// line the table does not name. The caller's own rule still stands where it says *again* - a
+// `config.read`'s lines, the `setperm` of somebody else's key - so nothing that went twice goes
+// once.
 bool JobRunner::mayBeSentAgain(const Context& ctx, const char* command, bool whenLoggedIn) const {
-  if (!ctx.noLogin) return whenLoggedIn;
-  return cliLineMayBeRepeated(command, publicKey_);
+  const bool byTheTable = cliLineMayBeRepeated(command, publicKey_);
+  if (ctx.noLogin) return byTheTable;
+  return whenLoggedIn || (byTheTable && !cliLineWritesAValue(command));
 }
 
 // ------------------------------------------------------------------ one exchange
@@ -924,14 +974,23 @@ bool JobRunner::mayBeSentAgain(const Context& ctx, const char* command, bool whe
 template <typename Send>
 Outcome JobRunner::exchange(const ClaimedJob& job, Context& ctx, const char* what, bool retry, bool text, Send send,
                             bool escape) {
-  // **Two tries for a job that logs in, three for a job that logs in to nobody** (task p1.36-102;
-  // EXIT-NODES §5 is the two). The third try is the whole of what a `none` job does about a
-  // silence now: the login by key that used to follow one was a packet the same path lost at the
-  // same rate, and a login that is not answered says nothing. `retry` is already *this packet may
-  // go out again* - for a console line that is the contract's table, through `mayBeSentAgain`.
-  const int attempts = retry ? (ctx.noLogin ? kNoLoginMaxTries : 2) : 1;
+  // **Three tries in every job** (task p1.38-105; `kMaxTries`). A job that logs in had two until
+  // then - EXIT-NODES §5's bounded retry - and one that logs in to nobody three (task p1.36-102),
+  // and while a pair has not risen every command is a job that logs in. `retry` is already *this
+  // packet may go out again* - for a console line that is the contract's table, through
+  // `mayBeSentAgain` - and a packet that may not goes once, as it always did.
+  const int attempts = retry ? kMaxTries : 1;
   const FloodTransaction transaction(flood_);
   for (int attempt = 1; attempt <= attempts; attempt++) {
+    // **Which try of how many**, for every line of the job's log about this one (task p1.38-105):
+    // `try 2 of 3`. A packet that goes once says `try 1` and no more, as it did - the closing line
+    // of a region load is three such exchanges, and *of 1* three times over would be a lie.
+    char nth[24];
+    if (attempts > 1) {
+      std::snprintf(nth, sizeof nth, "try %d of %d", attempt, attempts);
+    } else {
+      std::snprintf(nth, sizeof nth, "try %d", attempt);
+    }
     // Set per attempt and not once: the re-login below puts the stage back to Login, so a job
     // that lost its session mid-request and could not get another reports `login`, and one that
     // got another and then lost the second try reports `request` (task p1.7-28).
@@ -946,7 +1005,7 @@ Outcome JobRunner::exchange(const ClaimedJob& job, Context& ctx, const char* wha
     const SendResult sent = send(tag);
     noteSend(sent, mode);
     if (sent == SendResult::Failed) {
-      g_log.add("%s try %d: the packet could not be built", what, attempt);
+      g_log.add("%s %s: the packet could not be built", what, nth);
       return Outcome::Failed;
     }
     // The tag this attempt went out with, kept for the rest of the job (task p1.10-47): a
@@ -962,7 +1021,7 @@ Outcome JobRunner::exchange(const ClaimedJob& job, Context& ctx, const char* wha
     // while the wait goes on. The reply that is this line's is in `g_cliReply` by then, with its
     // prefix taken off.
     const bool answered =
-        text ? awaitCliReply(job, ctx, what, attempt) : mesh_->awaitReply(tag, requestWaitMs(job), pump_);
+        text ? awaitCliReply(job, ctx, what, nth) : mesh_->awaitReply(tag, requestWaitMs(job), pump_);
     // **What the air heard of this send and of the way back before it** (task p1.34-99): the wait
     // that has just ended is this send's window, and the way back's is the five seconds of
     // `kWayBackRelayWindowMs`.
@@ -975,10 +1034,10 @@ Outcome JobRunner::exchange(const ClaimedJob& job, Context& ctx, const char* wha
       ctx.heardFromTheRepeater = true;  // task p1.33-96, as an answered login is
       ctx.hasRtt = true;
       ctx.rttMs = static_cast<int>(millis() - started);
-      g_log.add("%s try %d: ok (%s, %lu ms)", what, attempt, came, static_cast<unsigned long>(ctx.rttMs));
+      g_log.add("%s %s: ok (%s, %lu ms)", what, nth, came, static_cast<unsigned long>(ctx.rttMs));
       return Outcome::Ok;
     }
-    g_log.add("%s try %d: no reply (%s)", what, attempt, shape);
+    g_log.add("%s %s: no reply (%s)", what, nth, shape);
     if (attempt == 1 && retry && !ctx.sessionWasFresh && ctx.hasSession) {
       // An old session and no answer: the repeater may have rebooted and forgotten us.
       sessions_.invalidate(job.repeaterKey);
@@ -993,9 +1052,9 @@ Outcome JobRunner::exchange(const ClaimedJob& job, Context& ctx, const char* wha
 
 Outcome JobRunner::request(const ClaimedJob& job, Context& ctx, const char* what, uint8_t reqType,
                            const uint8_t* data, uint8_t len) {
-  // The tries are `exchange`'s: two for a job that logs in, three for one that logs in to nobody
-  // (task p1.36-102). Nothing follows the last of them - a request that was not answered three
-  // times is `unreachable`, and a `none` job spends no further packet asking why.
+  // The tries are `exchange`'s: three in every job (task p1.38-105; two for a job that logs in
+  // until then). Nothing follows the last of them - a request that was not answered three times
+  // is `unreachable`, and a `none` job spends no further packet asking why.
   const auto send = [&](uint32_t& tag) { return mesh_->sendRequest(reqType, data, len, tag); };
   return exchange(job, ctx, what, true, false, send);
 }
@@ -1035,9 +1094,10 @@ void JobRunner::nextCliPrefix(const ClaimedJob& job, Context& ctx, const char* c
   // terminator is one space, which `cliLineTakesPrefix` would refuse anyway, and any other line
   // the server marks as one is refused here for the same reason.
   if (escape || !cliLineTakesPrefix(command)) return;
-  // Nothing looser than the level this job was told (agent/CliReplies.h) - by its own login, or by
-  // its claim where it makes none (task p1.36-103): not knowing is a line sent as it was sent
-  // before this task, never a guess.
+  // Nothing looser than the level this job was told (agent/CliReplies.h) - by its own login, by
+  // the session it runs on where another job's login opened it (task p1.38-105), or by its claim
+  // where it makes none (task p1.36-103): not knowing is a line sent as it was sent before this
+  // task, never a guess.
   if (!ctx.hasFirmwareLevel) {
     if (!ctx.cliPrefixNoted) {
       ctx.cliPrefixNoted = true;
@@ -1075,7 +1135,7 @@ void JobRunner::nextCliPrefix(const ClaimedJob& job, Context& ctx, const char* c
   }
 }
 
-bool JobRunner::awaitCliReply(const ClaimedJob& job, Context& ctx, const char* what, int attempt) {
+bool JobRunner::awaitCliReply(const ClaimedJob& job, Context& ctx, const char* what, const char* nth) {
   // A bound on the drops of one wait, as a login's has (task p1.10-47): eight late console
   // replies while one line is awaited is a repeater answering something else, and this line was
   // not answered. The drops do not extend the wait.
@@ -1109,10 +1169,10 @@ bool JobRunner::awaitCliReply(const ClaimedJob& job, Context& ctx, const char* w
     }
     // No byte of the dropped reply is printed: a console reply can be the echo of a `password`
     // line, and no reply's bytes are ever a log line's argument.
-    g_log.add("%s try %d: a console reply that does not carry this line's prefix arrived instead; dropped, and the "
+    g_log.add("%s %s: a console reply that does not carry this line's prefix arrived instead; dropped, and the "
               "wait goes on (task p1.10-49)",
-              what, attempt);
-    LOG_I("jobs: job %lld: %s try %d: a console reply that was not this line's was dropped", job.id, what, attempt);
+              what, nth);
+    LOG_I("jobs: job %lld: %s %s: a console reply that was not this line's was dropped", job.id, what, nth);
   }
   return false;
 }
@@ -1215,8 +1275,8 @@ Outcome JobRunner::cliLine(const ClaimedJob& job, Context& ctx, const char* what
     return sent;
   };
   // **The tries, and nothing after them** (task p1.36-102). `retry` is *this line may go out
-  // again* - two tries for a job that logs in, three for one that logs in to nobody - and a line
-  // that was not answered in them is the end of it. Until this task a `none` job's silence earned
+  // again* - three tries in every job since task p1.38-105 - and a line that was not answered in
+  // them is the end of it. Until this task a `none` job's silence earned
   // a blank login to learn why and any job's silence earned the line that ends a region load,
   // three times: on a path that answers one exchange in seven each of those was another packet to
   // be lost, and job 87187 of 19 December reported a console that reads every line as a region
@@ -2409,10 +2469,15 @@ Outcome JobRunner::runCli(const ClaimedJob& job, Context& ctx, size_t& dataLen) 
   const Outcome session = adminSession(job, ctx);
   if (session != Outcome::Ok) return session;
 
-  // Sent once, as it was given: the blocked list is the server's, enforced on the payload
-  // before the job exists, and an agent is not where a security rail lives.
+  // Sent as it was given: the blocked list is the server's, enforced on the payload before the
+  // job exists, and an agent is not where a security rail lives. **Once, unless it is a line that
+  // may be repeated** (`mayBeSentAgain`): what only asks and the two adverts go up to three times
+  // in every job since task p1.38-105, and a line that changes something goes once in a job that
+  // logs in.
   char what[kMaxCliCommandLen + 8];
   std::snprintf(what, sizeof what, "cli '%s'", job.cliCommand);
+  // The caller's own rule is still *once* - `false`, which `TheWritesOnTheBoard.EveryWriteIsSentOnce`
+  // reads off this very call - and the table is what says otherwise of a line that only asks.
   const Outcome sent = cliLine(job, ctx, what, job.cliCommand, mayBeSentAgain(ctx, job.cliCommand, false));
   if (sent == Outcome::Ok) {
     trimInPlace(g_cliReply);
@@ -2424,7 +2489,12 @@ Outcome JobRunner::runCli(const ClaimedJob& job, Context& ctx, size_t& dataLen) 
   }
   if (sent == Outcome::Unreachable) {
     // For a `set` this is §5a's lost reply, and the server settles it against the next read.
-    g_log.add("no reply to '%s' - the command may or may not have run; not sent again", job.cliCommand);
+    if (mayBeSentAgain(ctx, job.cliCommand, false)) {
+      g_log.add("no reply to '%s' at any of its %d tries - the command may or may not have run", job.cliCommand,
+                kMaxTries);
+    } else {
+      g_log.add("no reply to '%s' - the command may or may not have run; not sent again", job.cliCommand);
+    }
   }
   dataLen = writeCliResult(job.cliCommand, nullptr, g_data, kDataCap);
   return sent;
@@ -3210,7 +3280,13 @@ void JobRunner::runClaimed(int i) {
   // last saw, and writing it back would turn the server's own reading into fresh evidence of a
   // login this job never made. `ctx.noLogin` is the one state that says so, because a `none` job
   // makes no login at all (task p1.36-102 took the last one off).
-  report.hasFirmwareLevel = ctx.hasFirmwareLevel && !ctx.noLogin;
+  //
+  // **And from a job on a session another job opened** (task p1.38-105): the level is that
+  // session's login's, kept so this job's console lines carry a prefix, and this job made no
+  // login for the member to be the evidence of. `ctx.levelIsTheSessions` goes false the moment a
+  // login of this job's own is answered with a level, which is the case of *no reply on a reused
+  // session: logging in again once*.
+  report.hasFirmwareLevel = ctx.hasFirmwareLevel && !ctx.noLogin && !ctx.levelIsTheSessions;
   report.firmwareLevel = ctx.firmwareLevel;
 
   LOG_I("jobs: job %lld: %s after %d transaction(s)%s%s", job.id, outcomeName(outcome), ctx.transactions,
@@ -3336,18 +3412,27 @@ void JobRunner::report(TextOut& out) const {
 
 void JobRunner::reportSessions(TextOut& out) const {
   const uint32_t now = millis();
-  out.printf("sessions  %u live of %u slots, lifetime %lu s; a repeater's session is a key, a class, a level and an "
-             "age - no secret is in one\r\n",
+  out.printf("sessions  %u live of %u slots, lifetime %lu s; a repeater's session is a key, a class, a level, an "
+             "age and the firmware level its login was told - no secret is in one\r\n",
              static_cast<unsigned>(sessions_.live(now)), static_cast<unsigned>(SessionStore::kMaxSessions),
              static_cast<unsigned long>(SessionStore::kLifetimeMs / 1000));
   bool any = false;
   for (size_t i = 0; i < SessionStore::kMaxSessions; i++) {
     const RepeaterSession* s = sessions_.slot(i, now);
     if (s == nullptr) continue;
-    if (!any) out.println("live      repeater key (first 12), class, level, age");
+    if (!any) out.println("live      repeater key (first 12), class, level, age, firmware level");
     any = true;
-    out.printf("  %.12s...  %-6s %-10s %lu s old\r\n", s->key, credentialClassName(s->credentialClass), s->tier(),
-               static_cast<unsigned long>((now - s->loggedInAtMs) / 1000));
+    // **The firmware level the session's login was told** (task p1.38-105), which is what decides
+    // whether the console lines of a job on this session carry a prefix. `not told` is a legacy
+    // reply, which names none.
+    char firmware[32];
+    if (s->hasFirmwareLevel) {
+      std::snprintf(firmware, sizeof firmware, "firmware level %u", static_cast<unsigned>(s->firmwareLevel));
+    } else {
+      std::snprintf(firmware, sizeof firmware, "firmware level not told");
+    }
+    out.printf("  %.12s...  %-6s %-10s %lu s old, %s\r\n", s->key, credentialClassName(s->credentialClass),
+               s->tier(), static_cast<unsigned long>((now - s->loggedInAtMs) / 1000), firmware);
   }
   if (!any) out.println("live      none");
   // **The way back, beside the sessions** (task p1.33-97): which repeaters this exit node has told

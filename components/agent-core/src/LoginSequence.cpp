@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include <agent/CliReplies.h>
 #include <agent/ReplyCodec.h>
 
 namespace mm {
@@ -88,7 +89,10 @@ bool probesBetweenTries(const char* credentialCandidate, const char* material) {
 LoginVerdict loginSequence(LoginExchange& exchange, bool probes) {
   LoginVerdict verdict;
   bool reachable = false;
-  for (int attempt = 1; attempt <= 2; attempt++) {
+  // **Three tries, the number every packet of a job has** (task p1.38-105; `kMaxTries`). It was
+  // two until then, where a job that logs in to nobody had three of its own packet - and on a path
+  // that answers one exchange in three a login lost twice was the end of the job.
+  for (int attempt = 1; attempt <= kMaxTries; attempt++) {
     switch (exchange.login(attempt)) {
       case LoginTry::Ok:
         verdict.outcome = Outcome::Ok;
@@ -107,8 +111,10 @@ LoginVerdict loginSequence(LoginExchange& exchange, bool probes) {
     }
     if (probes && attempt == 1) {
       // The blank login, between the first silence and the second try: answered at any level,
-      // the repeater is listening, and the second try is judged in that light. A login reply or
-      // silence, and nothing in between (task p1.10-47).
+      // the repeater is listening, and the tries after it are judged in that light. A login reply
+      // or silence, and nothing in between (task p1.10-47). **Once**, after the first silence and
+      // not after the second (task p1.38-105): what it asks has been answered or it has not, and
+      // a second probe would be a packet sent to be surer.
       uint8_t role = 0;
       switch (exchange.probe(role)) {
         case ProbeAnswer::Answered:
@@ -132,8 +138,8 @@ LoginVerdict loginSequence(LoginExchange& exchange, bool probes) {
     exchange.log(line);
     return verdict;
   }
-  // Two tries and then `unreachable`, which is what the .NET agent reports for the same: on
-  // stock firmware a refused key is silence, and silence is all a board can see.
+  // Three tries and then `unreachable` - the .NET agent reports the same after its two: on stock
+  // firmware a refused key is silence, and silence is all a board can see.
   verdict.outcome = Outcome::Unreachable;
   return verdict;
 }

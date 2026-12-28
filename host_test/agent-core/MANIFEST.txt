@@ -1,5 +1,5 @@
 # The agent core's host fakes, contract fixtures and own two suites, copied - never edited here.
-# source: twinoak/twinoak.meshmaster.exitnode-firmware/test/, tests/fixtures/, src/mesh/TransportScope.* and platformio.ini at commit 74ccc272a68c39e3f96960799b54629332d314f5
+# source: twinoak/twinoak.meshmaster.exitnode-firmware/test/, tests/fixtures/, src/mesh/TransportScope.* and platformio.ini at commit 5cf53deecdd12634de4c09c9804a830b267836c6
 # written by tools/sync-agent-core.ps1; docs/upstream.md says how and when
 #
 # sha256                                                           bytes  name
@@ -13,7 +13,7 @@ fd78a264e48031706efd1df3f7225652664146fa315ca77cfc12164db47ab055    37432  test/
 1cb04acb8a031b3b036f0ee1537302cf07175adc6208d622398806aa2f175fea     8139  test/support/Fixtures.h
 473c9650c4fbb850e140d7f209fb610b5cf139cd168e4d3c0f441a6cf88123dc     9093  test/support/Jobs.h
 478faa4b0e6695aa4e7eb65f02a7e5a17468d3bf2b9d397ea1489882d8294144   246437  test/test_loop/test_loop.cpp
-ffb543c082210fdda028c2cd2259ef1fdfb0aebcec9000414afd713ba9032c7d   306329  test/test_runner/test_runner.cpp
+746c48c26ca2acbc8bd68f3d00cd135c7a7369e12032288da864fea0f45b299f   319277  test/test_runner/test_runner.cpp
 ebfa67bcdf0617c577c093010f475fdd7e949886e3cc3745ddd665d990f844d8     2221  tests/fixtures/companion/access-list-response-full.hex
 0708a3b026116c1ac387d09d2c6b1fb7c9a20db09ac68fd8822e30d8c6d98bf5     1451  tests/fixtures/companion/access-list-response.hex
 39b879a378f21c8fc678ee7922a231a053ba18bf379750750e24ce7c7d745e71      338  tests/fixtures/companion/advert-path.hex

@@ -1,28 +1,38 @@
-// The two tries of a login, and the blank login between them that tells a wrong password from a
-// repeater off the air (EXIT-NODES §7, CONFIGURATION §7 step 4; meshmaster.dk's task p4.7-95,
-// whose finding for this repository is task p1.3-13).
+// The tries of a login, and the blank login after the first of them that tells a wrong password
+// from a repeater off the air (EXIT-NODES §7, CONFIGURATION §7 step 4; meshmaster.dk's task
+// p4.7-95, whose finding for this repository is task p1.3-13).
 //
-// `JobRunner::ensureSession` is the .NET agent's `EnsureSessionAsync`: the material of the job's
-// class once, and once more when the first try got no reply. Refused is `unauthorized`, silence
-// twice is `unreachable` - and on stock firmware a password the repeater does not know is silence
+// **Three tries since task p1.38-105** (`kMaxTries`, agent/CliReplies.h), which is the number a
+// job that logs in to nobody has had of its own packet since task p1.36-102. It was two - the
+// .NET agent's `EnsureSessionAsync`, the material of the job's class once and once more when the
+// first try got no reply - and on 20 December 2026, on a path that answers one exchange in three,
+// two was a job that ended at its login. Where this file says *the tries after the probe* it said
+// *the second try* until then.
+//
+// `JobRunner::ensureSession` is that sequence: the material of the job's class, and again while
+// a try gets no reply. Refused is `unauthorized`, silence at every try is `unreachable` - and on
+// stock firmware a password the repeater does not know is silence
 // (`handleLoginReq`, examples/simple_repeater/MyMesh.cpp:102-161 at a2921870, is `return 0` to a
 // non-blank password that is neither of its two), so a wrong password and a dead repeater look the
 // same from here. That matters in exactly one place: a job handed the **new** candidate of an
 // `unverified` credential rotation, where the server's fallback to the old candidate is keyed to
 // a refusal and a silence would leave the row unverified for ever.
 //
-// The .NET agent's answer (task p4.7-95) is a **blank** login between the two tries: this exit
+// The .NET agent's answer (task p4.7-95) is a **blank** login after the first silent try: this exit
 // node's own key and no password, the `acl` login every status read makes. `handleLoginReq`'s
 // first statement answers it at the ACL entry's level for any key the ACL holds, and its second
 // answers *guest* (and writes a guest entry) on a repeater with no guest password set. Answered at
-// any level the repeater is on the air, and a second silence to
-// the candidate right after it is the password's silence: `unauthorized`, with `LoginSilentResult`
+// any level the repeater is on the air, and silence to
+// the candidate at every try after it is the password's silence: `unauthorized`, with `LoginSilentResult`
 // as the data so the server can tell it from a refusal the repeater spoke and from a silence that
-// taught nothing. Silent too, nothing is known: `unreachable`, as before. The **second** try is
-// the one judged, not the first - a reply the mesh ate is how the row became unverified in the
-// first place, and a second try the repeater answers is a plain login that settles the row.
+// taught nothing. Silent too, nothing is known: `unreachable`, as before. The tries **after the
+// probe** are the ones judged, not the first - a reply the mesh ate is how the row became
+// unverified in the first place, and a later try the repeater answers is a plain login that
+// settles the row. Two silences after an answered probe are stronger evidence of a refusal than
+// the one they were.
 //
-// One transaction more, on that path only. The probe stores no session: the next job is a
+// One transaction more, on that path only, and **once**: no second probe follows the second
+// silence. The probe stores no session: the next job is a
 // candidate job and logs in afresh anyway.
 //
 // **What ends a login's wait** (task p1.10-47; meshmaster.dk's task p4.32-186 is the server's
@@ -123,8 +133,8 @@ enum class ProbeAnswer : uint8_t { NoReply, Answered };
 class LoginExchange {
  public:
   virtual ~LoginExchange() = default;
-  // One login with the job's material, `attempt` 1 or 2: counted, logged, and the session
-  // bookkeeping a reply implies.
+  // One login with the job's material, `attempt` 1 to `kMaxTries`: counted, logged, and the
+  // session bookkeeping a reply implies.
   virtual LoginTry login(int attempt) = 0;
   // One blank login: counted, logged, and **no session stored** whatever came back. `role` is
   // the role byte the login reply carried when it was `Answered` (kPermGuest .. kPermAdmin).
@@ -135,7 +145,7 @@ class LoginExchange {
 // What the sequence came to.
 struct LoginVerdict {
   Outcome outcome = Outcome::Unreachable;
-  // The candidate's second try was silent right after a blank login the repeater answered: the
+  // Every try of the candidate after a blank login the repeater answered was silent: the
   // outcome is `unauthorized` and the result's data is LoginSilentResult.
   bool silentAfterReachable = false;
   // The level the probe's login reply granted, when it was answered at all.
@@ -148,10 +158,10 @@ struct LoginVerdict {
 // never probes.
 bool probesBetweenTries(const char* credentialCandidate, const char* material);
 
-// The sequence: `login(1)`; on silence and `probes`, `probe()`; on silence `login(2)`; and the
-// verdict - `ok`, `unauthorized`, `failed` or `timeout` the moment a try comes to one of them,
-// else `unauthorized` with `silentAfterReachable` after an answered probe and `unreachable`
-// after a silent one or none.
+// The sequence: `login(1)`; on silence and `probes`, `probe()`; on silence `login(2)`; on
+// silence `login(3)`; and the verdict - `ok`, `unauthorized`, `failed` or `timeout` the moment a
+// try comes to one of them, else `unauthorized` with `silentAfterReachable` after an answered
+// probe and `unreachable` after a silent one or none.
 LoginVerdict loginSequence(LoginExchange& exchange, bool probes);
 
 // The tier the probe was answered at, in the server's words: `guest`, `read-only`, `read-write`

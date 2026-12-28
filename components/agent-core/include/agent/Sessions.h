@@ -45,6 +45,17 @@ struct RepeaterSession {
   uint8_t pathLen = 0;
   uint8_t path[kMeshPathCap] = {};
 
+  // **The firmware level the login that opened this session was told** (task p1.38-105):
+  // MeshCore's `FIRMWARE_VER_LEVEL`, the ninth byte of that login's reply, and false for a legacy
+  // reply that carried none. A job that **reuses** the session has made no login of its own, so
+  // until this task it knew no level and sent its console lines with no prefix: job 89129 of
+  // 20 December 2026 ran its second and third attempts on a session job 89132 had opened, 43 and
+  // 471 seconds old, and said *this job has not been told the repeater's firmware level*. The
+  // level is the session's now, and a job on it weighs it as it would weigh its own login's.
+  // Last in the struct, where the two bytes are bytes its alignment already paid for.
+  bool hasFirmwareLevel = false;
+  uint8_t firmwareLevel = 0;
+
   // Were this session's hops the same as these? The comparison the reuse above is decided by.
   bool samePathAs(const uint8_t* bytes, uint8_t len, bool has) const {
     if (has != hasPath) return false;
@@ -188,8 +199,13 @@ class SessionStore {
   // (task p1.21-71), kept so that a job reusing the session can see that the claim's path has
   // changed. They have defaults - *no path* - so a caller that does not care passes nothing and
   // every job of such a caller is then a job whose path has not changed.
+  //
+  // `hasFirmwareLevel`/`firmwareLevel` are what that login's reply said of the firmware (task
+  // p1.38-105), kept so that a job reusing the session is told what the job that opened it was.
+  // A login **replaces** what the session held: a reply that carried no level leaves none.
   const RepeaterSession* put(const char* key, CredentialClass credentialClass, uint8_t permissions, uint32_t nowMs,
-                             const uint8_t* pathBytes = nullptr, uint8_t pathLen = 0, bool hasPath = false);
+                             const uint8_t* pathBytes = nullptr, uint8_t pathLen = 0, bool hasPath = false,
+                             bool hasFirmwareLevel = false, uint8_t firmwareLevel = 0);
 
   void invalidate(const char* key);
   void clear();
@@ -197,7 +213,8 @@ class SessionStore {
   size_t live(uint32_t nowMs) const;
 
   // The slots, for the console's `sessions`: the session in slot `i` when it is live, else
-  // nullptr. Nothing in a session is a secret - a key, a class, a role byte and a time.
+  // nullptr. Nothing in a session is a secret - a key, a class, a role byte, a time and the
+  // firmware level its login was told.
   const RepeaterSession* slot(size_t i, uint32_t nowMs) const;
 
  private:
