@@ -29,7 +29,10 @@ constexpr int kDefaultConfigKeyCount = 16;
 extern const char* const kDefaultConfigKeys[kDefaultConfigKeyCount];
 
 // What is asked for after the keys, whatever the list: the firmware and the board, which the
-// snapshot records and no `get` carries.
+// snapshot records and no `get` carries. **Unless the claim says `facts: false`** (task
+// p1.39-107, `ClaimedJob::configFacts`): then neither is asked and the result says neither. The
+// price below does not know the member - a read is leased and priced for both lines whatever it
+// says, which is the contract's own word.
 constexpr int kConfigReadExtraCount = 2;
 extern const char* const kConfigReadExtras[kConfigReadExtraCount];  // "ver", "board"
 

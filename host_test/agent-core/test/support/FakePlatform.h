@@ -29,7 +29,9 @@ class FakeClock : public mm::IClock {
   bool hasTime() const override { return has_; }
   uint32_t now() const override { return has_ ? epoch_ : 0; }
   bool fromNetwork() const override { return has_ && fromNetwork_; }
-  const char* sourceName() const override { return has_ ? (fromNetwork_ ? "sntp" : "rtc") : "none"; }
+  const char* sourceName() const override {
+    return has_ ? (fromNetwork_ ? (fromServer_ ? "server" : "sntp") : "rtc") : "none";
+  }
 
   // AgentClock's rule: a time that came off the network already wins over the server's.
   bool takeServerTime(uint32_t serverEpoch, int32_t& difference) override {
@@ -40,6 +42,7 @@ class FakeClock : public mm::IClock {
     epoch_ = serverEpoch;
     has_ = true;
     fromNetwork_ = true;
+    fromServer_ = true;
     serverTimes_++;
     return true;
   }
@@ -49,15 +52,18 @@ class FakeClock : public mm::IClock {
     epoch_ = epoch;
     has_ = true;
     fromNetwork_ = true;
+    fromServer_ = false;
   }
   void setFromRtc(uint32_t epoch) {
     epoch_ = epoch;
     has_ = true;
     fromNetwork_ = false;
+    fromServer_ = false;
   }
   void unset() {
     has_ = false;
     fromNetwork_ = false;
+    fromServer_ = false;
     epoch_ = 0;
   }
   void advanceSeconds(uint32_t s) {
@@ -69,6 +75,7 @@ class FakeClock : public mm::IClock {
   uint32_t epoch_ = 0;
   bool has_ = false;
   bool fromNetwork_ = false;
+  bool fromServer_ = false;  // the network's time was the server's and not SNTP's ("server")
   int serverTimes_ = 0;
 };
 

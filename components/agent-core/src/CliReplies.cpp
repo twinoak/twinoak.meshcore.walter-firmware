@@ -142,6 +142,13 @@ bool cliLineMayBeRepeated(const char* command, const char* ownKeyHex) {
   return takesOurOwnKeyOff(line, ownKeyHex);
 }
 
+bool cliLineWritesAValue(const char* command) {
+  if (command == nullptr) return false;
+  const char* line = command;
+  while (*line == ' ') line++;  // as the table above reads a line
+  return wordWithArgument(line, "set") || wordWithArgument(line, "time") || wordWithArgument(line, "setperm");
+}
+
 const char* cliReplyBehindPrefix(const char* reply, const char* prefix) {
   if (reply == nullptr) return nullptr;
   if (prefix == nullptr || prefix[0] == '\0') return reply;

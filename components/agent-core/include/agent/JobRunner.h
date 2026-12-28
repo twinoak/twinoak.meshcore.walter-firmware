@@ -551,8 +551,16 @@ class JobRunner {
     // in the claim above - until this task nothing ever had, so no claim could carry one.
     // `ctx.noLogin` is what tells the two sources apart: a level this job was *told* is not a
     // level this job *read*, and a `none` job writes none.
+    //
+    // **Or what the session it runs on was told** (task p1.38-105): a job that reuses a session
+    // makes no login either, and the level that session's own login carried is kept with it
+    // (`RepeaterSession::firmwareLevel`). `levelIsTheSessions` says that is where these two came
+    // from, and it is what keeps such a level out of the result: a level this job was *handed* is
+    // not a level a login of this job *read*. It goes false when a login of this job's own is
+    // answered - the one after *no reply on a reused session*.
     bool hasFirmwareLevel = false;
     uint8_t firmwareLevel = 0;
+    bool levelIsTheSessions = false;
     // The rotation probe (task p1.3-13; agent/LoginSequence.h): a blank login between the two
     // tries of the `new` candidate was answered, and the second try was then silent - the
     // password's silence, reported `unauthorized` with LoginSilentResult as the data. The tier
@@ -633,10 +641,11 @@ class JobRunner {
     // back that really went out, which `IMesh::WayBack` hands back.
     bool hasWayBack = false;
     uint8_t wayBackLen = 0;
-    // How many ways back this job has told. A direct login tells one before every try, and a
-    // reply that came home flooded all the same buys **one** more before the next send - once a
-    // job, whatever happens after it, because a way back told twice is the same way back and a
-    // repeater that ignored two will ignore three.
+    // How many ways back this job has told. A direct login tells **one, before its first try**
+    // (task p1.38-105; one before every try until then), and a reply that came home flooded all
+    // the same buys **one** more before the next send - once a job, whatever happens after it,
+    // because a way back told twice is the same way back and a repeater that ignored two will
+    // ignore three.
     int waysBackTold = 0;
     bool wayBackOwed = false;    // one is owed before this job's next send that goes out direct
     bool wayBackRetold = false;  // the once-a-job telling a flooded reply buys has been spent
@@ -758,8 +767,8 @@ class JobRunner {
   // Tell this job's repeater the way back and wait for the packet to clear the hops, so that the
   // send after it comes home along them. Nothing when this job holds no path - a flooded send is
   // preceded by nothing - and one line in the job's log when the mesh tells none at all. Called
-  // before every login that goes out direct, each try, and from the two sends below when one is
-  // owed.
+  // before a job's **first** login that goes out direct and not before each try of it (task
+  // p1.38-105), and from the two sends below when one is owed.
   void tellTheWayBack(Context& ctx, const char* what);
   // The one owed before the next send, if there is one: the same call, guarded.
   void tellTheWayBackIfOwed(Context& ctx, const char* what);
@@ -768,7 +777,8 @@ class JobRunner {
   // logged here - the telling's own line says why it went.
   void noteReplyRoute(Context& ctx, const char* shape, char* how, size_t cap);
   // One login: counted, logged, the session bookkeeping a reply implies, and no policy beyond
-  // that. ensureSession() is this twice; a discover is this once, for the path.
+  // that. ensureSession() is this up to three times (task p1.38-105); a discover is this once,
+  // for the path.
   LoginResult loginOnce(const ClaimedJob& job, Context& ctx, const char* material, const char* what);
   // **The wait a login reply ends, and nothing else does** (task p1.10-47). The login's whole
   // wait, in which a response that is not a login reply - another kind, a tag this job sent, or
@@ -796,8 +806,9 @@ class JobRunner {
   // lands on ctx.probeAnsweredRole; false when it was silent - which since task p1.10-47 is also
   // a wait in which nothing but a late reply to something else arrived.
   bool probeReachable(const ClaimedJob& job, Context& ctx);
-  // A login at the job's class if none is live: agent/LoginSequence.h's two tries, with the
-  // probe between them on the one path that needs it. Returns Ok when there is a session to use.
+  // A login at the job's class if none is live: agent/LoginSequence.h's three tries, with the
+  // probe after the first of them on the one path that needs it. Returns Ok when there is a
+  // session to use.
   //
   // **Or no login at all** (task p1.33-97): a claim that says `login: none` at a level that meets
   // what the type needs opens no session and reuses none, and the first thing on the air is the
@@ -805,21 +816,24 @@ class JobRunner {
   // here, with nothing sent, because the server said a word this pair cannot keep.
   Outcome ensureSession(const ClaimedJob& job, Context& ctx);
   // **Whether this console line may go out again when nothing answers it** (task p1.36-102). For
-  // a job that logs in it is `whenLoggedIn`, which is the caller's own rule and exactly what it
-  // was - the bounded retry of EXIT-NODES §5, or *one send per command*. For a job that logs in
-  // to **nobody** it is `cliLineMayBeRepeated` (agent/CliReplies.h), the contract's table, and
-  // `exchange` then sends it `kNoLoginMaxTries` times: on a path that answers one exchange in
-  // seven the same packet again is the only try worth paying for.
+  // a job that logs in to **nobody** it is `cliLineMayBeRepeated` (agent/CliReplies.h), the
+  // contract's table, and `exchange` then sends it `kMaxTries` times: on a path that answers one
+  // exchange in seven the same packet again is the only try worth paying for.
+  //
+  // **For a job that logs in it is that table less the lines that write** (task p1.38-105):
+  // `whenLoggedIn`, the caller's own rule, or a line the table names that `cliLineWritesAValue`
+  // does not - what only asks, and the two adverts. A `set`, a `time` and a `setperm` go once
+  // there, as they did, and so does every line the table does not name.
   bool mayBeSentAgain(const Context& ctx, const char* command, bool whenLoggedIn) const;
   // The sequence's logins on the air: agent/LoginSequence.h's exchange over this runner.
   class LoginOnTheAir;
   friend class LoginOnTheAir;
-  // One request, with the bounded retry of EXIT-NODES §5: no reply once is retried once, and on
-  // a reused session the retry logs in again first. Silence twice is `unreachable`.
+  // One request, sent up to three times (`kMaxTries`): a request only asks, so on silence the one
+  // packet worth paying for is the same packet again. On a reused session the second try logs in
+  // again first. Silence three times is `unreachable`.
   //
-  // **A job that logs in to nobody sends it three times instead** (task p1.36-102): there is no
-  // login whose answer could say what a silence was, and a request only asks, so the one packet
-  // worth paying for is the same packet again. Three and not more: `kNoLoginMaxTries`.
+  // **Three in every job since task p1.38-105.** A job that logs in to nobody has had three since
+  // task p1.36-102; one that logs in had EXIT-NODES §5's two until this.
   Outcome request(const ClaimedJob& job, Context& ctx, const char* what, uint8_t reqType, const uint8_t* data,
                   uint8_t len);
   // One CLI line, the same way; the reply's text lands in the runner's own buffer. With `retry`
@@ -874,7 +888,9 @@ class JobRunner {
   // never sees a login reply, so until this task it reported no clock at all and a `clock.sync`
   // had to log in for one; now the first reply its own lines earn fills the pair, and the last
   // answered login of a job that logs in still wins for one that does.
-  bool awaitCliReply(const ClaimedJob& job, Context& ctx, const char* what, int attempt);
+  //
+  // `nth` is the try in the log's own words, `try 2 of 3` (task p1.38-105).
+  bool awaitCliReply(const ClaimedJob& job, Context& ctx, const char* what, const char* nth);
   // The prefix the next console line of this job goes out with, into `Scratch::cliPrefix`:
   // counted out **one per line** from the job's own seeded series (Context above), drawn by
   // `cliLine` before the first try and carried by every try of that line (task p1.36-103). The

@@ -97,6 +97,17 @@ struct ClaimedJob {
   // acl-class job, and beside the admin password of an admin-class one the level the session's
   // last command puts the entry back to (task p4.1-60).
   bool hasAclLevel = false;
+  // **A config.read's `facts`** (task p1.39-107; meshmaster.dk's task p4.74-337), which belongs
+  // with the payloads below and stands here for one reason: the three bytes between
+  // `hasAclLevel` and `aclLevel` were padding, so the claim's table is the size it was. Beside
+  // `hasConfigKeys` there is none - that one ends an odd run of characters and the count after it
+  // is aligned already - and the member cost eight bytes a claim there.
+  //
+  // `false` when the payload says so, and true for everything else: no member, `true`, a word, a
+  // null, a server that has never heard of it. True is the read every claim got before the member
+  // existed - its keys, then `ver` and `board`. False is its keys and nothing after them, and a
+  // result that says neither `firmware` nor `board`.
+  bool configFacts = true;
   int aclLevel = 0;
 
   // The passwords, when the claim carried one for the job's class (Credentials.h), and the new
@@ -151,6 +162,8 @@ struct ClaimedJob {
   // means the default list), an acl.set's `publicKey` and `level`, a config.apply's plan, a
   // cli's `command`, an advert.request's `flood`, a status's `version`, a password.set's
   // `field` and a route.flood's `scope`.
+  // And a config.read's `facts`, which is `configFacts`, above: it stands beside `hasAclLevel`
+  // because that is where a byte was free.
   bool hasConfigKeys = false;
   int configKeyCount = 0;
   char configKeys[kMaxConfigKeys][kMaxConfigKeyLen + 1] = {};
@@ -547,7 +560,7 @@ extern const char kJobLoginNone[];  // no login was made at all: the first packe
 // answers one exchange in seven that login was another packet to be lost, and a login that is not
 // answered says nothing, so it is not made any more and this firmware never writes this word. It
 // stays because the server still reads it from an agent built before the task, and because the
-// waiting fixture `JobResultReportLoginAfterSilence.json` is its bytes.
+// fixture `JobResultReportLoginAfterSilence.json` is its bytes.
 extern const char kJobLoginAfterSilence[];
 
 // The two words `JobReport::failedAt` may carry (the server's `JobFailedAt`). Static strings, so

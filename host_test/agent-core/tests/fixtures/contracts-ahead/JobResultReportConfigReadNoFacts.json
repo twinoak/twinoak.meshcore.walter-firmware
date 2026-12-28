@@ -1,0 +1,1 @@
+{"clientId":"e7cb","outcome":"ok","startedAt":"2026-09-18T10:00:05Z","finishedAt":"2026-09-18T10:00:09Z","pathUsed":["a1","7f"],"hops":2,"rttMs":4210,"transactions":2,"data":{"values":{"name":"Grenaa Chimney #1"},"raw":[]},"log":"login (admin) try 1: ok; 1 key(s), the claim's list, and no ver and no board; cli 'get name' try 1: ok"}

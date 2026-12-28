@@ -55,6 +55,14 @@ inline std::string contract(const std::string& name) {
   return text;
 }
 
+// A fixture that waits in tests/fixtures/contracts-ahead/ for meshmaster.dk's side, read the
+// same way (its README; `test_contract_fixtures` holds each to its task's line).
+inline std::string waitingContract(const std::string& name) {
+  std::string text = readWholeFile(fs::path(AHEAD_FIXTURES_DIR) / (name + ".json"));
+  while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
+  return text;
+}
+
 // A companion fixture's frame: the comment lines are the citation and are not bytes.
 inline std::vector<uint8_t> frame(const std::string& name) {
   std::ifstream in(fs::path(COMPANION_DIR) / (name + ".hex"));
@@ -172,8 +180,8 @@ inline std::vector<std::string> keysOf(const std::string& json) {
 // A run therefore follows its variant's shape **with these appended**, which says both things at
 // once: the variant's own order, and that these come after all of it. That the appended order is
 // the contract's is not a claim of this header's -
-// `WaitingFixtures.ThePathsOfAJobAreTheResultsOwnMembersAfterEverythingElse` and
-// `WaitingFixtures.TheResultsFirmwareLevelIsTheResultWithTheMemberLast` hold the two samples to
+// `ContractFixtures.ThePathsOfAJobAreTheResultsOwnMembersAfterEverythingElse` and
+// `ContractFixtures.TheResultsFirmwareLevelIsTheResultWithTheMemberLast` hold the two samples to
 // `JobResultReport.json` plus exactly these, in this order.
 inline std::string withTheLastMembers(std::string fixtureJson) {
   while (!fixtureJson.empty() && fixtureJson.back() != '}') fixtureJson.pop_back();
