@@ -669,6 +669,11 @@ extern "C" void app_main() {
   // off exactly where the bound is held off (task p24-04). Before the arming, so the arming
   // arms it.
   duty.guard().watchedByChip(&g_chip_watchdog);
+  // The bench's fault on purpose (task p24-05, core/cycle/stall.h): the door into the modem's
+  // library asks it at every call, after it has told the second task which call is out. It
+  // answers at once unless a person armed `stall modem` at the console and this wake runs with no
+  // USB host on the port - and then that call does not return.
+  modem_calls.stallWith(&duty.stall());
   // The bound on a wake, armed: this is the one line task p3-05 adds
   // (tasks/phase-3/reports/04.md). From here a wake that has not reached sleep in five minutes -
   // or in the longer bound a climb or an update may raise it to - is ended by a reset, and the

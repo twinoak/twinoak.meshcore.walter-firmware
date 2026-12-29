@@ -23,6 +23,8 @@ Asked WakeWatch::end(health::Restart who, std::uint8_t detail, Asked how) {
 
 Asked WakeWatch::ask() {
   if (ended_) return Asked::kEnded;
+  // The bench's `stall all` (task p24-05): this task is one of the things that wake is without.
+  if (bound_.stoodDown()) return Asked::kStoodDown;
 
   // What the main task told, **before** the clock is read: a call that begins between the two
   // then began *before* now, and "how long has it been out" cannot come out negative. A second

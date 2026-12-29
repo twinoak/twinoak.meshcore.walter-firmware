@@ -301,6 +301,10 @@ A wake's record is one line, and its `steps` field is one letter per step:
 for want of time in the wake's budget, `r` refused, `x` attempted and failed, `.` not reached.
 A healthy day with coverage is mostly `y` and `-`. [`cycle.md`](cycle.md) has the table.
 
+One command is **not for a unit in service**: `stall` arms a fault on purpose for the next wake
+with no cable in - it exists so that the bench can see what ends a stuck wake
+([`bench.md`](bench.md) §35), and only a person at this port can type it.
+
 Two more worth knowing: **`rak watch`** (the supervisor's incidents and the day's counts) and
 **`cycle dry`**, which prints what a wake *would* do right now, step by step, without doing any of
 it. `cycle now` runs one for real — and it ends in deep sleep, so the port goes quiet. That is the

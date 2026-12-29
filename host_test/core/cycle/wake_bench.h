@@ -592,6 +592,8 @@ struct WakeWalter {
     // ... and the chip's own watchdog, which the guard keeps at the bound and a minute (task
     // p24-04), as in main/.
     duty->guard().watchedByChip(&w.chip_watchdog);
+    // ... and the bench's fault on purpose at the door (task p24-05), as in main/.
+    modem_calls.stallWith(&duty->stall());
     // **Why the wake is worked out here and not in `begin()`.** main.cpp's order is
     // `duty.begin()` (main/main.cpp:492) and then the agent's `backend.begin()` (:614), and
     // since task p10-01 that order *matters*: the backend restores the agent library's state

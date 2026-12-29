@@ -110,6 +110,13 @@ class BoundTold {
   void endedOutside() { ended_outside_.store(1); }
   bool wasEndedOutside() const { return ended_outside_.load() != 0; }
 
+  // **The second asker stood down, on purpose** (task p24-05, core/cycle/stall.h): the bench's
+  // `stall all`, which leaves a wake to the chip's own watchdog and to nothing else. One word,
+  // written by the guard for the stall and by nothing else (rail R27), and never taken back: the
+  // wake it is said in ends in a reset.
+  void standDown() { stood_down_.store(1); }
+  bool stoodDown() const { return stood_down_.load() != 0; }
+
  private:
   static constexpr std::size_t kWords = 6;
   static void pack(const BoundState& s, std::uint32_t words[kWords]) {
@@ -122,6 +129,7 @@ class BoundTold {
   }
   Told<kWords> told_;
   std::atomic<std::uint32_t> ended_outside_{0};
+  std::atomic<std::uint32_t> stood_down_{0};
 };
 
 // What one asking came to.
@@ -130,6 +138,7 @@ enum class Asked : std::uint8_t {
   kModemCall = 1,  // the modem call in hand is past its ceiling: the restart was asked for
   kBound = 2,      // the wake is past its bound: the restart was asked for
   kEnded = 3,      // this object ended the wake at an earlier asking and asks no more
+  kStoodDown = 4,  // the bench's `stall all` stood it down: it asks nothing, of either question
 };
 
 class WakeWatch {

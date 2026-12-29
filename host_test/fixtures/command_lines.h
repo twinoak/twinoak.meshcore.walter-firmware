@@ -101,6 +101,7 @@ const CommandLine kCommandLines[] = {
     {"sleep now", "sleep now"},
     {"sleep", "sleep 600"},
     {"stay", "stay"},
+    {"stall", "stall"},
     {"cycle now", "cycle now"},
     {"cycle dry", "cycle dry"},
     {"journal", "journal"},

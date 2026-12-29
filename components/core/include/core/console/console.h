@@ -460,6 +460,7 @@ class Console final : public ReportSource {
   void printSleepIfNow();
   void sleepFor(std::uint32_t seconds);
   void stay(bool on);
+  void stall(bool word, std::uint8_t which);
   void printSleepResult(const cycle::SleepResult& r);
   void printSleepEntry(std::size_t number, const update::Entry& entry, const cycle::Payload& p);
 

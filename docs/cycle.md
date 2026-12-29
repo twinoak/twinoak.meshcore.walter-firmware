@@ -397,6 +397,15 @@ phrase together do not fit a 100-column terminal, and every line this firmware p
 report's `wakes` section is `wake`, so it carries the line too, which is how a unit on a mast is
 read.
 
+**A wake the bench stalled on purpose says so** (task p24-05): `it was in: step 5 (band), stalled
+on purpose by `stall main``, with the line a person typed and no seconds - a stalled main task
+wrote nothing down after the stall. The same record carries, in two bits of its flags byte, **a
+stall armed for the next wake that runs with no USB host**: the one thing in it that is carried
+from a wake into the next, taken off by the stall itself before it stalls
+(`core/cycle/stall.h`; [`console.md`](console.md), *A fault on purpose: `stall`*). RTC memory had
+twelve bytes left and a slot of its own costs twelve before it holds anything, and the record is
+as lasting as a stall has to be: a reset and a sleep leave it, a power cut takes it.
+
 **And a wake ended inside a modem call says which call**, on a line of its own under this one
 (task p24-02): the record above is written by the main task and so stops at the last thing that
 task did, and a call into the modem's library that never returned is what a second task saw.
@@ -775,6 +784,12 @@ their turn and said nothing.
 | 1 | **the main task**, `WakeGuard::tick()`, as its loop turns | everything it knows at that moment: the bound, a cable, `stay` | at the bound — and it says goodbye first: the journal, a flush, then the restart | `software (the wake did not reach sleep inside its bound)`: a **watchdog** wake |
 | 2 | **a second task**, `WakeWatch::ask()`, once a second | what the main task last told it, and the port, which it asks itself; the modem call in hand | at the bound, in the same second as 1; and at a modem call's ceiling, **whatever holds the bound off** | the same, or `software (a modem call did not return)` and the call: a **watchdog** wake, and a failure of the uplink |
 | 3 | **the chip**, its RTC watchdog. Nothing asks: it was told once and counts | nothing. It knows a number of ticks | at the bound **and a minute**, if nobody has told it otherwise | `the chip's watchdog: nothing of this firmware answered`: a **watchdog** wake with those words, a journal entry of its own, `wakesMidway` one more |
+
+**Each of the three can be made to speak on a board** (task p24-05): the console's `stall modem`
+blocks a modem call for layer 2's ceiling, `stall main` blocks the main task for layer 2's asking
+of the bound, and `stall all` blocks it and stands layer 2 down so that layer 3 is all there is.
+One stall, for one wake with no USB host, armed by a person at a cable and by nothing else
+([`console.md`](console.md), *A fault on purpose: `stall`*; [`bench.md`](bench.md) §35; rail R27).
 
 **It is told, never fed.** The guard arms it where the bound is armed, with what is left of the
 bound and the margin; it is told again when the bound itself changes — `allow()`, `raiseFor()`,

@@ -40,6 +40,9 @@ bool ModemCalls::begin(const char* name) {
   if (asked_ < 0xFFFFFFFFu) ++asked_;
   // Told before the library is entered, because this may be the call that never comes back.
   if (told_ != nullptr) told_->went(callNumber(in_hand_), began_ms_);
+  // And this is where the bench's `stall modem` makes it one (task p24-05): told, and then
+  // nothing. Without a stall armed by a person at the console this returns at once.
+  if (stall_ != nullptr) stall_->aCallBegins();
   return true;
 }
 

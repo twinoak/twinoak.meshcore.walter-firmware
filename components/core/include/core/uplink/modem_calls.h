@@ -95,6 +95,19 @@ struct Unanswered {
   bool line_pulsed = false;   // the line took the pulse (false: the driver refused a step of it)
 };
 
+// **A call that is made not to return, on purpose** (task p24-05, core/cycle/stall.h): the
+// bench's `stall modem`. Asked at every call, after the second task has been told which call is
+// out and before the library is entered; the one implementation there is returns at once unless
+// a person armed it at the console, and then does not return at all. An interface because this
+// directory knows nothing of the duty cycle the stall is kept by.
+class CallStall {
+ public:
+  virtual void aCallBegins() = 0;
+
+ protected:
+  ~CallStall() = default;
+};
+
 // (The words for it are core/cycle/modem_unanswered.h's `describeNow`: nothing under
 // core/uplink/ formats text, which host_test/core/uplink/test_uplink_no_allocation.cpp holds.)
 
@@ -132,6 +145,10 @@ class ModemCalls {
   // first call.
   void tellOutside(CallInHand* told) { told_ = told; }
 
+  // The bench's stall of a call (above). nullptr - the default - is a door with none. Called
+  // once, before the first call.
+  void stallWith(CallStall* stall) { stall_ = stall; }
+
   // What was counted in this boot: calls that reached the library, calls the rule kept from it,
   // and pulses of the line (0 or 1).
   std::uint32_t asked() const { return asked_; }
@@ -146,6 +163,7 @@ class ModemCalls {
   interfaces::Clock& clock_;
   Unanswered unanswered_{};
   CallInHand* told_ = nullptr;
+  CallStall* stall_ = nullptr;
   const char* in_hand_ = nullptr;
   std::uint64_t began_ms_ = 0;
   std::uint32_t asked_ = 0;

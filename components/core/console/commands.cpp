@@ -252,6 +252,11 @@ const CommandDef kCommands[kCommandCount] = {
      "keep the Walter awake without a cable, for the bench, bounded by twelve hours; 'stay off' "
      "ends it. Without it, and without a USB host, a wake that does not reach sleep in five "
      "minutes is ended by a reset"},
+    {"stall [modem|main|all|off]", "stall", Group::kDutyCycle,
+     "the bench's fault on purpose, never for a unit in service: arm one stall for the next wake "
+     "that runs with no USB host - a modem call that does not return, a main task that blocks, or "
+     "that and the second task stood down - to see what ends it. Alone it says what is armed; a "
+     "power cut takes it off"},
 
     // -- the journal ---------------------------------------------------------------------------
     {"journal", "journal", Group::kJournal,

@@ -20,6 +20,7 @@
 #include "core/board/radio_pins.h"
 #include "core/cycle/attention_source.h"
 #include "core/cycle/sleep.h"
+#include "core/cycle/stall.h"
 #include "core/cycle/wake_guard.h"
 #include "core/cycle/wake_progress.h"
 #include "core/cycle/wake_reason.h"
@@ -74,6 +75,11 @@ class DutyCycle {
   WakeGuard& guard() { return guard_; }
   const WakeGuard& guard() const { return guard_; }
   Sleep& sleeper() { return sleep_; }
+  // The bench's fault on purpose (task p24-05, core/cycle/stall.h): one stall, armed at the
+  // console, for the next wake that runs with no USB host. The wake cycle asks it at each step,
+  // the door into the modem's library at each call, and the console's `stall` arms it.
+  Stall& stall() { return stall_; }
+  const Stall& stall() const { return stall_; }
 
   // A POWER_GET over the link, channel 2, into the policy's ring (§5.8). True when a reading was
   // had; false records a miss, which is what makes the band `no-reading`.
@@ -163,6 +169,7 @@ class DutyCycle {
   power::IntervalPolicy battery_;
   WakeGuard guard_;
   Sleep sleep_;
+  Stall stall_;
   // The supervisor as an attention source. A member and not a local, because `begin()` hands a
   // pointer to it to the wake reason and core/ has no heap.
   SupervisorAttentions attentions_;

@@ -198,6 +198,9 @@
 //   sleep now             go to sleep for the interval the battery chose. It does not come back
 //   sleep <seconds>       the same, for a number a person picks (1 to kMaxSleepSeconds)
 //   stay [off]            keep the Walter awake without a cable, for the bench, bounded
+//   stall [modem|main|all|off]
+//                         the bench's fault on purpose (task p24-05): arm one stall for the next
+//                         wake that runs with no USB host; alone, say what is armed
 //
 // and one whole wake (task p3-05; docs/cycle.md). No slot either: a wake is the whole unit's:
 //
@@ -337,6 +340,7 @@ enum class Verb : std::uint8_t {
   kSleepNow,   // sleep for the interval the battery chose
   kSleepFor,   // `sleep <seconds>`: a person's number
   kStay,       // `stay` / `stay off`: awake on purpose, for the bench
+  kStall,      // `stall` / `stall modem|main|all|off`: a fault on purpose, for the bench
   // One whole wake (task p3-05).
   kCycleNow,   // run a pass now: the ten steps, then sleep
   kCycleDry,   // what a pass would do, doing none of it
@@ -382,7 +386,10 @@ struct Command {
   // it is; parser.cpp holds it to core/image/store.h's own names.
   std::uint8_t which = 0;
   bool radio_down = false;                // kSelfSwitch: the radio is known to be down
-  bool on = false;                        // kStay: `stay` is true, `stay off` false
+  // kStay: `stay` is true, `stay off` false. kStall: a word was given, and `which` is it - 0
+  // `off`, 1 `modem`, 2 `main`, 3 `all`, core::cycle::StallKind as a number (console.cpp holds
+  // the four to that type's own); false is `stall` alone, which only reads.
+  bool on = false;
   // kHttpGet, kFetch: the URL, verbatim (the line's bound is the URL's bound here: a GitHub
   // redirect's signed URL is for the client to follow, not for a person to type). Empty for a
   // `fetch` with no base URL, which means the `fetch.url` setting (task p3-03).
