@@ -3238,6 +3238,32 @@ the rest can be done with what is on the console today.
       One such line in a month is a modem that hiccuped. The same call at most wakes, or `the
       second in a row` at all, is a modem, a SIM or a supply to bring back.
 
+## 33. A unit that is switched on checks in at once
+
+From task p24-03. A power-on owes no wait, and until the server has answered once the sleep is a
+minute, three times at the most. **Tested on the host only, over a simulated server; no board has
+run it.** With no cable in: a boot that finds a USB host is a person's and runs no wake cycle.
+
+- [ ] ★ **Off and on at the desk.** A unit in service, its token set, switched off for a minute and
+      on again. Expected: **heard on meshmaster.dk within two minutes of the switch**. Write the
+      seconds down; nearly all of them are the attach and the first connection.
+
+- [ ] **The same, owing a wait.** Read `agent state` at the cable until it shows a hold (a failed
+      `observations` post leaves one at most wakes), then pull the cable and switch off and on.
+      Expected: heard as above, and in that wake's console output or the report's `journal` no
+      `nothing sent: a wait still owed`.
+
+- [ ] **The module's reset button**, no cable in. Expected: the same again, and `wake` and
+      `reboots` read afterwards begin at that press.
+
+- [ ] **With nobody to answer.** The antenna off, or the SIM's service stopped, and the unit
+      switched on. Expected on a meter: four wakes a minute apart, then the interval of the band;
+      `journal` afterwards has one `duty cycle, switched on, not heard by the server yet: a minute,
+      2 more`. Write down what the four wakes cost: each is an attach that failed.
+
+- [ ] **A `reboot` keeps its wait.** Typed at a unit that owes one, and the cable pulled. Expected:
+      `wake` in the boot after says `nothing sent: a wait still owed` where the wait had not run out.
+
 ## What to bring back
 
 Every named constant this firmware carries that **no measurement has settled** - the ones the

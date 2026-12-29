@@ -144,6 +144,10 @@ enum class Wrote : std::uint8_t {
   kRefused = 2,       // the sleep was refused
   kLineDisarmed = 3,  // the radio's line is not a wake source until the next timer wake
   kLineArmed = 4,     // ...and a timer wake has armed it again
+  // The first of the minutes a unit that was switched on sleeps until the server has answered it
+  // (task p24-03, core/cycle/wake_reason.h). An entry of its own, as the disarm's is, and once:
+  // the ones after it are in the wake's own record.
+  kSwitchedOn = 5,
 };
 const char* describe(Wrote what);
 
@@ -221,6 +225,12 @@ class Sleep {
   SleepResult goEvery(std::uint32_t interval_s, const power::Decision& decision,
                       bool arm_radio_line);
 
+  // One of the sleeps of a unit that was switched on and has not been answered (task p24-03):
+  // from the wake's end, nobody's hand, and it is counted down here - where the sleep is really
+  // begun, so that one that was refused is not spent.
+  SleepResult goSwitchedOn(std::uint32_t seconds, const power::Decision& decision,
+                           bool arm_radio_line);
+
   // Whether a sleep this decision chose is counted from the wake's start. Two are not, and are
   // the whole interval from the wake's end: a **fault's doubled** interval, which is time given to
   // something that keeps going wrong, and the **five minutes of a unit being built**, which are
@@ -240,7 +250,7 @@ class Sleep {
  private:
   // `beat` : `seconds` is an interval from this wake's start, and not a sleep from now.
   SleepResult sleepFor(std::uint32_t seconds, const power::Decision& decision,
-                       bool arm_radio_line, bool by_hand, bool beat);
+                       bool arm_radio_line, bool by_hand, bool beat, bool switched_on = false);
   void journal(Wrote what, const SleepResult& r, const power::Decision& d, bool by_hand);
   // A modem call of this boot that was not answered, into the journal, once (task p24-01,
   // core/cycle/modem_unanswered.h).

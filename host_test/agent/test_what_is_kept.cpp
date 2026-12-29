@@ -243,6 +243,7 @@ TEST_CASE("what did not answer is kept with how far the uplink had got, and noth
 
 TEST_CASE("a wake on the radio's line inside a wait says so, and how many seconds") {
   AgentBench bench(nullptr, false);
+  bench.alreadyHeard();  // in service, and not just switched on (task p24-03)
   bench.modemWorks();
   // A failed call leaves a wait owed, and the wake after it is one the radio's line asked for.
   // That is the wake of 13 November 2026, and until task p13-02 its line in `wake` was `---` and
@@ -308,6 +309,7 @@ TEST_CASE("a wake the uplink's backoff skipped says that, where it used to say n
 
 TEST_CASE("the reason crosses a sleep: a boot later the list still says why") {
   AgentBench bench(nullptr, false);
+  bench.alreadyHeard();  // in service, and not just switched on (task p24-03)
   bench.modemWorks();
   bench.server().away(true);
   (void)bench.oneWake();

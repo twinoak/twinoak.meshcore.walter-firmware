@@ -150,6 +150,17 @@ SleepResult DutyCycle::sleepEvery(std::uint32_t interval_s) {
   return sleep_.goEvery(interval_s, decision_, lineWillArm());
 }
 
+bool DutyCycle::switchedOnSleepDue() const {
+  if (!decided_ || reason_.switchedOnSleepsLeft() == 0) return false;
+  if (!decision_.may.modem || decision_.band == power::Band::kSaving) return false;
+  return settings_ != nullptr && settings_->isSet(settings::Key::kServerToken);
+}
+
+SleepResult DutyCycle::sleepSwitchedOn(std::uint32_t seconds) {
+  if (!decided_) (void)decide();
+  return sleep_.goSwitchedOn(seconds, decision_, lineWillArm());
+}
+
 std::uint32_t DutyCycle::sleepIfNow() const {
   return Sleep::keepsBeat(decision_) ? sleep_.dueIn(decision_.interval_seconds)
                                      : decision_.interval_seconds;

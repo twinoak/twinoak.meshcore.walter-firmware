@@ -193,7 +193,7 @@ struct AgentBackendCounters {
 
 class AgentBackend final : public interfaces::Backend, public core::console::AgentLoopProbe {
  public:
-  // Why a wake laid the saved wait aside instead of putting it back (tasks p14-05 and p14-06).
+  // Why a wake laid the saved wait aside instead of putting it back (tasks p14-05, p14-06, p24-03).
   // Each of them has one thing to say that an older image's failed call must not answer for.
   enum class LaidAside : std::uint8_t {
     kNone = 0,        // the wait was put back, less the time away: every ordinary wake
@@ -206,6 +206,10 @@ class AgentBackend final : public interfaces::Backend, public core::console::Age
     // a wait a failed call left behind is not an answer to them. The bound on how often is the
     // radio's and not this board's: §8 allows one new attention per reason an hour.
     kPersonAsked = 3,
+    // **A person switched it on** (task p24-03), which is a person asking. The boot is a power-on
+    // (`core::cycle::Wake::kPowerOn`; the module's reset button reads as one), nothing can measure
+    // how long the board was away, and the wait would be owed whole however many days that was.
+    kSwitchedOn = 4,
   };
 
   // Everything the loop runs over. `kept` and `state_store` may be null: a build with neither
@@ -295,7 +299,8 @@ class AgentBackend final : public interfaces::Backend, public core::console::Age
   // of this object move the heap the kept scratch is carved out of (tools/heap_at_start.py) -
   // and the two cases are not the same arithmetic:
   //
-  //   a trial, a result owed   the wait is dropped **before** it is handed to the library, so
+  //   a trial, a result owed,  the wait is dropped **before** it is handed to the library, so
+  //   a power-on
   //                            what was laid aside is the whole of what the store held;
   //   a person asked           the wait was handed over and the time away taken off it first, so
   //                            what was laid aside is what this boot still owed - the remainder,
@@ -304,7 +309,8 @@ class AgentBackend final : public interfaces::Backend, public core::console::Age
     switch (laid_aside_) {
       case LaidAside::kNone: return 0;
       case LaidAside::kOnTrial:
-      case LaidAside::kResultOwed: return owed_before_ms_;
+      case LaidAside::kResultOwed:
+      case LaidAside::kSwitchedOn: return owed_before_ms_;
       case LaidAside::kPersonAsked:
         return owed_before_ms_ > away_ms_ ? owed_before_ms_ - away_ms_ : 0;
     }
@@ -316,6 +322,7 @@ class AgentBackend final : public interfaces::Backend, public core::console::Age
       case LaidAside::kOnTrial: return "this image is on trial";
       case LaidAside::kResultOwed: return "a rollback's result is owed";
       case LaidAside::kPersonAsked: return "a person asked for this Walter";
+      case LaidAside::kSwitchedOn: return "this Walter was switched on";
     }
     return "";
   }
@@ -338,6 +345,9 @@ class AgentBackend final : public interfaces::Backend, public core::console::Age
   // §8's reason 4, wherever it was read: the wait still owed is laid aside and nothing else of
   // the library's state moves (task p14-06).
   void layAsideForPerson();
+  // The library's own backoff after a call of this wake that failed, where the unit was switched
+  // on and tries again in a minute (task p24-03). Never a wait the server named.
+  void layAsideBackoff();
   // What the library counted in this wake, added to the kept totals and written down (task
   // p14-02): called where the loop's own state is saved, which is the end of every wake this
   // object runs. The addition is the difference against what has already been taken in this boot,

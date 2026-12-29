@@ -184,7 +184,9 @@ it. The four `error:` lines are what a wrong value gets, and nothing is stored b
    a reset, and the boot after it is a unit on a mast — it runs the wake cycle, attaches, and
    heartbeats. **A unit whose token was typed and whose cable was pulled is *last seen* on
    meshmaster.dk within ten minutes**, with nothing else typed
-   ([`cycle.md`](cycle.md), [`field.md`](field.md)).
+   ([`cycle.md`](cycle.md), [`field.md`](field.md)). **To be heard sooner, switch it off and on
+   again with no cable in**: a unit that is switched on calls the server in its first wake, about a
+   minute, and tries again a minute later, three times at the most, if that did not get through.
 
 ## The agent's first call
 
