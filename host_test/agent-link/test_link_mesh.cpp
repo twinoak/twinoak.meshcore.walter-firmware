@@ -486,20 +486,22 @@ TEST_F(LinkMeshTest, TheSendCarriesACeilingAndTheWaltersOwnTimerDecides) {
       run(fake::Job(105, "status").atClass("acl").leasedUntil(kLease).withAclLevel(mm::kPermReadOnly));
 
   EXPECT_EQ(outcomeOf(body), "unreachable") << body;
-  EXPECT_EQ(mesh.logins(), 2) << "the login sequence's two tries";
+  // Three, where it was two up to the library's v0.7.19: since v0.7.20 (upstream's task
+  // p1.38-105) a login is tried `mm::kMaxTries` times in every job.
+  EXPECT_EQ(mesh.logins(), 3) << "the login sequence's three tries";
   // Every send carried the ceiling, and the wait was the runner's: the claim's two-hop path at
-  // perHopMs, 12 s (the longer of that and loginMs), plus the margin - twice.
+  // perHopMs, 12 s (the longer of that and loginMs), plus the margin - three times.
   for (const sim::SimRak::Sent& one : rak().sent) EXPECT_EQ(one.timeout_ms, agent::kSendTimeoutCeilingMs);
   const uint64_t waited = platform.millis() - before;
-  EXPECT_GE(waited, 2u * (12000u + agent::kReplyMarginMs));
-  EXPECT_LT(waited, 2u * (12000u + agent::kReplyMarginMs) + 2000u);
+  EXPECT_GE(waited, 3u * (12000u + agent::kReplyMarginMs));
+  EXPECT_LT(waited, 3u * (12000u + agent::kReplyMarginMs) + 2000u);
   // Each silence: the event did not come, REPLY_GET said pending, JOB_BEGIN ended the wait - so
   // the RAK was never busy for the next send.
-  EXPECT_EQ(link().linkCounters().reply_gets, 2u);
-  EXPECT_EQ(link().linkCounters().cancelled, 2u);
-  EXPECT_EQ(world().requestsOf(link::type::kJobBegin), 3u);
+  EXPECT_EQ(link().linkCounters().reply_gets, 3u);
+  EXPECT_EQ(link().linkCounters().cancelled, 3u);
+  EXPECT_EQ(world().requestsOf(link::type::kJobBegin), 4u);
   EXPECT_EQ(rak().refused_busy, 0u);
-  EXPECT_EQ(rak().client_tx(), 2u);
+  EXPECT_EQ(rak().client_tx(), 3u);
 }
 
 TEST_F(LinkMeshTest, AReplyThatArrivesAfterThisEndGaveUpIsDroppedAndCounted) {
@@ -994,9 +996,10 @@ TEST_F(LinkMeshTest, With12AnErrRangeReachesTheRunnerAsSilence) {
   EXPECT_EQ(outcomeOf(read), "ok") << read;
   EXPECT_NE(logOf(read).find("no ACL in this snapshot"), std::string::npos)
       << "an ERR_RANGE is the silence the library's own rule is written for: " << read;
-  // `readAccessList` asks with `retry`, so the silence is heard twice - the figure
+  // `readAccessList` asks with `retry`, so the silence is heard at every try: three times since
+  // the library's v0.7.20 (`mm::kMaxTries`), twice before it - the figure
   // tasks/phase-9/FOLLOWUPS.md's [05] item holds.
-  EXPECT_EQ(link().linkCounters().local_silent, 2u);
+  EXPECT_EQ(link().linkCounters().local_silent, 3u);
   EXPECT_EQ(rak().client_tx(), 0u);
   EXPECT_EQ(link().linkCounters().local_unserved, 0u) << "a request was made; it answered nothing";
 }
