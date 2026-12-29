@@ -38,7 +38,7 @@ say *Not merged*; they were true when written.
 - [ ] **[bench] The same week of check-ins as above.** The report's own caution: a boot's
   time before the clock starts and the timer's error still add to every interval, about
   half a second an hour, so the minute of the hour creeps by a minute and a half a week.
-- [ ] **[next, meshmaster.dk] The five minutes of a unit being built are answered an
+- [x] **[next, meshmaster.dk] The five minutes of a unit being built are answered an
   hour.** Found by this session in both repositories' code, not seen on a unit: a proposal
   of 300 s is answered 3 600 under the server's default setting, and the unit then sleeps
   the hour. Phase 21's tests did not show it, their server accepting what is proposed.

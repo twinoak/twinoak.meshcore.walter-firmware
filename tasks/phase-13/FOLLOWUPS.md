@@ -66,7 +66,7 @@ Items for a later task of this phase are tagged with it. Only the reviewer ticks
   `core::update::FetchResult` carries both and the entry keeps neither: an entry is nine bytes and
   the eight have to fit one 160-character value of the settings store. If the list is ever wanted
   wider, the place to put the extra bytes is a second key, not a longer entry.
-- [ ] **[next pile] The notes' pull request says no check runs. One does.** The body the release
+- [x] **[next pile] The notes' pull request says no check runs. One does.** The body the release
   writes (`.github/workflows/release.yml` ~L439) and `docs/release.md` (~L88) say GitHub starts no
   workflow from an event raised with the job's own token. For v0.1.5's pull request (#60) GitHub
   started a `ci` run and held it for a maintainer's approval (*action required*); unapproved, such
