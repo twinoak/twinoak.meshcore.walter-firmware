@@ -231,6 +231,15 @@ std::size_t describeWhere(const WakeWhere& where, char* out, std::size_t cap) {
   const char* waiting = where.on_link    ? ", on the link"
                         : where.on_modem ? ", on the modem"
                                          : "";
+  // **A wake the bench stalled on purpose says so, by the line a person typed** (task p24-05),
+  // and says no seconds: a stalled main task wrote nothing down after the stall, so the record's
+  // two counts are the same second and *0 s in it* would be a figure nobody measured.
+  if (where.doing == Doing::kStall) {
+    const int stalled = std::snprintf(out, cap, "%s, stalled on purpose by `%.*s`", step,
+                                      static_cast<int>(kProgressWhatBytes), where.what);
+    if (stalled <= 0) return 0;
+    return static_cast<std::size_t>(stalled) < cap ? static_cast<std::size_t>(stalled) : cap - 1;
+  }
   const int n = std::snprintf(out, cap, "%s%s%s, %lu s in it", step, doing, waiting,
                               static_cast<unsigned long>(where.forS()));
   if (n <= 0) return 0;
@@ -428,6 +437,10 @@ bool WakeCycle::begin(Step step) {
   // is the one it had reached. The step's number and not its index, so that a record of all
   // zeroes cannot read as step 1.
   duty_.progress().atStep(static_cast<std::uint8_t>(static_cast<std::uint8_t>(step) + 1));
+  // And where the bench's `stall main` and `stall all` block this task, at the fifth (task
+  // p24-05, core/cycle/stall.h). Nothing, unless a person armed one at the console and this wake
+  // runs with no USB host on the port.
+  duty_.stall().atStep(static_cast<std::uint8_t>(static_cast<std::uint8_t>(step) + 1));
   // The preconditions, from the table: every step it needs must have succeeded.
   for (std::size_t i = 0; i < kStepCount; ++i) {
     const Step other = static_cast<Step>(i);

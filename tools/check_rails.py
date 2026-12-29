@@ -1563,6 +1563,108 @@ def rail_one_door_to_the_modem(r):
     return r
 
 
+# ---- R27: a stall is armed at the console and by nothing else (task p24-05) --------------------
+
+# `stall modem`, `stall main` and `stall all` are faults on purpose in the firmware that ships: a
+# modem call that does not return, a main task that blocks, and the second task stood down so that
+# only the chip's watchdog is left. They exist so that the three layers of phase 24 can be seen to
+# work on a board, and they are safe to ship only while **nothing but a person at a cable reaches
+# them** - no job type, no answer of the server's, no setting, no line over the radio's link. That
+# sentence has two halves and this rail holds both: each of the stall's own doors is written in
+# the files named here and in no other, and the console that arms one is fed by the USB port in
+# main/ and by nothing else.
+STALL_SOURCE = "components/core/cycle/stall.cpp"
+STALL_HEADER = "components/core/include/core/cycle/stall.h"
+CONSOLE_SOURCE = "components/core/console/console.cpp"
+CONSOLE_HEADER = "components/core/include/core/console/console.h"
+# A word of the stall's, and the only files whose code may hold it.
+STALL_DOORS = (
+    (r"\barmAtTheConsole\s*\(", (STALL_HEADER, STALL_SOURCE, CONSOLE_SOURCE)),
+    (r"\barmStall\s*\(", ("components/core/include/core/cycle/wake_progress.h",
+                          "components/core/cycle/wake_progress.cpp", STALL_SOURCE)),
+    (r"\bstandTheSecondAskerDown\s*\(", ("components/core/include/core/cycle/wake_guard.h",
+                                         STALL_SOURCE)),
+    (r"\bstandDown\s*\(", ("components/core/include/core/cycle/wake_watch.h",
+                           "components/core/include/core/cycle/wake_guard.h")),
+    (r"\bstallWith\s*\(", ("components/core/include/core/uplink/modem_calls.h", "main/main.cpp")),
+    (r"\bVerb::kStall\b", ("components/core/console/parser.cpp", CONSOLE_SOURCE)),
+)
+# Everything of this firmware that hears from somewhere else - the server, the mesh, the radio's
+# link, the settings - and the machines they drive. None of it may name the stall at all.
+STALL_NOT_HERE = ("components/agent", "components/core/link", "components/core/net",
+                  "components/core/settings", "components/core/update", "components/core/supervisor",
+                  "components/core/image", "components/core/provision", "components/core/health",
+                  "components/modem", "components/platform")
+STALL_WORD = re.compile(r"\bStall(Kind)?\b|\bstall\s*\(\)|\barmStall\b|\barmAtTheConsole\b|\bkStall\b")
+# A line handed to a console: `runLine(` and a `feed(` on something called a console.
+CONSOLE_FED = re.compile(r"\brunLine\s*\(|\bconsole\w*\s*(\.|->)\s*feed\s*\(")
+
+
+def rail_a_stall_is_armed_at_the_console(r):
+    """Task p24-05: the bench's stalls are armed by the console's `stall` command and by nothing
+    else, and the console is fed by the USB port and by nothing else."""
+    ours = sources("components", "main")
+    code = dict((path, without_comments(read(path))) for path in ours)
+
+    # 1. Each door of the stall, in its own files only - and really there.
+    elsewhere = []
+    for pattern, allowed in STALL_DOORS:
+        rx = re.compile(pattern)
+        seen = set()
+        for path in ours:
+            for hit in rx.finditer(code[path]):
+                seen.add(path)
+                if path not in allowed:
+                    line = code[path].count("\n", 0, hit.start()) + 1
+                    elsewhere.append("%s:%d: %s" % (path, line, hit.group(0).strip()))
+        for path in allowed:
+            if path not in seen:
+                r.broken("%s no longer holds %s: the rail is looking at nothing" % (path, pattern))
+    r.problems(elsewhere, "a door of the stall is written outside the files it belongs to:")
+
+    # 2. One call arms, and it is the console's.
+    arms = len(re.findall(r"\barmAtTheConsole\s*\(", code[CONSOLE_SOURCE]))
+    if arms != 1:
+        r.broken("%s calls armAtTheConsole( %d times; the `stall` command is the one caller"
+                 % (CONSOLE_SOURCE, arms))
+
+    # 3. Nothing that hears from outside names the stall.
+    named = []
+    for path in ours:
+        if not any(path.startswith(d + "/") for d in STALL_NOT_HERE):
+            continue
+        for hit in STALL_WORD.finditer(code[path]):
+            line = code[path].count("\n", 0, hit.start()) + 1
+            named.append("%s:%d: %s" % (path, line, hit.group(0)))
+    r.problems(named, "the stall is named where a job, the server, the link or a setting is heard:")
+
+    # 4. The console is handed a line by the USB loop in main/ and by nothing else.
+    fed = []
+    usb = 0
+    for path in ours:
+        if path in (CONSOLE_SOURCE, CONSOLE_HEADER):
+            continue
+        for hit in CONSOLE_FED.finditer(code[path]):
+            line = code[path].count("\n", 0, hit.start()) + 1
+            if path == "main/main.cpp" and "feed" in hit.group(0):
+                usb += 1
+                continue
+            fed.append("%s:%d: %s" % (path, line, hit.group(0)))
+    r.problems(fed, "something other than the USB port hands the console a line:")
+    if usb != 1:
+        r.broken("main/main.cpp feeds the console from %d places; the USB loop is the one" % usb)
+    r.problems(must_contain("main/main.cpp", "g_usb.readByte(100)", "console.feed(static_cast<char>(c))"),
+               "main/ no longer feeds the console from the USB port:")
+
+    r.problems(must_exist("host_test/core/cycle/test_stall.cpp"), "the tests of task p24-05 are gone:")
+    r.looked_at("%d doors of the stall, each in its own files; one armAtTheConsole( in the console; "
+                "no word of it under %d directories that hear from outside; the console fed from "
+                "main/'s USB loop alone" % (len(STALL_DOORS), len(STALL_NOT_HERE)))
+    r.says("a stall is armed by a person at the console and by nothing else "
+           "(host_test/core/cycle/test_stall.cpp)")
+    return r
+
+
 RAILS = [
     ("R1", "nRESET is never output-high", rail_reset_never_high),
     ("R2", "radio-facing pins are inputs before KILL; two resets a second apart", rail_kill_and_spacing),
@@ -1592,6 +1694,7 @@ RAILS = [
      rail_only_the_room_is_external),
     ("R25", "nothing reaches the server between a step's command and its end", rail_quiet_in_a_step),
     ("R26", "no call into the modem library outside the one door", rail_one_door_to_the_modem),
+    ("R27", "a stall is armed at the console and by nothing else", rail_a_stall_is_armed_at_the_console),
 ]
 
 
@@ -1879,7 +1982,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="the rails, in one place")
     parser.add_argument("--list", action="store_true", help="the table, nothing run")
     parser.add_argument("--verbose", "-v", action="store_true", help="what each rail looked at")
-    parser.add_argument("--only", metavar="ID", help="one entry (R1 ... R26, R3b, A, B)")
+    parser.add_argument("--only", metavar="ID", help="one entry (R1 ... R27, R3b, A, B)")
     args = parser.parse_args(argv)
 
     entries = RAILS + EXTRA

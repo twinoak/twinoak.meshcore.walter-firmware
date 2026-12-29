@@ -98,6 +98,7 @@ bool isRadioVerb(Verb verb) {
     case Verb::kSleepNow:
     case Verb::kSleepFor:
     case Verb::kStay:
+    case Verb::kStall:
     // One whole wake (task p3-05): the whole unit's, not a radio's.
     case Verb::kCycleNow:
     case Verb::kCycleDry:
@@ -647,6 +648,7 @@ void Console::runLine(const char* line) {
     case Verb::kSleepNow: sleepNow(); return;
     case Verb::kSleepFor: sleepFor(p.command.seconds); return;
     case Verb::kStay: stay(p.command.on); return;
+    case Verb::kStall: stall(p.command.on, p.command.which); return;
     case Verb::kCycleNow: cycleNow(); return;
     case Verb::kCycleDry: cycleDry(); return;
   }
@@ -4929,6 +4931,51 @@ void Console::stay(bool on) {
     print("stay off: the bound on a wake applies again (a wake that does not reach sleep in "
           "five minutes is ended by a reset)\n");
   }
+}
+
+// `stall` / `stall modem|main|all|off` (task p24-05, core/cycle/stall.h): the bench's fault on
+// purpose. **This is the one caller of `armAtTheConsole()`** (rail R27), and this console is fed
+// by the USB port alone: no job, no answer of the server's, no setting and no line over the
+// radio's link reaches it.
+void Console::stall(bool word, std::uint8_t which) {
+  static_assert(static_cast<std::uint8_t>(cycle::StallKind::kNone) == 0 &&
+                    static_cast<std::uint8_t>(cycle::StallKind::kModem) == 1 &&
+                    static_cast<std::uint8_t>(cycle::StallKind::kMain) == 2 &&
+                    static_cast<std::uint8_t>(cycle::StallKind::kAll) == 3,
+                "the parser's four words are core::cycle::StallKind, in its order");
+  if (!dutyOk()) return;
+  cycle::Stall& s = duty_->stall();
+  if (!word) {
+    const cycle::StallKind armed = s.armed();
+    if (armed == cycle::StallKind::kNone) {
+      print("stall: none armed ('stall modem', 'stall main', 'stall all' arm one; the bench only)\n");
+      return;
+    }
+    printf("stall: `%s` is armed, for the next wake that runs with no USB host on the port\n",
+           cycle::name(armed));
+    printf("  that wake: %s\n", cycle::does(armed));
+    printf("  ended by: %s\n", cycle::endedBy(armed));
+    print("  'stall off' takes it off, and so does a power cut\n");
+    return;
+  }
+  const cycle::StallKind kind =
+      which <= static_cast<std::uint8_t>(cycle::StallKind::kAll)
+          ? static_cast<cycle::StallKind>(which)
+          : cycle::StallKind::kNone;
+  if (!s.armAtTheConsole(kind)) {
+    print("error: stall: the retained record would not take it; nothing is armed\n");
+    return;
+  }
+  if (kind == cycle::StallKind::kNone) {
+    print("stall off: none armed; the next wake is an ordinary one\n");
+    return;
+  }
+  printf("stall %s: armed, for one wake: the next that runs with no USB host on the port\n",
+         cycle::name(kind));
+  printf("  that wake: %s\n", cycle::does(kind));
+  printf("  ended by: %s\n", cycle::endedBy(kind));
+  print("  this is a fault on purpose, for a unit at a desk: never for a unit in service\n");
+  print("  now 'sleep 60' and the cable out; 'stall off' takes it off, and so does a power cut\n");
 }
 
 // -- dump and journal (task p3-03) ----------------------------------------------------------------

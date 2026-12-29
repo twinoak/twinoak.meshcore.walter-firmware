@@ -32,6 +32,7 @@ const char* describe(Doing doing) {
     case Doing::kStep: return "the step, and nothing finer";
     case Doing::kCall: return "a call to the server was out";
     case Doing::kJob: return "a claimed job was being run";
+    case Doing::kStall: return "the bench stalled it on purpose";
     case Doing::kCount: break;
   }
   return "nothing was written down";
@@ -47,6 +48,7 @@ void WakeProgress::unpack(const std::uint8_t* bytes, WakeWhere* out) {
   out->in_job = (flags & kProgressInJob) != 0;
   out->on_modem = (flags & kProgressOnModem) != 0;
   out->on_link = (flags & kProgressOnLink) != 0;
+  out->stall = static_cast<std::uint8_t>((flags & kProgressStallMask) >> kProgressStallShift);
   out->step = bytes[kStepAt];
   out->doing = bytes[kDoingAt] < static_cast<std::uint8_t>(Doing::kCount)
                    ? static_cast<Doing>(bytes[kDoingAt])
@@ -65,6 +67,8 @@ void WakeProgress::pack(const WakeWhere& where, std::uint8_t* bytes) {
   if (where.in_job) flags = static_cast<std::uint8_t>(flags | kProgressInJob);
   if (where.on_modem) flags = static_cast<std::uint8_t>(flags | kProgressOnModem);
   if (where.on_link) flags = static_cast<std::uint8_t>(flags | kProgressOnLink);
+  flags = static_cast<std::uint8_t>(
+      flags | (static_cast<std::uint8_t>(where.stall << kProgressStallShift) & kProgressStallMask));
   bytes[kFlagsAt] = flags;
   bytes[kStepAt] = where.step;
   bytes[kDoingAt] = static_cast<std::uint8_t>(where.doing);
@@ -130,7 +134,16 @@ void WakeProgress::begin() {
   // read out of it.
   began_ms_ = static_cast<std::uint32_t>(clock_.nowMs() & 0xFFFFFFFFu);
   begun_ = true;
-  write(WakeWhere{});
+  // ... but for one thing: a stall the bench armed is for *the next wake with no USB host*, which
+  // may be this one or a later one, so it is carried over (task p24-05). A record that was not
+  // read back - a power cut - has none.
+  WakeWhere own{};
+  if (before_said_) {
+    WakeWhere was{};
+    unpack(before_, &was);
+    own.stall = was.stall;
+  }
+  write(own);
 }
 
 WakeWhere WakeProgress::before() const {
@@ -287,6 +300,37 @@ void WakeProgress::stillAwake() {
   WakeWhere where{};
   if (!begun_ || !read(&where)) return;
   if (second() == where.seen_s) return;  // the second has not moved: nothing is written
+  write(where);
+}
+
+// -- a stall the bench armed (task p24-05) -------------------------------------------------------
+
+std::uint8_t WakeProgress::stallArmed() const {
+  WakeWhere where{};
+  if (!begun_ || !read(&where)) return 0;
+  return where.stall;
+}
+
+bool WakeProgress::armStall(std::uint8_t kind) {
+  WakeWhere where{};
+  if (!begun_ || !read(&where)) return false;
+  if (kind > (kProgressStallMask >> kProgressStallShift)) return false;
+  if (where.stall != kind) {
+    where.stall = kind;
+    write(where);
+  }
+  return stallArmed() == kind;
+}
+
+void WakeProgress::stalledBy(const char* line) {
+  WakeWhere where{};
+  if (!begun_ || !read(&where)) return;
+  where.stall = 0;
+  where.doing = Doing::kStall;
+  where.on_modem = false;
+  where.on_link = false;
+  (void)nameIs(line, &where);
+  where.since_s = second();
   write(where);
 }
 

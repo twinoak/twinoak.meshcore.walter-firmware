@@ -83,6 +83,7 @@ Two marks:
 | [18](#18-a-day-as-an-exit-node) ★ | A day as an exit node | §§16–17, a token, a release on the server |
 | [19](#19-a-night-that-is-not-silent) ★ | A night that is not silent | §18, the unit on the battery with the cable out |
 | [25](#25-what-a-wake-was-doing-when-it-was-ended) | What a wake was doing when it was ended | §18, the cable pulled in the middle of a wake |
+| [35](#35-the-bench-stalls-a-wake-on-purpose) ★ | The bench stalls a wake on purpose | §18, the unit at the desk with the cable out; **before any mast** |
 | [—](#what-to-bring-back) | **What to bring back** | the numbers, in one table |
 
 The numbers above are this walk's, in walking order; the task files' own section numbers are not
@@ -3191,8 +3192,9 @@ the bound, and a modem call that has not returned at its ceiling - and restarts 
 with no help from the main task. **All of it was tested on the host, against a simulated clock
 and a library that can be told never to return; the task itself was started in an emulator and
 nowhere else.** No board has run it. A healthy modem never gives the fault for the asking, so the
-two steps marked *stall* wait for the bench build's `stall modem` and `stall main` (task p24-05);
-the rest can be done with what is on the console today.
+steps marked *stall* are walked with `stall modem` and `stall main` (task p24-05), and **§35 has
+how a stall is armed and the lines each must leave**; the rest can be done with what is on the
+console.
 
 - [ ] ★ **The boot line.** The second line of a boot now ends `; the second task's 3072-byte stack
       is static, <n> of it never used ('heap')`. Write the number down, then type `heap` after the
@@ -3208,25 +3210,26 @@ the rest can be done with what is on the console today.
       asks at the same second and must not get there first in a way a person can see: no `ended
       from outside its own task` line, because no modem call was out.
 
-- [ ] ★ *stall* **A modem call that never returns.** `lte up`, then `stall modem` (task p24-05)
-      and any command that calls the modem (`lte`). Expected: **45 seconds later the board
-      restarts by itself**, with a cable in and with `stay` typed. After the boot: the `cycle:`
-      line names the call, `journal` has *the wake before wake N was ended in a modem call:* with
-      `` `<call>` did not return in 45 s `` and *counted as a failure of the uplink* under it,
-      `reboots` says *a modem call did not return* and the call, and `lte` counts one
-      `modem-silent` failure more. Time it with a watch: 45 s for any call of one command, 105 s
-      for the first `lte up` of a boot (`begin`).
+- [ ] ★ *stall* **A modem call that never returns.** §35's `stall modem`: armed at the cable,
+      `sleep 60`, the cable out. Expected: **105 seconds after the wake's first modem call the
+      board restarts by itself** (`begin`, three commands; a call of one command would be 45 s).
+      After the boot: `journal` has *the wake before wake N was ended in a modem call:* with
+      `` `begin` did not return in 105 s `` and *counted as a failure of the uplink* under it,
+      `reboots` says *a modem call did not return* and the call, and `wake` has the same words
+      under that wake's entry. A stall does nothing while a cable is in, so the case *with a
+      cable in and with `stay` typed* is not one the bench can make: it is held by the host
+      tests alone.
 
-- [ ] *stall* **Twice in a row.** The same again in the boot that follows. Expected in the
-      **third** boot: step 6 of the wake is skipped with *two wakes in a row ended in a modem
-      call*, the modem's supply current never rises above the sleeping figure in that wake, the
-      journal's second line reads *the second in a row, so the modem is not started in this boot*
-      - and the boot after it starts the modem as usual.
+- [ ] *stall* **Twice in a row.** Not with a stall: one is taken off before it stalls and the
+      boot after is by design an ordinary one. Two such ends in a row are a modem that really
+      hangs twice, and what the third boot does then - step 6 skipped with *two wakes in a row
+      ended in a modem call*, the journal's *the second in a row, so the modem is not started in
+      this boot* - is held by `host_test/core/cycle/test_a_wake_ended_from_outside.cpp` and is
+      what to look for in a journal brought back from a mast.
 
-- [ ] *stall* **A main task that stops anywhere else.** `stall main` with no cable in the port
-      (type it, then pull the cable). Expected: the minute's grace and the five minutes, then a
-      restart; the next boot reads `watchdog`, **and nothing in the journal was written by the
-      wake that was ended** - what there is, the boot after wrote.
+- [ ] *stall* **A main task that stops anywhere else.** §35's `stall main`. Expected: five
+      minutes after the wake began, a restart; the next boot reads `watchdog`, **and nothing in
+      the journal was written by the wake that was ended** - what there is, the boot after wrote.
 
 - [ ] **The load, across the restart.** A scope or a meter on the supply while the second task
       ends a wake inside a modem call: the modem is still up after the restart (nothing took it
@@ -3283,25 +3286,21 @@ watchdog, and on no board.** Nothing below has been seen.
       `reboots` shows only `wake from deep sleep (timer)`. One watchdog boot in that day is the
       watchdog ending a sleep, which it must never do: bring back the journal.
 
-- [ ] ★ *stall* **Everything dead.** `stall all` (task p24-05), no cable. Expected: the unit is
-      back **six minutes** after the wake began - the five-minute bound and a minute - and not at
-      five; time it with a watch against the load coming down and going up again. After the
-      boot: `wake` says `this wake: the chip's watchdog: nothing of this firmware answered`,
-      `journal` has *the wake before wake N was ended by the chip's watchdog* with *nothing of
-      this firmware answered: no task ended it at its bound* under it, `reboots` says the same,
-      and the heartbeat's `wakesMidway` is one more. **Also read:** `reboots` still shows the
-      boots before this one and `wake` still counts on from where it was - the watchdog's first
-      stage resets the system and leaves the RTC memory alone. If both read as after a power cut,
-      the second stage did it; write that down.
+- [ ] ★ *stall* **Everything dead.** §35's `stall all` - armed at the cable, `sleep 60`, the
+      cable out. Expected: the unit is back **six minutes** after the wake began - the
+      five-minute bound and a minute - and not at five; time it with a watch against the load
+      coming down and going up again. §35 has the lines `wake`, `journal` and `reboots` must
+      show afterwards, and what to read if RTC memory did not survive it.
 
-- [ ] *stall* **The same in a wake whose bound was raised.** `stall all` during an apply, or with
-      the bound raised by `agent wake`. Expected: back a minute after *that* bound, and not at
-      six minutes.
+- [ ] *stall* **The same in a wake whose bound was raised.** Not with a stall: it blocks at step
+      5, before anything of a wake raises its bound. That the watchdog follows a raised bound is
+      held on the host (`host_test/core/cycle/test_chip_watchdog.cpp`) and by no board.
 
-- [ ] *stall* **With a cable in.** `stall all` with the cable left in. Expected: **nothing**
-      ends it - the watchdog is off under a USB host as the bound is, and with both tasks stopped
-      there is nobody to see the cable go. The reset button is the way out. This is the one
-      state the three layers do not cover, and it needs a person at a cable to enter.
+- [ ] *stall* **With a cable in.** `stall all` with the cable left in, then `cycle now`.
+      Expected: **nothing stalls** - a stall does nothing while a USB host is on the port, because
+      under one neither the bound nor this watchdog applies and a stalled wake would be ended by
+      nobody. All ten steps run, the unit sleeps, and `stall` after a reset still says `` `all`
+      is armed ``; `stall off`.
 
 - [ ] **A `reboot` is still a reboot.** Type `reboot`. Expected: `boot <n>: software reset, asked
       for on the console` as before. `the chip's watchdog reset, asked for on the console` here
@@ -3312,6 +3311,174 @@ watchdog, and on no board.** Nothing below has been seen.
       reads as it did: the panic handler takes the watchdog over for ten seconds and the dump is
       written inside them. A boot that reads `the chip's watchdog` after a panic is a dump that
       took longer than that.
+
+## 35. The bench stalls a wake on purpose
+
+From task p24-05 (`core/cycle/stall.h`; `docs/console.md`, *A fault on purpose: `stall`*). The
+three layers of §§31, 32 and 34 each end a wake that is stuck, and none of them had ever been seen
+to do it on a board, because a healthy unit cannot be made to get stuck for the asking. `stall`
+makes it: one fault, armed by a person at the cable, for **the next wake that runs with no USB
+host on the port**, taken off by the stall itself before it stalls. **Tested on the host only, on
+the wake bench with a simulated clock, modem and watchdog. No board has run a stall, and none of
+the times below has been measured.** This section is the last thing between phase 24 and a mast:
+a unit goes up after the three stalls and the swallowed connection have each been walked on a
+unit at the desk and read back.
+
+**Never on a unit in service.** A stalled wake is a wake that sends nothing and costs the pack
+between two and six minutes awake; `stall all` leaves the unit to one layer on purpose.
+
+How each stall is walked, the same every time:
+
+1. Cable in, press reset, wait for the prompt. `stay off` if `stay` was typed.
+2. Type the stall. The console says what the next wake will do and what ends it; `stall` alone
+   says what is armed. **While the cable is in nothing stalls**: `lte up`, `agent wake` and
+   `cycle now` all run as they always did and leave the stall armed.
+3. `sleep 60`, and **the cable out** while the unit sleeps. Start a watch when the minute is up:
+   that is the wake.
+4. Watch the load come up, stay up, and come down again (the radio's own reading of the unit's
+   load: about **41 mA** awake, about **8 mA** asleep, `docs/power.md`). A restart in the middle
+   is not seen on the load; the wake after it is short and ends in the sleep.
+5. Read it back: by cable (plug in, press reset, `journal`, `wake`, `reboots`) or by a report from
+   meshmaster.dk, whose `journal`, `wakes` and `restarts` sections are the same lines. **The reset
+   button empties `wake` and `reboots`** - this chip reads it as a power-on - so by cable only
+   `journal` is left; a report is the better reading, and I read them.
+
+A stall is kept in memory a reset and a sleep leave and a power cut takes. `stall off` takes it
+off, and so does switching the unit off and on.
+
+The lines in the three blocks below are **the firmware's own**: `host_test/core/cycle/test_stall.cpp`
+runs each stall on the wake bench, reads this section, and fails on a line the firmware did not
+print for that command. Left of the bar is what was typed; right of it, words that must be in the
+answer. The numbers in front of them - the entry, the sequence, the wake - are the unit's own.
+
+- [ ] ★ **`stall modem`: a modem call that does not return.** Steps 1 to 5 with `stall modem`.
+      The wake runs its first five steps, starts the modem, and the first call into the library
+      (`begin`) never comes back. Expected: **the unit restarts 105 seconds after that call** -
+      three commands of thirty seconds and fifteen, `core/uplink/call_in_hand.h` - which is under
+      two minutes after the wake began, and well before the five-minute bound; then a short wake
+      that brings the uplink up, checks in and sleeps. Write the seconds down: ______.
+
+      ```stall modem
+      stall modem | stall modem: armed, for one wake: the next that runs with no USB host on the port
+      stall modem | that wake: its first modem call does not return
+      stall modem | ended by: the second task, at that call's ceiling
+      stall       | stall: `modem` is armed, for the next wake that runs with no USB host on the port
+      journal     | was ended in a modem call: `begin` did not return in 105 s
+      journal     | ended by the second task, by a restart; counted as a failure of the uplink
+      journal     | the wake before did not reach sleep (watchdog)
+      journal     | it was in: step 6 (uplink), stalled on purpose by `stall modem`
+      wake        | it never reached sleep (a reset, a crash or the bound)
+      wake        | it was in: step 6 (uplink), stalled on purpose by `stall modem`
+      wake        | ended from outside its own task: `begin` did not return in 105 s
+      reboots     | software (a modem call did not return): `begin` did not return in 105 s
+      ```
+
+      And the heartbeat of the wake after carries `wakesMidway` one more. **If the unit is not
+      back after two minutes** the second task did not end the call: wait for five (the bound)
+      and for six (the chip's watchdog), and bring back which of them it was - `reboots` says. If
+      the wake simply sleeps and nothing stalled, the band or the uplink's backoff kept that wake
+      from the modem (`wake` shows no `M`): the stall is still armed (`stall`) and the next wake
+      that starts the modem is the one.
+
+- [ ] ★ **`stall main`: a main task that blocks outside the modem.** Steps 1 to 5 with
+      `stall main`. The wake blocks at the start of step 5, before the modem is touched.
+      Expected: **the unit restarts five minutes after the wake began** (`kWakeBoundMs`), ended
+      by the second task and not by the main task's own asking, which is the task that is
+      blocked; then a short wake that sleeps. Write the seconds down: ______.
+
+      ```stall main
+      stall main | stall main: armed, for one wake: the next that runs with no USB host on the port
+      stall main | that wake: its main task blocks at step 5, outside any modem call
+      stall main | ended by: the second task, at the wake's bound
+      journal    | the wake before did not reach sleep (watchdog)
+      journal    | it was in: step 5 (band), stalled on purpose by `stall main`
+      wake       | this wake: a watchdog: the last wake did not reach sleep
+      wake       | it was in: step 5 (band), stalled on purpose by `stall main`
+      reboots    | software (the wake did not reach sleep inside its bound)
+      ```
+
+      `journal` has **no** `was ended in a modem call` line: no call was out. **Back at six
+      minutes and not five** means the second task did not end it and the chip's watchdog did;
+      `reboots` then reads `the chip's watchdog` and that is a finding about §32, with the unit
+      still safe.
+
+- [ ] ★ **`stall all`: nothing of the firmware answers.** Steps 1 to 5 with `stall all`. The wake
+      blocks as above and the second task is stood down with it. Expected: **the unit is reset
+      six minutes after the wake began** - the bound and the watchdog's minute, `kChipMarginMs` -
+      and not at five; then a short wake that sleeps. Write the seconds down: ______. This is
+      §34's third item, and the only way there is to see the chip's watchdog reset a board.
+
+      ```stall all
+      stall all | stall all: armed, for one wake: the next that runs with no USB host on the port
+      stall all | that wake: its main task blocks at step 5 and the second task is stood down
+      stall all | ended by: the chip's watchdog, a minute after the wake's bound
+      journal   | was ended by the chip's watchdog
+      journal   | nothing of this firmware answered: no task ended it at its bound; in step 5
+      journal   | the wake before did not reach sleep (watchdog)
+      journal   | it was in: step 5 (band), stalled on purpose by `stall all`
+      wake      | this wake: the chip's watchdog: nothing of this firmware answered
+      wake      | it was in: step 5 (band), stalled on purpose by `stall all`
+      reboots   | the chip's watchdog: nothing of this firmware answered
+      ```
+
+      **Also read:** `reboots` still shows the boots before this one and `wake` counts on from
+      where it was - the watchdog's first stage resets the system and leaves RTC memory alone. If
+      both read as after a power cut, and the journal's `it was in:` line is missing, the second
+      stage did it: write that down. **If the unit is not back after seven minutes it will not
+      come back by itself**: the chip's watchdog did not fire, press reset, and the unit does not
+      go on a mast. `the chip's watchdog: not there` at the boot (§34's first item) would have
+      said so beforehand.
+
+- [ ] **It sleeps again after each.** After every one of the three: the radio's reading of the
+      unit's load is back at the sleeping figure, about 8 mA, within a minute of the restart, and
+      stays there until the next wake. A unit that sits at about 41 mA after a stall was not put
+      to sleep by the wake after it - the journal's last line says how that wake ended.
+
+- [ ] **One wake, and no more.** After every one of the three, `stall` in the boot after says
+      `stall: none armed`, and the wake after the short one is an ordinary timer's wake with no
+      `it was in:` line and `wakesMidway` not one more again.
+
+- [ ] **A stall waits for its wake.** `stall main`, and leave the cable **in**: `cycle now` runs
+      all ten steps and sleeps, and after a reset `stall` still says `` `main` is armed ``.
+      `stall off` then, and `stall` says `none armed`.
+
+- [ ] **A power cut takes it off.** `stall main`, switch the unit off and on with no cable, and
+      the wake that follows is an ordinary one.
+
+- [ ] ★ **A server that swallows a connection.** With the cable in:
+      `set server.url https://192.0.2.1` - the documentation range 192.0.2.0/24 is routed
+      nowhere, so a dial to it is answered by nobody - then `sleep 60` and the cable out, for one
+      wake, and read it back. Expected, as §31's first item has it: every call of the wake dials
+      for **about twenty seconds**, not thirty, and fails as `the modem refused the connection`
+      (`agent calls`); **the next call is made**; the wake ends in its sleep inside its bound;
+      and `journal` has **no** `the modem did not answer` line, because the modem answered. That
+      is the modem's own bound on a dial working (`kSocketConnectTimeoutS`, 20), and with it the
+      line is **not** pulsed.
+
+      If instead a dial takes thirty seconds: `journal` has ``wake N: the modem did not answer
+      `socketDial` `` with *the modem was reset by its line; not asked again that boot* under it,
+      the wake's own line ends `nothing sent: a modem call was not answered`, and the wake still
+      sleeps. Either reading is a unit that slept; bring back which one it was and the seconds.
+
+      **Where the operator refuses the address at once** - the dial fails in a second or two
+      with the same words, which proves nothing - use a host that drops the connection silently
+      instead: a machine of your own with a firewall rule that drops TCP 443 (`set server.url
+      https://<its address>`), which is what a swallowed connection is.
+
+      The step's last line: `set server.url https://meshmaster.dk`, and `get server.url` to see
+      it.
+
+- [ ] **The same on a unit that still runs v0.1.17** - *the bench's own choice, and not needed
+      for a mast.* It is the reproduction the reading of 27 December still lacks
+      (`tasks/phase-24/README.md`, *Why that call never returned*): that firmware's dial and the
+      library's time-out are both thirty seconds, and a late answer after the library gave up is
+      what was read as hanging the take-down. `set server.url https://192.0.2.1` (or the host
+      that drops), `sleep 60`, the cable out, and watch the load. Expected if the reading is
+      right: the load comes up and **does not come down** - not after five minutes, not after an
+      hour. It may take more than one wake: the late answer has to arrive in the two seconds
+      before the take-down. **It ends with the reset button**; then `set server.url
+      https://meshmaster.dk`. If the unit sleeps every time, write down how many wakes were
+      tried: the reading is then still a reading.
 
 ## What to bring back
 

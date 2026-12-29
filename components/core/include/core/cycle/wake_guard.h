@@ -249,6 +249,14 @@ class WakeGuard {
     refresh();
   }
 
+  // **The second asker stood down** (task p24-05, core/cycle/stall.h): the bench's `stall all`,
+  // through the one object that already tells that task things. Called by the stall and by
+  // nothing else (rail R27). The chip's watchdog is left exactly as it is: armed at the bound and
+  // a minute, which is the whole point.
+  void standTheSecondAskerDown() {
+    if (told_ != nullptr) told_->standDown();
+  }
+
   // **The chip's own watchdog, which this object keeps at the bound and a minute** (task p24-04,
   // the top of this file). nullptr - the default - is a guard with none. Called once, before the
   // wake is armed.

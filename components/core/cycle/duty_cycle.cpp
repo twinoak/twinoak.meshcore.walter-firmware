@@ -19,6 +19,7 @@ DutyCycle::DutyCycle(interfaces::Sleeper& sleeper, board::RadioPins& pins,
       progress_(retained, clock),
       guard_(clock, restart, health),
       sleep_(sleeper, pins, radio, uplink, reason_, progress_, clock, wall, update, self, journal),
+      stall_(progress_, guard_, reason_, sleeper, clock),
       attentions_(supervisor) {
   sleep_.guardedBy(&guard_);
 }

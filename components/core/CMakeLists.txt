@@ -129,6 +129,8 @@ idf_component_register(
        # Where a wake was when it was ended (task p15-06): one retained line, written as the wake
        # goes and read by the boot after.
        "cycle/wake_progress.cpp"
+       # The bench's fault on purpose (task p24-05): one stall, armed at the console, for one wake.
+       "cycle/stall.cpp"
        # The wake cycle (task p3-05): the time of day once the network has given one, the
        # readings kept until somebody takes them, and the one pass over everything above.
        "cycle/network_clock.cpp"

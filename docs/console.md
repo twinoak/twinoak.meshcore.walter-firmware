@@ -181,6 +181,7 @@ supervisor's stop is printed at every level.
 | `sleep now` | go to sleep for the interval the battery chose, the whole of it from now: the journal, `SLEEP_NOTICE` to the radio, the modem down, the pins safe and held, deep sleep. **It does not come back** — the next boot is the next wake |
 | `sleep <seconds>` | the same, for a number a person picks (1 to 604800). What the band allows is unchanged; only the timer is |
 | `stay [off]` | keep the Walter awake without a cable, for the bench, bounded by twelve hours; `stay off` ends it. Without it, and without a USB host, a wake that has not reached sleep in five minutes is ended by a reset |
+| `stall [modem\|main\|all\|off]` | (task p24-05) **the bench's fault on purpose, never for a unit in service**: arm one stall for the next wake that runs with no USB host on the port - `modem`, its first modem call does not return; `main`, its main task blocks at step 5; `all`, that and the second task stood down - so that what ends such a wake can be seen on a board. Alone it says what is armed; `stall off` takes it off, and so does a power cut. See *A fault on purpose: `stall`* |
 | `cycle now` | (task p3-05) run **one whole wake** on request: the ten steps of `docs/cycle.md` in order, each printed with its outcome, its reason and what it spent, and then sleep. **It does not come back** unless the sleep was refused |
 | `cycle dry` | what a wake *would* do, doing none of it: every step with its bound, its preconditions as they stand now, the band and the interval, and what is behind the backend seam. Nothing is sent, nothing is written, no byte of the modem or the link is touched |
 
@@ -1167,6 +1168,45 @@ was disarmed or armed again, the wake was a crash or a watchdog, a person typed 
 sleep was refused, or the wake came round on its timer and **still owed a wait** (task p10-02:
 after p10-01 that means a sleep did not cover its hold, which is worth an entry and costs at most
 one per failed server call).
+
+### A fault on purpose: `stall`
+
+Three things end a wake that is stuck - the second task's ceiling on a modem call, the same
+task's asking of the bound, and the chip's own watchdog a minute after it - and a healthy unit
+cannot be made to get stuck for the asking. `stall` makes it, so that each of the three can be
+**seen** to work on a board before a unit goes up a mast (task p24-05, `core/cycle/stall.h`;
+`docs/bench.md` §35 is the procedure and the lines each must leave).
+
+| | What the next wake with no USB host does | What ends it | When |
+|---|---|---|---|
+| `stall modem` | its first call into the modem's library does not return | the second task, at that call's ceiling | 105 s after the call (`begin`) |
+| `stall main` | its main task blocks at the start of step 5, outside any modem call | the second task, at the wake's bound | five minutes after the wake began |
+| `stall all` | as `main`, and the second task is stood down | the chip's watchdog | six minutes after the wake began |
+
+```
+> stall main
+stall main: armed, for one wake: the next that runs with no USB host on the port
+  that wake: its main task blocks at step 5, outside any modem call
+  ended by: the second task, at the wake's bound
+  this is a fault on purpose, for a unit at a desk: never for a unit in service
+  now 'sleep 60' and the cable out; 'stall off' takes it off, and so does a power cut
+```
+
+- **One, for one wake.** Arming another replaces it. The stall takes itself off **before it
+  stalls**, in the same write that says the wake was stalled on purpose, so the boot after is an
+  ordinary one - and its `journal` and `wake` say `it was in: step 5 (band), stalled on purpose by
+  `stall main``, which is how a stalled wake is told from a real one for ever after.
+- **It does nothing while a USB host is on the port**, in a boot that found one, or under `stay`:
+  under those neither the bound nor the chip's watchdog applies, and a stalled wake would be ended
+  by nobody. `lte up`, `agent wake` and `cycle now` at a cable run as they always did and leave
+  it armed. `stall modem` waits for a wake that calls the modem; a wake the band or the backoff
+  keeps from it leaves the stall for the next.
+- **It is kept in RTC memory**, in two bits of the record of where a wake is: a reset and a sleep
+  leave it, a power cut takes it. `stall` alone reads it; `stall off` takes it off.
+- **Nothing but a person at a cable reaches it.** No job type, no answer of the server's, no
+  setting and no line over the radio's link arms a stall: the one call that arms is this
+  command's, and this console is fed by the USB port and by nothing else. Rail R27 of
+  `tools/check_rails.py` fails the build on a second caller of either.
 
 ## One whole wake
 
