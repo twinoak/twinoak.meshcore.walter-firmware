@@ -80,6 +80,13 @@ modem off and **cannot be reached at all**. Nothing queued on the server is lost
 waits until the next wake, and a wake takes as many as its band affords (two at the top, none at
 the floor).
 
+**Switch it on and it is heard within about a minute**: the first wake calls the server whatever an
+earlier failure had it waiting for, and that wake is mostly the modem finding the network. If the
+call does not get through it tries again a minute later, three times at the most, and then keeps its
+ordinary interval. The same goes for the module's reset button, which reads as switching it on. It
+does not go for a unit whose battery is in the two lowest bands, which keeps their intervals, nor
+for one with no token, which has nobody to call.
+
 **What it will do for its own repeater**, over the UART between the boxes, with no packet on the
 air: read and change its settings, read its telemetry and status, set its clock, its access list,
 its password; flash it a new application and roll it back; power-cycle it. These are the jobs the
@@ -274,8 +281,10 @@ Four commands answer almost every question ([`console.md`](console.md) has them 
   lines. A line appears when a wake had news — a step failed or was refused, the band changed, the
   ladder was climbed, the clock was set, an update step happened, the wake was a crash. Updates
   and incidents are never pushed out of the log by ordinary wakes.
-- **`wake`** — the last ten wakes with their reasons and how long each lasted, from RTC memory
-  (so a power cut empties it, and a reset does not).
+- **`wake`** — the last ten wakes with their reasons and how long each lasted, from RTC memory. A
+  power cut empties it, and so does **the module's reset button**, which this chip reads as a
+  power-on; `reboots` is emptied with it. A `reboot` typed here and a restart by the firmware
+  itself do not. The journal is in flash and keeps either way.
 - **`dump`** — the last four kilobytes the port printed, boot lines included. The command to run
   *before* asking what happened.
 

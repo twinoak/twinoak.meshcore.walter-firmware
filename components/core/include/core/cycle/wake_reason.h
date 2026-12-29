@@ -160,6 +160,18 @@ static_assert(kRadioClockErrorPpm < 1000000u, "the believed part of a span has t
 // error above, and a span of a second or less is believed to be no time at all.
 constexpr std::uint32_t kRadioTruncationS = 1;
 
+// **A unit that was switched on is heard at once** (task p24-03). After a power-on, and until a
+// call to the server has come back 2xx, the sleep is a minute and not the policy's interval - this
+// many times at the most, and then the interval whatever the server does. On 29 December 2026 two
+// units were switched on after five days off and said nothing for a whole interval: somebody is
+// standing at the switch, and a first call that failed is no answer to them.
+//
+// `core/cycle/duty_cycle.h`'s `switchedOnSleepDue()` is when it is taken; the count is in the
+// retained record below, which a power-on empties, so it begins with one.
+constexpr std::uint32_t kSwitchedOnSleepS = 60;
+constexpr std::uint8_t kSwitchedOnSleeps = 3;
+static_assert(kSwitchedOnSleeps <= 3, "the count has two bits of the retained record");
+
 // §8's attention, as this object keeps it. The same three fields the event carries.
 struct Attention {
   std::uint8_t reason = link::attention::kNone;
@@ -336,6 +348,17 @@ class WakeReason {
   // settle the figure.
   void awayThisWake(std::uint8_t bits);
 
+  // **Switched on, and not heard by the server yet** (task p24-03): how many of the
+  // kSwitchedOnSleeps are left. Set by a power-on (`Wake::kPowerOn`, the module's reset button
+  // included) and by nothing else, so a crash, a watchdog or a restart begins none; 0 once the
+  // server has answered or they have been slept.
+  std::uint8_t switchedOnSleepsLeft() const { return record_.switched_on; }
+  // A call came back 2xx: there is nothing left to hurry for. `didThisWake(kDidAnswered)` says it
+  // too, so that a backend with no more to tell than *answered* is enough.
+  void serverAnswered();
+  // One of them is being slept; answers how many are left after it.
+  std::uint8_t takeSwitchedOnSleep();
+
   // The wake is ending in a sleep: its duration goes into this wake's entry, the seconds the
   // timer is being asked for are written down for the *next* boot to read, and the record is
   // stored. Called by core/cycle/sleep.h on the one way out of a wake.
@@ -453,7 +476,11 @@ class WakeReason {
     std::uint32_t asked_s;
     std::uint8_t count;             // how many of items[] are real
     std::uint8_t spurious_in_window;
-    std::uint8_t disarmed;          // 0 or 1
+    // One byte until task p24-03, and only ever 0 or 1 in it - so the two bits beside it are room
+    // this full record had, and a record written before that task reads back as *no such sleep*.
+    std::uint8_t disarmed : 1;
+    std::uint8_t switched_on : 2;   // kSwitchedOnSleeps still to be slept, until the server answers
+    std::uint8_t spare : 5;
     std::uint8_t faults_in_a_row;
     std::uint8_t band;              // core::power::Band, for the next wake's hysteresis
     std::uint8_t wakes_in_saving;

@@ -112,6 +112,18 @@ class DutyCycle {
   // own is (task p22-01).
   SleepResult sleepEvery(std::uint32_t interval_s);
 
+  // **Is the next sleep the minute of a unit that was switched on?** (task p24-03,
+  // `core/cycle/wake_reason.h`'s `kSwitchedOnSleepS`): one of the three is left, the server has not
+  // answered since the power-on, there is a token to call it with, and the band lets the next wake
+  // use the modem. `saving` does not: its modem is every fourth wake's, so a wake a minute later
+  // would spend the pack and call nobody. False until this wake has decided its band.
+  //
+  // Not a part of the `Decision`, on purpose: the heartbeat's `nextCheckInS` is read off that, and
+  // a heartbeat that is answered is one whose unit sleeps the policy's interval.
+  bool switchedOnSleepDue() const;
+  // That sleep, or the wait the server named where that is longer. One of the three is spent.
+  SleepResult sleepSwitchedOn(std::uint32_t seconds);
+
   // What the sleep would be if this wake ended now (task p22-01): what is left of the decision's
   // interval where it keeps the beat, the whole of it where it does not. `status`, `wake` and the
   // heartbeat's `nextCheckInS` read it, so the three cannot disagree.

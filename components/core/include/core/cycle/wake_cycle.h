@@ -371,6 +371,9 @@ struct Pass {
   bool time_known = false;     // this firmware knew what day it was
   bool shortened = false;      // step 10's interval was shortened for a half-done download
   bool lengthened = false;     // ... or lengthened for a wait the backend owes (task p4-05)
+  // This sleep is one of a unit that was switched on and has not been answered yet (task p24-03):
+  // which of them, counted down - 3, 2, 1 - and 0 for every other sleep.
+  std::uint8_t switched_on = 0;
   // Step 3 took up a session of the radio as a scanner that nobody was running (task p16-03). It
   // counts as this wake's one update step (S-7), so the record says it happened.
   bool session = false;

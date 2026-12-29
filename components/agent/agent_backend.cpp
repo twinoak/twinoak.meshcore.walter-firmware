@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include <agent/Log.h>
+#include <agent/ServerPolicy.h>
 #include <agent/TextOut.h>
 
 #include "core/cycle/wake_cycle.h"
@@ -327,6 +328,20 @@ bool AgentBackend::loadState() {
   //                              meshmaster.dk what had happened. A result the server is waiting
   //                              for goes in the first wake that can.
   //
+  // And since task p24-03 a third, which is not a restart at all:
+  //
+  //   a unit switched on         a person did it, which is a person asking (`layAsideForPerson()`
+  //                              below), and there is nothing to measure the time away with: the
+  //                              sleep's timer did not run and the radio was reset with this
+  //                              board. On 29 December 2026 two power-on wakes of the unit in
+  //                              service brought the modem up, sent nothing for a wait of 49 s and
+  //                              then of 104 s, and slept a quarter of an hour each.
+  //
+  // **Not a restart that was asked for, a crash, a brown-out or a watchdog**: those keep their
+  // wait. A board that restarts in a loop is restarting for a reason of its own, and it must not
+  // call the server at every turn of it. `Wake::kPowerOn` is exactly that line: a brown-out is
+  // `kCrash`, and this firmware's own two ways of ending a wake are `kWatchdog`.
+  //
   // **The line is drawn here and nowhere else**: the wait is dropped from the state before it is
   // handed over, and the time away is handed over as measured. The library is told nothing untrue
   // - it is told there was no wait, which from this boot's point of view is the decision this
@@ -338,9 +353,14 @@ bool AgentBackend::loadState() {
   // yet - but the bootloader and the journal have, and that is what both read.
   const bool on_trial = p_.self != nullptr && p_.self->bootIsTrial();
   const bool owes_result = !on_trial && p_.firmware != nullptr && p_.firmware->owedResultDue();
-  const std::uint32_t laid_aside_ms = s.holdForMs > 0 && (on_trial || owes_result) ? s.holdForMs : 0;
+  const bool switched_on =
+      p_.duty != nullptr && p_.duty->wake().wake == core::cycle::Wake::kPowerOn;
+  const std::uint32_t laid_aside_ms =
+      s.holdForMs > 0 && (on_trial || owes_result || switched_on) ? s.holdForMs : 0;
   if (laid_aside_ms > 0) {
-    laid_aside_ = on_trial ? LaidAside::kOnTrial : LaidAside::kResultOwed;
+    laid_aside_ = on_trial      ? LaidAside::kOnTrial
+                  : owes_result ? LaidAside::kResultOwed
+                                : LaidAside::kSwitchedOn;
     s.holdForMs = 0;
   }
   // The library refuses a state of another version and changes nothing.
@@ -354,6 +374,10 @@ bool AgentBackend::loadState() {
   owed_before_ms_ = s.holdForMs + laid_aside_ms;
   std::memcpy(last_hex_, state_hex_, sizeof last_hex_);
   counters_.state_restored = saturate(counters_.state_restored);
+  // A power-on's is laid aside in the store as well, and at once: a wake whose modem finds no
+  // network never reaches the exchange that saves the state, and the wake a minute after it would
+  // find the old wait there and owe it again.
+  if (laid_aside_ == LaidAside::kSwitchedOn) (void)saveState();
   return true;
 }
 
@@ -392,6 +416,22 @@ void AgentBackend::layAsideForPerson() {
   if (!p_.loop->restore(s, 0)) return;
   laid_aside_ = LaidAside::kPersonAsked;
   LOG_I("wake: a person asked for this Walter, so the %lu s of a wait still owed is laid aside",
+        static_cast<unsigned long>(laid / 1000u));
+}
+
+// **A unit that was switched on tries again in a minute** (task p24-03), so the wait the library
+// has just given itself is not owed: the second one is a minute and the third two, and a wake that
+// came round inside them would bring the modem up and send nothing. The bound on it is the three
+// sleeps (`core/cycle/wake_reason.h`), after which the library's backoff is what it always was -
+// its step is handed back untouched, so it goes on from where the failures of these wakes took it.
+void AgentBackend::layAsideBackoff() {
+  mm::WakeState s = p_.loop->state();
+  if (s.holdForMs == 0) return;
+  const std::uint32_t laid = s.holdForMs;
+  s.holdForMs = 0;
+  if (!p_.loop->restore(s, 0)) return;
+  report_.sleepAtLeastS = 0;
+  LOG_I("wake: switched on and not heard by the server yet, so the %lu s of backoff is laid aside",
         static_cast<unsigned long>(laid / 1000u));
 }
 
@@ -498,6 +538,17 @@ interfaces::Exchanged AgentBackend::run(const interfaces::BackendKnowledge& know
 
   report_ = p_.loop->wake(intent, budget);
   const bool ran = report_.why[0] == 0;
+  if (p_.duty != nullptr) {
+    // **Any call of this boot that came back 2xx**, and not the heartbeat alone (task p24-03): the
+    // server has heard this unit, and the policy's interval is what it sleeps from here.
+    if (p_.server->uplinkCounters().ok != 0) p_.duty->reason().serverAnswered();
+    // A wait the **server** named (a 429, or a 5xx with a Retry-After) is the server's and is owed;
+    // the library's own rule says which it was, asked of the call that failed last.
+    const mm::IUplink::Call& last = p_.server->lastCall();
+    const bool named = mm::actionFor(last.reachable, last.httpStatus, last.retryAfterS) ==
+                       mm::ServerAction::WaitRetryAfter;
+    if (ran && !named && p_.duty->switchedOnSleepDue()) layAsideBackoff();
+  }
   if (ran) {
     counters_.wakes = saturate(counters_.wakes);
   } else {

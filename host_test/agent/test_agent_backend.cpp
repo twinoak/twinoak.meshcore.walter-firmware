@@ -214,6 +214,7 @@ std::uint32_t believedMs(std::uint32_t slept_s) {
 
 TEST_CASE("a failed call and a quarter of an hour's sleep: the next wake heartbeats") {
   AgentBench bench(nullptr, false);
+  bench.alreadyHeard();  // in service, and not just switched on (task p24-03)
   bench.world.inService();  // the band's interval and not a unit being built's (task p21-01)
   bench.modemWorks();
   bench.server().failWith(503);
@@ -249,6 +250,7 @@ TEST_CASE("a failed call and a quarter of an hour's sleep: the next wake heartbe
 
 TEST_CASE("the same at the hour the normal band sleeps") {
   AgentBench bench(nullptr, false);
+  bench.alreadyHeard();  // in service, and not just switched on (task p24-03)
   bench.world.inService();  // the band's interval and not a unit being built's (task p21-01)
   // A pack between the lower and the upper threshold: the `normal` band, an hour between wakes -
   // this unit's usual interval, and the one that made one failed call six hours of silence.

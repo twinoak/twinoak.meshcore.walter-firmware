@@ -213,6 +213,10 @@ void WakeReason::begin(const health::BootRecord& boot, interfaces::WokeBy woke, 
     record_.faults_in_a_row = 0;
   }
 
+  // A person switched it on (task p24-03). The record a power-on finds is empty, and setting the
+  // count here rather than relying on that is what makes it begin at a power-on and nowhere else.
+  if (wake == Wake::kPowerOn) record_.switched_on = kSwitchedOnSleeps;
+
   if (record_.wakes != 0xFFFFFFFFu) ++record_.wakes;
   push(wake, attention);
 
@@ -272,6 +276,7 @@ void WakeReason::clearAgentAttention() {
 // reason the attention above is: a wake may not come back from the thing it is doing, and these
 // bits are what the next boot's `wake` has to say about it.
 void WakeReason::didThisWake(std::uint8_t bits) {
+  if ((bits & kDidAnswered) != 0) serverAnswered();
   if (bits == 0 || count_ == 0) return;
   WakeEntry& e = record_.items[0];
   const std::uint8_t want = static_cast<std::uint8_t>(bits | kDidSaid);
@@ -292,6 +297,20 @@ void WakeReason::sentThisWake(std::uint8_t reached, std::uint32_t owed_s) {
   e.sent = reached;
   e.owed_s = owed;
   if (begun_) save();
+}
+
+// A unit that was switched on, until the server has answered it once (task p24-03).
+void WakeReason::serverAnswered() {
+  if (record_.switched_on == 0) return;
+  record_.switched_on = 0;
+  if (begun_) save();
+}
+
+std::uint8_t WakeReason::takeSwitchedOnSleep() {
+  if (record_.switched_on == 0) return 0;
+  --record_.switched_on;
+  if (begun_) save();
+  return record_.switched_on;
 }
 
 // Where this wake's figure came from (task p14-06), into this wake's own entry. Without

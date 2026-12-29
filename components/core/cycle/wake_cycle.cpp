@@ -250,9 +250,16 @@ std::size_t recordLine(const Pass& pass, char* out, std::size_t cap) {
   const bool silent = pass.reached != interfaces::Reached::kAnswered &&
                       pass.reached != interfaces::Reached::kUnsaid;
   const unsigned minutes = static_cast<unsigned>(pass.interval_s / 60u);
+  // A unit that was switched on and that the server has not answered (task p24-03): how many more
+  // of these short sleeps there may be.
+  char switched[48] = {};
+  if (pass.switched_on != 0) {
+    (void)std::snprintf(switched, sizeof switched, ", switched on and not heard yet: %u more",
+                        static_cast<unsigned>(pass.switched_on - 1));
+  }
   const int n = std::snprintf(
       out, cap,
-      "wake %lu %s: radio %s, band %s, steps %s, %lu s awake, next %u min%s%s%s%s%s%s%s%s",
+      "wake %lu %s: radio %s, band %s, steps %s, %lu s awake, next %u min%s%s%s%s%s%s%s%s%s",
       static_cast<unsigned long>(pass.wakes), cycle::name(pass.reason),
       supervisor::describe(pass.radio), power::name(pass.band), letters,
       static_cast<unsigned long>(pass.awake_s), minutes,
@@ -261,7 +268,7 @@ std::size_t recordLine(const Pass& pass, char* out, std::size_t cap) {
       agent[0] != 0 ? ", agent " : "", agent,
       pass.carried != interfaces::Ask::kNothing ? ", one update step" : "",
       silent ? ", nothing sent: " : "", silent ? interfaces::describe(pass.reached) : "",
-      pass.session ? ", a session was taken up" : "");
+      pass.session ? ", a session was taken up" : "", switched);
   if (n <= 0) return 0;
   return static_cast<std::size_t>(n) < cap ? static_cast<std::size_t>(n) : cap - 1;
 }
@@ -1431,6 +1438,15 @@ void WakeCycle::stepSleep() {
       pass_.shortened = true;
     }
   }
+  // **A unit that was switched on and has not been answered sleeps a minute** (task p24-03), three
+  // times at the most. After the two above, because it is the shortest there is, and before the
+  // wait below, because a wait the server named is still the server's. The library's own backoff
+  // is not in the answer then: the agent lays it aside where this is so (agent_backend.cpp).
+  if (duty_.switchedOnSleepDue()) {
+    pass_.switched_on = duty_.reason().switchedOnSleepsLeft();
+    if (kSwitchedOnSleepS < seconds) seconds = kSwitchedOnSleepS;
+    pass_.shortened = true;
+  }
   // Lengthened when whoever is behind the seam owes a wait (task p4-05): a backoff or a
   // Retry-After the agent's loop carried out of its wake, or an interval the server accepted that
   // is longer than the policy's own. Never shortened by it: the battery wins, and a week is the
@@ -1480,7 +1496,8 @@ void WakeCycle::stepSleep() {
   // hour and meshmaster.dk answers with its own setting. So that one keeps the beat as well, and a
   // run of faults is still given its time from the wake's end.
   const bool every = lengthened && answer_.at_least_is_interval && pass_.decision.fault_doublings == 0;
-  const SleepResult r = every                                   ? duty_.sleepEvery(seconds)
+  const SleepResult r = pass_.switched_on != 0                  ? duty_.sleepSwitchedOn(seconds)
+                        : every                                 ? duty_.sleepEvery(seconds)
                         : (pass_.shortened || pass_.lengthened) ? duty_.sleepFor(seconds, false)
                                                                 : duty_.sleepNow();
   pass_.sleep = r;

@@ -168,6 +168,26 @@ simply answers the person who asked. **The bound on how often is the radio's** (
 new attention per reason per hour); this board adds none, because a second limit here would only
 make a person press the button twice.
 
+### A unit that is switched on owes no wait (task p24-03)
+
+The fourth of them, after a trial boot, a boot that owes a rollback's result (both task p14-05) and
+a wake a person asked for. A boot whose wake is **`power-on`** lays the saved wait aside, whatever
+left it, and sends its heartbeat in that wake. A person switched it on, which is a person asking;
+and nothing could measure the wait against the time it was off, because the sleep's timer did not
+run and the radio was reset with it. On 29 December 2026 the unit in service was reset by its
+module's button twice, and each time it brought its modem up, sent nothing — `a wait still owed,
+49 s`, then `104 s`, `(the time away: nothing measured it)` — and slept a quarter of an hour.
+
+**The module's reset button reads as a power-on** and is one for this rule. These are **not**, and
+keep their wait: a restart that was asked for (`reboot`, the Walter's own update), a crash, a
+brown-out and a watchdog, this firmware's own bound included. A board that restarts in a loop has a
+reason of its own, and must not call the server at every turn of it.
+
+The wait is taken out of the store at that boot and not only out of the wake, so a power-on whose
+modem finds no network does not leave it for the wake after. `agent state` says `104 s of a wait was
+laid aside: this Walter was switched on`. What follows when the call then fails is under *The sleep,
+and when it is shortened*, below.
+
 ### What a wake did, and who was reached (task p10-02)
 
 The seam's `Exchanged` has three values and they answered two questions at once, so *nothing to
@@ -589,7 +609,7 @@ The interval the **server** accepted, where it is the longer, is counted the sam
 full battery proposes a quarter of an hour and is answered an hour, and that hour is its interval.
 
 Counted from the wake's **end**, and the whole of what they say: a sleep a person typed, the
-shortened one below, a wait the server asked for, a fault's doubled interval, and the five minutes
+shortened ones below, a wait the server asked for, a fault's doubled interval, and the five minutes
 of a unit being built. `status`, `wake` and the journal's duty-cycle line give both figures where
 they differ. The heartbeat's `nextCheckInS` is the sleep as it would be if the wake ended when the
 heartbeat is made: it says when the next wake is due, and the sleep itself is shorter than it by
@@ -599,6 +619,25 @@ It is **shortened to five minutes when a download is
 half done and the band is `plenty`**, so that a release arrives in a morning rather than in a day —
 and **never in `saving` or `critical`**, where the wakes are what the pack can pay for.
 
+It is also **a minute, three times at the most, on a unit that was switched on and that the server
+has not answered yet** (task p24-03): after a power-on, while no call has come back 2xx — any call,
+the config's included — the wake that failed is tried again a minute after it ends. Then, or once
+the server has answered, the interval is the policy's. The count is in the retained record, which a
+power-on empties, so it begins at a power-on and at nothing else. Four things about it:
+
+- it is **the shortest of what applies**: shorter than the five minutes of a unit being built, and
+  than a set `wake.interval`; a sleep a person typed is the seconds they typed;
+- **nothing changes where the next wake could not call anyone**: in `critical`, which allows no
+  modem; in `saving`, whose modem is every fourth wake's; and on a unit with no token;
+- **the agent library's own backoff is laid aside** at the end of each of those wakes — its second
+  step is a minute and its third is two, so the wake after would have come round inside it and sent
+  nothing. **A wait the server named is not**: a `429`, or a `5xx` with a `Retry-After`, is slept and
+  owed as ever, and spends one of the three;
+- the unit says it: the wake's line ends `, switched on and not heard yet: 2 more`, and the journal
+  has one entry at the first of them, `duty cycle, switched on, not heard by the server yet: a
+  minute, 2 more`. A heartbeat that does go out says the ordinary `nextCheckInS`, because one that is
+  answered ends this.
+
 *Half done* is **either downloadable slot** — the candidate's or the scanner image's, which an
 offer with `into: scanner` fills by the same ranges — answering **a transfer at X of Y with X
 neither 0 nor Y**: the store's own progress markers, and only where no record has ever stood over
@@ -607,7 +646,7 @@ provision`'s, so neither is asked about. Until task p15-01 a committed radio upd
 the area the old golden image had been in, so a unit shortened **every** sleep from its first
 update on: 15 minutes became 5 minutes 40 seconds, and three wakes a quarter-hour where there
 should have been one. The journal's wake line says `the sleep was shortened` when it happens, and
-a unit with no download under way must not be saying it.
+a unit with no download under way must not be saying it, but for the minutes after a power-on.
 
 A sleep is refused when the radio's update has a step in the air, when a transfer into the other
 application slot is open, or when this firmware is on trial. The wake then ends in

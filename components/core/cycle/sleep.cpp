@@ -51,6 +51,10 @@ const char* describe(Wrote what) {
     case Wrote::kRefused: return "a sleep refused";
     case Wrote::kLineDisarmed: return "the radio's line disarmed as a wake source";
     case Wrote::kLineArmed: return "the radio's line armed again";
+    case Wrote::kSwitchedOn:
+      // Written at the first of them only, so how many are left is known here.
+      static_assert(kSwitchedOnSleeps == 3 && kSwitchedOnSleepS == 60, "the words below");
+      return "switched on, not heard by the server yet: a minute, 2 more";
   }
   return "?";
 }
@@ -80,7 +84,7 @@ void encode(const Payload& p, std::uint8_t out[kPayloadBytes]) {
 bool decode(const update::Entry& e, Payload* out) {
   if (e.kind != update::kind::kDutyCycle || out == nullptr) return false;
   if (e.size < kPayloadBytes && e.size != kPayloadBytesV1) return false;
-  if (e.payload[0] > static_cast<std::uint8_t>(Wrote::kLineArmed)) return false;
+  if (e.payload[0] > static_cast<std::uint8_t>(Wrote::kSwitchedOn)) return false;
   if (e.payload[1] >= static_cast<std::uint8_t>(Wake::kCount)) return false;
   if (e.payload[2] >= static_cast<std::uint8_t>(power::Band::kCount)) return false;
   if (e.payload[27] > static_cast<std::uint8_t>(SleepRefusal::kSleeperRefused)) return false;
@@ -209,8 +213,13 @@ SleepResult Sleep::goEvery(std::uint32_t interval_s, const power::Decision& deci
   return sleepFor(interval_s, decision, arm_radio_line, false, true);
 }
 
+SleepResult Sleep::goSwitchedOn(std::uint32_t seconds, const power::Decision& decision,
+                                bool arm_radio_line) {
+  return sleepFor(seconds, decision, arm_radio_line, false, false, true);
+}
+
 SleepResult Sleep::sleepFor(std::uint32_t seconds, const power::Decision& decision,
-                            bool arm_radio_line, bool by_hand, bool beat) {
+                            bool arm_radio_line, bool by_hand, bool beat, bool switched_on) {
   const std::uint32_t interval_s = seconds;
   if (beat) seconds = dueIn(interval_s);
   SleepResult r{};
@@ -234,6 +243,10 @@ SleepResult Sleep::sleepFor(std::uint32_t seconds, const power::Decision& decisi
   const WakeInfo& w = wake_.info();
   if (w.line_just_disarmed) journal(Wrote::kLineDisarmed, r, decision, by_hand);
   if (w.line_rearmed) journal(Wrote::kLineArmed, r, decision, by_hand);
+  if (switched_on && wake_.takeSwitchedOnSleep() + 1 == kSwitchedOnSleeps &&
+      seconds == kSwitchedOnSleepS) {
+    journal(Wrote::kSwitchedOn, r, decision, by_hand);
+  }
 
   // 2. **The radio's clock, written down** (task p14-06), after the agent's state was saved at
   // the end of step 8 and before SLEEP_NOTICE, which §8 makes the last request. The radio never

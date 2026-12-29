@@ -761,6 +761,12 @@ struct WakeBench {
     return walter->run();
   }
 
+  // **A unit the server has heard since it was switched on** (task p24-03). The life this bench
+  // begins with is a power-on, and until a call has come back 2xx after one the sleeps are a
+  // minute and the library's backoff is laid aside; a test whose first wake fails, and which is
+  // about a unit in service, says this first.
+  void alreadyHeard() { walter->duty->reason().serverAnswered(); }
+
   // The modem works and the network knows the time: what most tests want of the uplink.
   void modemWorks() {
     world.modem.deaf = false;

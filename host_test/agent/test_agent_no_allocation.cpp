@@ -40,6 +40,8 @@ const char* const kAgentIncludes[] = {
     "agent/Observations.h",
     "agent/RateLimit.h",
     "agent/ReplyCodec.h",
+    // Which failures the server named a wait for (task p24-03): the library's own rule, asked.
+    "agent/ServerPolicy.h",
     "core/console/agent_probe.h",
     "core/console/log_ring.h",
     "core/console/mesh_probe.h",

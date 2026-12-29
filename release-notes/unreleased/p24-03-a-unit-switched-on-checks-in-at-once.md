@@ -1,0 +1,1 @@
+A unit that is switched on now calls the server in its first wake, whatever an earlier failed call had it waiting for, and tries again a minute later, up to three times, until the server has answered; it used to be silent for a quarter of an hour or more. The module's reset button counts as switching it on. Tested against a simulated server only; not yet on a board.
