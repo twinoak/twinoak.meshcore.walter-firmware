@@ -77,10 +77,11 @@ TEST(AgentLocalDoor, A34LineLocalConfigReadWaitsForNoBudgetSpendsNoneAndTakesSec
   EXPECT_EQ(bench.rak().client_tx(), 0u);
   EXPECT_GT(bench.agent.half().mesh.linkCounters().local_jobs, local_jobs_before);
   // The access list is the one request the door is known to swallow, and `readAccessList` asks
-  // with `retry` - so it is asked twice and answered with silence twice
-  // (tasks/phase-9/FOLLOWUPS.md's item for this task). At 0 transactions both are free; this
-  // holds the figure, so that a door which learns to answer it is a visible change.
-  EXPECT_EQ(bench.agent.half().mesh.linkCounters().local_silent, 2u);
+  // with `retry` - so it is asked at every try and answered with silence each time: three since
+  // the library's v0.7.20 (`mm::kMaxTries`), two before it (tasks/phase-9/FOLLOWUPS.md's item for
+  // this task). At 0 transactions all are free; this holds the figure, so that a door which
+  // learns to answer it is a visible change.
+  EXPECT_EQ(bench.agent.half().mesh.linkCounters().local_silent, 3u);
 
   // Seconds, where the same read was seventeen minutes of simulated time before this change.
   std::cout << "a 34-line local config.read at 2 a minute, gap 20 s: " << took_ms
@@ -438,10 +439,11 @@ TEST(AgentLocalDoor, With11TheSameThreeJobsAreExactlyWhatTheyWereBefore12) {
   // added a line of its own about the prefix. `mm::kAclSilentLine` is where the snapshot records
   // the silence, and that is what meshmaster.dk reads.
   EXPECT_TRUE(has(read, "acl: no reply")) << read;
-  // The counters of the three unserved sends and the two silences the access list's retry makes.
+  // The counters of the unserved sends and the three silences the access list's retry makes
+  // (three tries since the library's v0.7.20, two before it).
   EXPECT_EQ(bench.agent.half().mesh.linkCounters().local_unserved, 2u)
       << "the status and the neighbour read; the owner info is never asked after a failed status";
-  EXPECT_EQ(bench.agent.half().mesh.linkCounters().local_silent, 2u);
+  EXPECT_EQ(bench.agent.half().mesh.linkCounters().local_silent, 3u);
   EXPECT_EQ(bench.rak().client_tx(), 0u) << "and nothing went on the air either way";
   EXPECT_TRUE(bench.rak().local_asked.empty()) << "no LOCAL_REQUEST was sent without the bit";
 }
