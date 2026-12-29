@@ -19,7 +19,9 @@ DutyCycle::DutyCycle(interfaces::Sleeper& sleeper, board::RadioPins& pins,
       progress_(retained, clock),
       guard_(clock, restart, health),
       sleep_(sleeper, pins, radio, uplink, reason_, progress_, clock, wall, update, self, journal),
-      attentions_(supervisor) {}
+      attentions_(supervisor) {
+  sleep_.guardedBy(&guard_);
+}
 
 void DutyCycle::begin() {
   // The USB host is read before anything else: it is what turns every wake into "a person is

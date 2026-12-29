@@ -58,6 +58,7 @@
 #include "platform/sleeper.h"
 #include "platform/uart.h"
 #include "platform/usb_console.h"
+#include "platform/chip_watchdog.h"
 #include "platform/wake_watch_task.h"
 #include "platform/entropy.h"
 #include "platform/heap.h"
@@ -108,6 +109,11 @@ platform::EspRestart g_restart;
 // The second task's own way to restart the board (task p24-02, platform/wake_watch_task.h):
 // `esp_restart()` and nothing before it. It holds no state.
 platform::EspRestartAtOnce g_restart_at_once;
+// The chip's own watchdog (task p24-04, core/cycle/chip_watchdog.h): the RTC watchdog, armed by
+// the guard with each wake's bound and a minute, for the day neither this task nor the second
+// one answers. It holds no state; what the boot found when it tried it is kept for a debugger.
+platform::EspChipWatchdog g_chip_watchdog;
+platform::ChipWatchdogProbe g_chip_probe;
 platform::UsbConsole g_usb;
 // The modem library's own TX/RX trace, off until somebody types `trace modem on` (task p10-06).
 // It carries no state of its own - the hook esp_log_set_vprintf installs is the image's - and it
@@ -325,6 +331,30 @@ extern "C" void app_main() {
       std::printf("WARNING: the second task would not start: nothing but this task's own loop "
                   "ends a wake in this boot\n");
     }
+  }
+
+  // The chip's own watchdog, tried once (task p24-04): armed for the longest time-out this
+  // firmware ever asks of it - the longest bound and the margin - read back, and switched off
+  // again; the guard arms it with the wake, further down. The static assertion in
+  // core/cycle/wake_guard.h holds that figure to the watchdog's range at four times the slow
+  // clock's nominal frequency; this line says what this board's clock measured and that it fits
+  // at that. An emulator has no such watchdog, says so here, and the boot goes on.
+  g_chip_probe = g_chip_watchdog.probe();
+  if (g_chip_probe.there && g_chip_probe.fits) {
+    std::printf("the chip's watchdog: there; %lu s (the longest bound and a minute) fits it at "
+                "%lu Hz (slow clock measured %lu Hz, nominal %lu)\n",
+                static_cast<unsigned long>(g_chip_probe.longest_s),
+                static_cast<unsigned long>(g_chip_probe.used_hz),
+                static_cast<unsigned long>(g_chip_probe.measured_hz),
+                static_cast<unsigned long>(g_chip_probe.nominal_hz));
+  } else if (g_chip_probe.there) {
+    std::printf("WARNING: the chip's watchdog cannot count %lu s at %lu Hz: it is armed for the "
+                "longest it can and speaks early in a wake raised that far\n",
+                static_cast<unsigned long>(g_chip_probe.longest_s),
+                static_cast<unsigned long>(g_chip_probe.used_hz));
+  } else {
+    std::printf("the chip's watchdog: not there (armed, it did not read back as armed): an "
+                "emulator. Only this firmware's own two askers end a wake here\n");
   }
 
   const esp_partition_t* running = esp_ota_get_running_partition();
@@ -635,6 +665,10 @@ extern "C" void app_main() {
   // as it is raised and put back, `stay` - so that the same question is asked by a task this one
   // cannot block (task p24-02, core/cycle/wake_watch.h). Before the arming, so the arming is told.
   duty.guard().tellOutside(&wake_watch.bound());
+  // ... and the chip's own watchdog, which the guard keeps at the bound and a minute and holds
+  // off exactly where the bound is held off (task p24-04). Before the arming, so the arming
+  // arms it.
+  duty.guard().watchedByChip(&g_chip_watchdog);
   // The bound on a wake, armed: this is the one line task p3-05 adds
   // (tasks/phase-3/reports/04.md). From here a wake that has not reached sleep in five minutes -
   // or in the longer bound a climb or an update may raise it to - is ended by a reset, and the

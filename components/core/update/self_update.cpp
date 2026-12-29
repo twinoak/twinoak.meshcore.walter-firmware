@@ -172,7 +172,7 @@ bool decode(const Entry& entry, TrialEvidence* out) {
   // "unknown" rather than a cast into nothing (health::name and health::describe print it).
   const std::uint8_t reason = entry.payload[0];
   const std::uint8_t dump = entry.payload[1];
-  out->reason = reason <= static_cast<std::uint8_t>(health::ResetReason::kOther)
+  out->reason = reason <= static_cast<std::uint8_t>(health::ResetReason::kChipWatchdog)
                     ? static_cast<health::ResetReason>(reason)
                     : health::ResetReason::kUnknown;
   out->dump = dump <= static_cast<std::uint8_t>(health::DumpState::kPresent)

@@ -340,6 +340,14 @@ struct WakeWorld {
   // moves by hand (`clock.advance`, a sleep) asks nothing, as before.
   std::function<void()> second_task;
   std::uint64_t second_task_next_ms = 0;
+  // **The chip's own watchdog** (task p24-04, fakes/fake_chip_watchdog.h): the world's, on the
+  // world's clock, and asked at every wait whether it has run out. A wake of this bench that it
+  // would have ended fails its test, unless the test said that is what it is about (`resets`).
+  fakes::FakeChipWatchdog chip_watchdog{clock};
+  // A restart was asked for in this life and **returned**, as a fake's does unless a test says
+  // otherwise: what follows is a wake no board ever runs, and the chip's watchdog - which that
+  // restart would have taken over - is not asked about it.
+  std::function<bool()> restart_returned;
 
   // What the next boot looks like.
   interfaces::WokeBy woke = interfaces::WokeBy::kNotFromSleep;
@@ -365,6 +373,9 @@ struct WakeWorld {
         second_task_next_ms = clock.nowMs() + 1000;
         second_task();
       }
+      // After the second task, which at the same second comes first - as it does on a board,
+      // where the chip speaks a minute after it.
+      if (!(restart_returned && restart_returned())) chip_watchdog.passed();
     };
     // The store dates its records from its own wall clock; a unit that has never attached
     // stores a 0 there, which is a case of its own and not the one most tests want.
@@ -542,6 +553,10 @@ struct WakeWalter {
     modem_calls.tellOutside(&watch.call());
     w.second_task = [this] { (void)watch.ask(); };
     w.second_task_next_ms = 0;
+    // What a boot finds of the chip's watchdog: off. And no sleep of this life with it armed.
+    w.chip_watchdog.booted();
+    sleeper.chip = &w.chip_watchdog;
+    w.restart_returned = [this] { return restart.asked > 0; };
     w.modem.library.ended = [this] { return watch.ended(); };
     // And the network's clock has been running while the Walter slept.
     w.modem.time_epoch = kNetworkEpoch + static_cast<std::uint32_t>(w.clock.nowMs() / 1000u);
@@ -574,6 +589,9 @@ struct WakeWalter {
     w.backend.ended = [this] { return watch.ended(); };
     // What decides the bound, told to the second task - before the arming, as in main/.
     duty->guard().tellOutside(&watch.bound());
+    // ... and the chip's own watchdog, which the guard keeps at the bound and a minute (task
+    // p24-04), as in main/.
+    duty->guard().watchedByChip(&w.chip_watchdog);
     // **Why the wake is worked out here and not in `begin()`.** main.cpp's order is
     // `duty.begin()` (main/main.cpp:492) and then the agent's `backend.begin()` (:614), and
     // since task p10-01 that order *matters*: the backend restores the agent library's state
@@ -673,6 +691,7 @@ struct WakeWalter {
     w.modem.library.calls = nullptr;
     // ... nor the world's to this life's second task.
     w.second_task = nullptr;
+    w.restart_returned = nullptr;
     w.modem.library.ended = nullptr;
 #if WALTER_AGENT
     // This life's console is about to go; the library's sink must not reach it afterwards (the

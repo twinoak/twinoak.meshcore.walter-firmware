@@ -28,6 +28,7 @@
 
 #include "core/board/pin_map.h"
 #include "core/board/radio_pins.h"
+#include "fakes/fake_chip_watchdog.h"
 #include "fakes/fake_clock.h"
 #include "fakes/fake_pins.h"
 #include "interfaces/sleeper.h"
@@ -48,6 +49,10 @@ class FakeSleeper final : public interfaces::Sleeper {
   // Called after the pins have been checked and before the clock is advanced: how a bench makes
   // the world move while the Walter is away - a battery that sinks, a radio that was reset.
   std::function<void(const interfaces::SleepPlan&)> on_sleep;
+  // The chip's own watchdog, where a bench has one (task p24-04): **it never ends a sleep**, so
+  // at the moment of sleeping it is off, and a sleep entered with it armed fails the test at
+  // once - every sleep of every bench that sets this, the month of wakes among them.
+  const FakeChipWatchdog* chip = nullptr;
 
   std::vector<interfaces::SleepPlan> plans;
   std::uint32_t sleeps = 0;
@@ -60,6 +65,10 @@ class FakeSleeper final : public interfaces::Sleeper {
     if (plan.seconds == 0 && !plan.radio_line) return false;
     armed_ = plan.radio_line;
     if (check_pins) checkPins();
+    if (chip != nullptr) {
+      INFO("the chip's watchdog at the moment of sleeping");
+      CHECK_FALSE(chip->on);
+    }
     plans.push_back(plan);
     ++sleeps;
     if (refuse) return false;

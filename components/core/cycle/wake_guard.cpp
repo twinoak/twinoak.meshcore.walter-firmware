@@ -23,6 +23,7 @@ WakeGuard::WakeGuard(interfaces::Clock& clock, interfaces::Restart& restart,
 void WakeGuard::arm(std::uint32_t bound_ms) {
   armed_ = true;
   overrun_ = false;
+  sleeping_ = false;
   armed_at_ms_ = clock_.nowMs();
   bound_ms_ = bound_ms != 0 && bound_ms <= kRaisedBoundMax ? bound_ms : kWakeBoundMs;
   refresh();
@@ -75,8 +76,44 @@ std::uint32_t WakeGuard::endsAfterCableMs() const {
 void WakeGuard::disarm() {
   armed_ = false;
   overrun_ = false;
+  sleeping_ = false;
   bound_ms_ = kWakeBoundMs;
   refresh();
+}
+
+void WakeGuard::aboutToSleep() {
+  sleeping_ = true;
+  refresh();
+}
+
+void WakeGuard::sleepRefused() {
+  sleeping_ = false;
+  refresh();
+}
+
+// The chip's own watchdog follows the bound (task p24-04). Called at the end of every
+// `refresh()`, which is every tick - and it tells the chip something only when what it last told
+// it is no longer true: **nothing here feeds it.**
+void WakeGuard::tellChip() {
+  if (chip_ == nullptr) return;
+  // The restart has been asked for. It is left as it was: at the bound and a minute, for a
+  // restart that does not restart. (Not across a sleep even so: on a board no sleep follows a
+  // restart, and in a host test, whose restart returns, one does.)
+  if (status_.state == Guard::kOverrun && !sleeping_) return;
+  // In force exactly where the bound applies, and not across the call that sleeps.
+  if (status_.state != Guard::kArmed || sleeping_) {
+    if (chip_on_) chip_->off();
+    chip_on_ = false;
+    return;
+  }
+  if (chip_on_ && chip_bound_ms_ == bound_ms_ && chip_armed_at_ms_ == armed_at_ms_) return;
+  chip_on_ = true;
+  chip_bound_ms_ = bound_ms_;
+  chip_armed_at_ms_ = armed_at_ms_;
+  // What is left of the bound, and the margin: the watchdog counts from now and the bound from
+  // the arming. A bound that has passed already - a cable that came out late in a bench session -
+  // leaves the margin alone, and `tick()` ends that wake at once.
+  chip_->armFor(status_.left_ms + kChipMarginMs);
 }
 
 void WakeGuard::usbHostIs(bool present) {
@@ -152,6 +189,7 @@ void WakeGuard::refresh() {
     s.staying_since_ms = staying_since_ms_;
     told_->tell(s);
   }
+  tellChip();
 }
 
 bool WakeGuard::tick() {

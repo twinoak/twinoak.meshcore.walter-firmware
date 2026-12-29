@@ -2,6 +2,7 @@
 
 #include "core/cycle/agent_attention.h"
 #include "core/cycle/call_never_returned.h"
+#include "core/cycle/chip_watchdog_entry.h"
 #include "core/cycle/wake_room.h"
 
 #include <cstdarg>
@@ -591,9 +592,12 @@ void WakeCycle::stepWhy() {
   journalMidway();
   // ... and, when what ended it was a modem call that did not return, which call (task p24-02).
   journalNeverReturned();
-  finish(Step::kWhy, Outcome::kDone, cycle::describe(w.wake));
+  // ... and when it was the chip's own watchdog, that nothing of this firmware answered (task
+  // p24-04).
+  journalChipWatchdog();
+  finish(Step::kWhy, Outcome::kDone, cycle::describe(w));
   if (out_ != nullptr) sayf("cycle: wake %lu, %s\n", static_cast<unsigned long>(w.wakes),
-                            cycle::describe(w.wake));
+                            cycle::describe(w));
 }
 
 // -- step 2: the radio ---------------------------------------------------------------------------
@@ -1660,15 +1664,12 @@ void WakeCycle::journalNeverReturned() {
   never_returned_said_ = true;
   const health::Health& health = duty_.health();
   const health::BootRecord& boot = health.thisBoot();
-  if (boot.reason != health::ResetReason::kSoftware ||
-      boot.requested != health::Restart::kModemCallStuck) {
-    return;
-  }
+  if (!health::askedFor(boot, health::Restart::kModemCallStuck)) return;
   // The boot before this one is entry 1, and how *it* began is whether the wake before that was
   // ended the same way.
   const health::BootRecord& before = health.at(1);
-  const bool again = health.count() > 1 && before.reason == health::ResetReason::kSoftware &&
-                     before.requested == health::Restart::kModemCallStuck;
+  const bool again =
+      health.count() > 1 && health::askedFor(before, health::Restart::kModemCallStuck);
   modem_left_down_ = again;
   uplink_.noteCallNeverReturned();
   if (out_ != nullptr) {
@@ -1682,6 +1683,28 @@ void WakeCycle::journalNeverReturned() {
   std::uint8_t bytes[kNeverReturnedPayloadBytes];
   encodeNeverReturned(boot.detail, again, pass_.wakes, wall_.now(&now) ? now.epoch : 0, bytes);
   (void)journal_->append(update::kind::kCallNeverReturned, bytes, kNeverReturnedPayloadBytes);
+}
+
+// **The wake before this boot was ended by the chip's own watchdog** (task p24-04,
+// core/cycle/chip_watchdog.h): neither that wake's own task nor the second one ended it at its
+// bound, and a minute later the chip did. Nothing of that wake could write anything, so this
+// boot does, here, once: the journal's line, and one more in `wakesMidway` - **whatever the
+// record says of where that wake was**. `journalMidway()` above counts a wake that was in a step
+// and leaves a bench session alone; a wake the chip had to end is counted wherever it was, and
+// the count is once a boot whichever of the two got there first.
+void WakeCycle::journalChipWatchdog() {
+  if (chip_watchdog_said_) return;
+  chip_watchdog_said_ = true;
+  if (!duty_.wake().chip_watchdog) return;
+  if (tally_ != nullptr) tally_->countMidway();
+  if (out_ != nullptr) sayf("cycle: the wake before this one was ended by %s\n", kChipWatchdogWords);
+  if (journal_ == nullptr) return;
+  const WakeWhere& before = duty_.progress().before();
+  interfaces::WallTime now{};
+  std::uint8_t bytes[kChipWatchdogPayloadBytes];
+  encodeChipWatchdog(before.said && !before.reached_sleep ? before.step : 0, pass_.wakes,
+                     wall_.now(&now) ? now.epoch : 0, bytes);
+  (void)journal_->append(update::kind::kChipWatchdog, bytes, kChipWatchdogPayloadBytes);
 }
 
 // -- what crosses the seam -----------------------------------------------------------------------

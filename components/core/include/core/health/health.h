@@ -23,11 +23,19 @@ enum class ResetReason : std::uint8_t {
   kResetPin,       // the module's reset pin (the adapter's SW1, the recovery header)
   kSoftware,       // esp_restart(): asked for (see Restart below)
   kPanic,          // an exception, an assertion, a CPU lock-up
-  kWatchdog,       // the task, interrupt or RTC watchdog
+  kWatchdog,       // the task watchdog or the interrupt watchdog
   kBrownout,       // the brownout detector, or a power glitch
   kDeepSleepWake,  // not a fault: woke from deep sleep (then WakeCause says why)
   kUsb,            // reset by the USB peripheral (a host's request, e.g. esptool)
   kOther,          // SDIO, JTAG, eFuse: not expected on a mast
+  // **The chip's own watchdog, in its RTC domain** (task p24-04, core/cycle/chip_watchdog.h): the
+  // one this firmware arms with each wake's bound and a minute, for the day nothing of it
+  // answers. ESP-IDF arms the same watchdog to guard a boot, a restart and a panic, so this is
+  // also a bootloader that hung and a panic handler that did - and **a restart that was asked
+  // for and finished by that watchdog's one second**, which is why a boot with this reason keeps
+  // who asked (`BootRecord::requested`) as a software reset does. Added last: the numbers are
+  // stored, in retained memory and in the journal.
+  kChipWatchdog,
 };
 
 enum class WakeCause : std::uint8_t {
@@ -79,7 +87,9 @@ constexpr std::size_t kRemembered = 5;
 struct BootRecord {
   ResetReason reason;
   WakeCause wake;
-  Restart requested;              // who asked, when reason is kSoftware (else kNotRequested)
+  Restart requested;              // who asked, when reason is kSoftware - or kChipWatchdog, where
+                                  // the chip's watchdog finished a restart somebody had asked
+                                  // for (else kNotRequested)
   // What the one who asked had to say beside its name (task p24-02): for kModemCallStuck, which
   // call - its number in core/uplink/call_in_hand.h's table. 0 for every other. **In the byte the
   // compiler left empty here**, so the record is the size it was and a unit in service keeps its
@@ -88,6 +98,24 @@ struct BootRecord {
   std::uint32_t previous_uptime_s;  // how long the run before this boot lasted; 0 if unknown
 };
 static_assert(sizeof(BootRecord) == 8, "the boot record's size is its layout in retained memory");
+
+// **Whether this boot began with a restart `who` asked for**: the software reset it asked for, or
+// the chip's watchdog finishing that restart where the software reset did not happen (task
+// p24-04). `esp_restart()` arms that watchdog for one second before it resets, so the two are the
+// same restart read at two moments.
+inline bool askedFor(const BootRecord& boot, Restart who) {
+  return (boot.reason == ResetReason::kSoftware || boot.reason == ResetReason::kChipWatchdog) &&
+         boot.requested == who;
+}
+// **Whether this boot is a restart somebody asked for that the chip's watchdog finished.**
+inline bool restartFinishedByChip(const BootRecord& boot) {
+  return boot.reason == ResetReason::kChipWatchdog && boot.requested != Restart::kNotRequested;
+}
+// **Whether this boot is the chip's own watchdog's and nobody had asked for a restart**: nothing
+// of this firmware answered.
+inline bool byChipWatchdog(const BootRecord& boot) {
+  return boot.reason == ResetReason::kChipWatchdog && boot.requested == Restart::kNotRequested;
+}
 
 class Health {
  public:

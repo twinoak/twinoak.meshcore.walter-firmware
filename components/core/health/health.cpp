@@ -15,6 +15,7 @@ const char* name(ResetReason reason) {
     case ResetReason::kDeepSleepWake: return "wake from deep sleep";
     case ResetReason::kUsb: return "usb";
     case ResetReason::kOther: return "other";
+    case ResetReason::kChipWatchdog: return "the chip's watchdog";
   }
   return "?";
 }
@@ -52,7 +53,10 @@ ResetReason fromEspResetReason(int code) {
     case kRstCpuLockup: return ResetReason::kPanic;
     case kRstIntWdt: return ResetReason::kWatchdog;
     case kRstTaskWdt: return ResetReason::kWatchdog;
-    case kRstWdt: return ResetReason::kWatchdog;
+    // ESP_RST_WDT is "reset due to other watchdogs": on the ESP32-S3 the RTC watchdog's system
+    // and RTC resets and the super watchdog (components/esp_system/port/soc/esp32s3/reset_reason.c,
+    // v5.5.5). The task watchdog's and the interrupt watchdog's have codes of their own.
+    case kRstWdt: return ResetReason::kChipWatchdog;
     case kRstDeepSleep: return ResetReason::kDeepSleepWake;
     case kRstBrownout: return ResetReason::kBrownout;
     case kRstPwrGlitch: return ResetReason::kBrownout;
@@ -98,8 +102,11 @@ void Health::begin(ResetReason reason, WakeCause wake) {
   BootRecord entry{};
   entry.reason = reason;
   entry.wake = reason == ResetReason::kDeepSleepWake ? wake : WakeCause::kNotFromSleep;
-  entry.requested = reason == ResetReason::kSoftware ? static_cast<Restart>(record_.requested)
-                                                     : Restart::kNotRequested;
+  // Who asked: for a software reset, and for the chip's watchdog - which is what finishes a
+  // restart that was asked for where the software reset itself did not happen (task p24-04).
+  entry.requested = reason == ResetReason::kSoftware || reason == ResetReason::kChipWatchdog
+                        ? static_cast<Restart>(record_.requested)
+                        : Restart::kNotRequested;
   entry.detail = entry.requested == Restart::kModemCallStuck ? record_.detail : 0;
   entry.previous_uptime_s = survived_ ? record_.last_uptime_s : 0;
   for (std::size_t i = kRemembered - 1; i > 0; --i) record_.items[i] = record_.items[i - 1];
