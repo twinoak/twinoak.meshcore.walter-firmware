@@ -377,6 +377,10 @@ phrase together do not fit a 100-column terminal, and every line this firmware p
 report's `wakes` section is `wake`, so it carries the line too, which is how a unit on a mast is
 read.
 
+**And a wake ended inside a modem call says which call**, on a line of its own under this one
+(task p24-02): the record above is written by the main task and so stops at the last thing that
+task did, and a call into the modem's library that never returned is what a second task saw.
+
 **A wake that reached no step leaves nothing.** A boot with a USB host on the port never runs the
 wake cycle — a person is here and the console is the wake — and a bench session whose cable comes
 out is ended by the bound by design. Those have no step in the record, so they get no line, no
@@ -403,6 +407,10 @@ the price every change of a retained record's shape has paid.
 It is counted by the **boot after** — a wake ended by a reset counts nothing — from the one thing
 that can tell it from a power cut, the record of where that wake was. `cycle now` at the console
 is a second pass of the same boot and counts it once.
+
+A wake the **second task** ended (task p24-02, *A wake ended from outside its own task* below) is
+counted here by the same rule and no other: it left the same record of where it was, and the
+boot after reads it the same way.
 
 ## The budget, and the things that may hold a wake open
 
@@ -444,6 +452,12 @@ able to reach its uplink and say so.
 A raised bound is still a bound. A wake that overruns even the raised one is ended by a reset, the
 journal carries the unfinished work, and `resume()` takes it up again at the next boot. That is
 the whole reason the reset is safe (`docs/update.md`).
+
+**The bound is asked from two places since task p24-02.** The main task asks it in its own loop,
+and a second task asks the same question once a second by the same rule, with the bound as the
+main task last raised it or put it back. A wake whose main task never comes round again is ended
+at the same second as one whose main task does; *A wake ended from outside its own task*, further
+down, is what each of the two can and cannot see.
 
 ### The bound covers what the wake took on (task p16-06)
 
@@ -625,6 +639,86 @@ the wake, and that the modem was reset by its line), `lte`, the line of `agent c
 it happened in, and the wake's record (`nothing sent: a modem call was not answered`). The rule is
 `core/uplink/modem_calls.h`; every call goes through `modem/walter_door.h`, and rail R26 fails a
 call written anywhere else.
+
+### A wake ended from outside its own task (task p24-02)
+
+Everything above this that ends a wake is asked **by the main task**: the bound on a wake is
+`WakeGuard::tick()`, called from that task's own loop, and the rule for an unanswered modem call is
+applied when the call comes back. On 27 December 2026 the main task was inside a call to the
+modem's library that never came back. It never asked again, so nothing ended the wake, and the
+unit sat awake with its modem up for the better part of a day.
+
+So the question is asked **from two places**, and the second is a task of its own
+(`core/cycle/wake_watch.h` is the rule, `platform/wake_watch_task.h` the task): once a second,
+above the main task's priority and the modem library's three, on the main task's core.
+
+| | the main task's `tick()` | the second task's `ask()` |
+|---|---|---|
+| runs | when the main task's loop comes round | once a second, whatever the main task is doing |
+| the bound, raised and put back | its own | told by the main task at every change, whole or not at all (`core/told.h`) |
+| disarmed, `stay` | its own | told the same way |
+| a USB host, and the minute's grace after it goes | asks the port | **asks the port itself**: a blocked main task cannot say that a cable went in |
+| a modem call that has not returned | cannot see it: it is the one inside it | told the call and the second it began; ends the wake at the call's ceiling |
+| how it ends the wake | the notice to the radio, the journal, a flush, the restart | **the restart and nothing else**: one record in retained memory, then `esp_restart()` |
+
+**They give the same verdict at the same second** for the bound — the host tests run every
+sequence of the guard's own tests through both — and whichever asks first ends the wake. The main
+task's way is the better one, because it can say goodbye; the second is the one that still works
+when the main task cannot run.
+
+**A modem call has a ceiling.** The library allows each command it sends 30 seconds and tries it
+once, so a call that sends one command has come back by then, answered or not. Its ceiling is that
+and fifteen seconds more: **45 s** for a call of one command, **105 s** for `begin`, which may send
+three, and 15 s for the two calls that send none. The table is `core/uplink/call_in_hand.cpp`, one
+row for every call the door makes, and a test fails on a call the door makes that has no row. The
+30 seconds and the one try are the library's build settings, and `modem/walter_door.h` fails the
+build if they are ever anything else. **A call past its ceiling ends the wake whatever is holding
+the bound off** — a cable, `stay`, an unarmed wake: no state of the unit makes a call that will
+never return worth waiting for.
+
+**What the second task may not do** is as much the design as what it does. It writes **no flash**:
+the main task may be in the middle of a journal entry, and two writers is a journal nobody can
+read. It prints nothing and flushes nothing, because the console's lock may be the main task's. It
+allocates nothing; its stack is 3 072 static bytes. What it leaves is one record in retained
+memory — *restarted for a modem call*, and the call's number in the byte beside it — and that
+store cannot be interleaved with one of the main task's, because the two tasks share a core and
+the second is the higher.
+
+**The boot after says it**, where the wake's reason is settled:
+
+```
+cycle: the wake before this one was ended in a modem call: `setOpState` did not return in 45 s
+journal
+   2. seq 7: the wake before wake 2115 was ended in a modem call: `setOpState` did not return in 45 s
+       ended by the second task, by a restart; counted as a failure of the uplink
+wake
+   2. timer     ???; it never reached sleep (a reset, a crash or the bound)
+       it was in: step 10 (sleep), 44 s in it
+       ended from outside its own task: `setOpState` did not return in 45 s
+reboots
+  1. software (a modem call did not return): `setOpState` did not return in 45 s - this boot; the run before it lasted 61 s
+```
+
+The wake is read as a **watchdog**, as a wake the bound ended always was, so the next sleep is
+lengthened and not shortened. It is counted in `wakesMidway` when it had reached a step, by the
+rule that total already had. And it is **one failure of the uplink more** (`modem-silent`), so the
+backoff that spaces out attempts at a modem that is not answering counts it — the wake that
+suffered it could not.
+
+**The seconds are the ceiling's, not a measurement.** One byte crosses the restart, and it is the
+call. The call was ended at its ceiling to the second, so the two are the same number unless the
+main task's own bound came first, and then the main task has said so itself.
+
+**Twice in a row, and the modem is left alone for one boot.** If the boot before this one *and* the
+one before that were both ended in a modem call, this boot does not start the modem at all: step 6
+is skipped with *two wakes in a row ended in a modem call*, the wake does what it can without an
+uplink, and its sleep puts the modem down by its reset line. The journal's second line then reads
+*the second in a row, so the modem is not started in this boot*. The boot after that one starts it
+again. A unit whose modem never returns from a call therefore costs two short wakes and one
+without a modem, over and over, and never a flat battery.
+
+**What it costs** is in the boot's `heap:` line and in `heap`: the second task's stack is static,
+so it is in neither figure of the heap, and both lines say how much of it has never been used.
 
 ---
 

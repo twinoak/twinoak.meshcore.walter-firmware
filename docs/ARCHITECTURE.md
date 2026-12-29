@@ -1301,7 +1301,11 @@ As built (task p3-04), the parts of that sequence that are not the wake itself:
   wake from deep sleep is one, so a sleep during a trial is a rollback of the image being tried.
 - **never awake indefinitely** — `core/cycle/wake_guard.h`: a wake that has not reached sleep in
   five minutes is ended by a reset, the next boot's record says who asked, and the next sleep is
-  *lengthened* by the fault rather than shortened. A USB host and the console's `stay` hold it
+  *lengthened* by the fault rather than shortened. Since task p24-02 the question is asked from
+  two tasks: the main one, and `core/cycle/wake_watch.h` once a second from a task of its own
+  (`platform/wake_watch_task.h`), which also ends a wake whose main task is inside a modem call
+  past its ceiling. The second writes no flash and prints nothing; `core/told.h` is how it reads
+  what the main task knows without ever reading half of it. A USB host and the console's `stay` hold it
   off, and nothing else does. `main/` arms it once a boot (task p3-05) and the wake cycle is what
   reaches sleep; two things may **raise** the bound for the wake in hand — a climb of the
   supervisor's ladder and an update — and nothing can remove it.

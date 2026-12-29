@@ -3184,6 +3184,60 @@ the library gives.
       ordinary one**. A unit that says it at most wakes, and always for the same call, is the
       thing to bring back - with which call.
 
+## 32. A wake ended from outside its own task
+
+From task p24-02. Since it, a second task asks once a second whether the wake has to be ended -
+the bound, and a modem call that has not returned at its ceiling - and restarts the board if so,
+with no help from the main task. **All of it was tested on the host, against a simulated clock
+and a library that can be told never to return; the task itself was started in an emulator and
+nowhere else.** No board has run it. A healthy modem never gives the fault for the asking, so the
+two steps marked *stall* wait for the bench build's `stall modem` and `stall main` (task p24-05);
+the rest can be done with what is on the console today.
+
+- [ ] ★ **The boot line.** The second line of a boot now ends `; the second task's 3072-byte stack
+      is static, <n> of it never used ('heap')`. Write the number down, then type `heap` after the
+      unit has been up ten minutes with a cable in and write down its `second task stack:` line.
+      Expected: about 2 300 never used both times (the emulator said 2 292), and **never under
+      1 000**. A `WARNING: the second task would not start` line at boot is a finding and the unit
+      is not to go on a mast.
+
+- [ ] ★ **The bound, with the main task still well.** Pull the cable from a unit whose wake is
+      held open and that has nothing to do (no token is the plainest). Expected, as before this
+      task: a minute's grace and then the five-minute bound end the wake, the next boot's `wake`
+      reads `watchdog`, and **`journal` has the main task's own line for it**. The second task
+      asks at the same second and must not get there first in a way a person can see: no `ended
+      from outside its own task` line, because no modem call was out.
+
+- [ ] ★ *stall* **A modem call that never returns.** `lte up`, then `stall modem` (task p24-05)
+      and any command that calls the modem (`lte`). Expected: **45 seconds later the board
+      restarts by itself**, with a cable in and with `stay` typed. After the boot: the `cycle:`
+      line names the call, `journal` has *the wake before wake N was ended in a modem call:* with
+      `` `<call>` did not return in 45 s `` and *counted as a failure of the uplink* under it,
+      `reboots` says *a modem call did not return* and the call, and `lte` counts one
+      `modem-silent` failure more. Time it with a watch: 45 s for any call of one command, 105 s
+      for the first `lte up` of a boot (`begin`).
+
+- [ ] *stall* **Twice in a row.** The same again in the boot that follows. Expected in the
+      **third** boot: step 6 of the wake is skipped with *two wakes in a row ended in a modem
+      call*, the modem's supply current never rises above the sleeping figure in that wake, the
+      journal's second line reads *the second in a row, so the modem is not started in this boot*
+      - and the boot after it starts the modem as usual.
+
+- [ ] *stall* **A main task that stops anywhere else.** `stall main` with no cable in the port
+      (type it, then pull the cable). Expected: the minute's grace and the five minutes, then a
+      restart; the next boot reads `watchdog`, **and nothing in the journal was written by the
+      wake that was ended** - what there is, the boot after wrote.
+
+- [ ] **The load, across the restart.** A scope or a meter on the supply while the second task
+      ends a wake inside a modem call: the modem is still up after the restart (nothing took it
+      down - the restart is all the second task does) and comes down in the sleep of the boot
+      after, by its reset line. Bring back how long that is and what the modem draws in it. It is
+      the cost of one such wake, and nothing has measured it.
+
+- [ ] **If it ever happens on a mast,** read `journal` and `reboots`: which call, and how often.
+      One such line in a month is a modem that hiccuped. The same call at most wakes, or `the
+      second in a row` at all, is a modem, a SIM or a supply to bring back.
+
 ## What to bring back
 
 Every named constant this firmware carries that **no measurement has settled** - the ones the
