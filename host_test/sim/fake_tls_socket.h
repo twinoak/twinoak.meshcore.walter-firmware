@@ -24,6 +24,7 @@
 #include "core/net/socket_rotation.h"
 #include "fakes/fake_clock.h"
 #include "interfaces/tls_socket.h"
+#include "sim/modem_library.h"
 #include "sim/scripted_server.h"
 
 namespace sim {
@@ -43,6 +44,16 @@ class FakeTlsSocket final : public interfaces::TlsSocket {
     // can reach without asking (components/modem/walter_tls.h), so it takes the two the fault
     // report named. A test that wants the degraded case calls rotation().useIds(1, 0).
     rotation_.useIds(kFirstSocketId, kSecondSocketId);
+  }
+
+  // -- the library behind it (task p24-01, sim/modem_library.h) --------------------------------
+  // The modem's library, when the bench has a modem: the dial, each send, each receive and the
+  // close are calls into it, through the one door and under the rule that door holds. nullptr -
+  // every bench that is a socket and a server and nothing else - is a socket with no library
+  // behind it, which behaves as it always did.
+  ModemLibrary* library = nullptr;
+  bool modemUnanswered() const override {
+    return library != nullptr && library->calls != nullptr && !library->calls->mayAsk();
   }
 
   // -- the script ----------------------------------------------------------------------------

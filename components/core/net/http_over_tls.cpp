@@ -29,7 +29,19 @@ void HttpOverTls::request(const interfaces::HttpRequest& request, interfaces::Ht
   // What the modem said in this one, from the beginning (task p15-02): the record belongs to the
   // request now starting whatever becomes of it, so that a call that never got its bytes out is
   // still the record a person reads beside its entry in `agent calls`.
-  if (record_ != nullptr) record_->begin();
+  //
+  // But one: a request made after a modem call was left unanswered asks the modem nothing (task
+  // p24-01), so there is nothing the modem said in it - and the record that matters is the one
+  // of the call it happened in, which is already kept. The live record is dropped rather than
+  // begun, and the list's entry for this request leaves the kept one alone.
+  const bool asks_nothing = socket_.modemUnanswered();
+  if (record_ != nullptr) {
+    if (asks_nothing) {
+      record_->drop();
+    } else {
+      record_->begin();
+    }
+  }
   ++requests_;
   const std::uint64_t started = clock_.nowMs();
   const std::uint32_t total_ms = request.total_ms != 0 ? request.total_ms : kDefaultTotalMs;
@@ -39,6 +51,12 @@ void HttpOverTls::request(const interfaces::HttpRequest& request, interfaces::Ht
   auto finish = [&](interfaces::HttpOutcome outcome) {
     // Every way out: a sensitive head is gone whether it was sent, refused or half-written.
     if (request.sensitive) wipeHead();
+    // A request that failed in a boot where the modem left a call unanswered failed for that
+    // reason, whichever step it was at: the dial itself, a send, a receive, or an open that was
+    // never tried because an earlier call had already ended the asking (task p24-01).
+    if (outcome != interfaces::HttpOutcome::kOk && socket_.modemUnanswered()) {
+      outcome = interfaces::HttpOutcome::kModemUnanswered;
+    }
     response->outcome = outcome;
     response->status = parser_.status();
     response->has_content_length = parser_.hasContentLength();
@@ -54,7 +72,7 @@ void HttpOverTls::request(const interfaces::HttpRequest& request, interfaces::Ht
     // bytes and the server's `Connection: close`, which are what a call that *worked* is read by
     // when it is laid beside one that did not. A call nothing answered has a status of 0 and the
     // record says nothing about an answer.
-    if (record_ != nullptr) {
+    if (record_ != nullptr && !asks_nothing) {
       record_->answerWas(*response);
       record_->ended(outcome);
     }
@@ -104,6 +122,9 @@ void HttpOverTls::request(const interfaces::HttpRequest& request, interfaces::Ht
       return;
     case interfaces::TlsOpen::kDialRefused:
       finish(interfaces::HttpOutcome::kDialRefused);
+      return;
+    case interfaces::TlsOpen::kModemUnanswered:
+      finish(interfaces::HttpOutcome::kModemUnanswered);
       return;
   }
 

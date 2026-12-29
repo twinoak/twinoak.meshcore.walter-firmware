@@ -40,6 +40,11 @@ enum class TlsOpen : std::uint8_t {
   kDialRefused = 7,    // the modem refused the dial and did not say why: at walter-modem 1.5.0 a
                        // failed AT+SQNSD is one ERROR whether the name did not resolve, the TCP
                        // connection failed or the TLS handshake did (tasks/phase-3/reports/02.md)
+  // A call into the modem's library was not answered - the dial of this very open, or any call
+  // earlier in this boot - so the modem was reset by its line and is not asked again before the
+  // next boot (task p24-01, core/uplink/modem_calls.h). Told apart from kDialRefused on purpose:
+  // on 27 December 2026 a dial the library timed out read as *the modem refused the connection*.
+  kModemUnanswered = 8,
 };
 
 inline const char* describe(TlsOpen outcome) {
@@ -52,6 +57,7 @@ inline const char* describe(TlsOpen outcome) {
     case TlsOpen::kConnectFailed: return "the host could not be reached (DNS, TCP, or the modem refused)";
     case TlsOpen::kTlsFailed: return "the TLS handshake failed: the chain does not end at the root, the name does not match, or the server broke it off";
     case TlsOpen::kTimeout: return "nothing by the deadline";
+    case TlsOpen::kModemUnanswered: return "the modem did not answer a call and was reset by its line: nothing more is asked of it before the next boot";
   }
   return "?";
 }
@@ -97,6 +103,13 @@ class TlsSocket {
 
   // Close whatever is open. Never fails loudly; harmless when nothing is.
   virtual void close() = 0;
+
+  // Whether a call into the modem's library has gone unanswered in this boot (task p24-01,
+  // core/uplink/modem_calls.h): the modem was reset by its line and this socket asks it nothing
+  // more. The transport reads it when a request has failed, so that the call it happened in
+  // says so in its own words and not in those of whichever step it was at. A socket with no
+  // modem behind it never says yes.
+  virtual bool modemUnanswered() const { return false; }
 };
 
 // The modem's certificate slots and TLS profiles, as core/net/trust.h's loader drives them:

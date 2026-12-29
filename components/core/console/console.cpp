@@ -3632,11 +3632,32 @@ void Console::printNextTry() {
          static_cast<unsigned long>(u.wakes_until_next_try));
 }
 
+// **A call into the modem's library that was not answered** (task p24-01,
+// core/uplink/modem_calls.h): which call, when, and what was done about it. Two lines and not
+// one, because the two together pass a console line's length. Nothing when every call was
+// answered, which is every ordinary boot.
+void Console::printUnanswered() {
+  const uplink::Unanswered* none = uplink_ != nullptr ? uplink_->unanswered() : nullptr;
+  if (none == nullptr) return;
+  char said[120];
+  (void)cycle::describeNow(*none, said, sizeof said);
+  printf("  %s\n", said);
+  print(none->line_pulsed
+            ? "  the modem was reset by its line and is not asked again before the next boot\n"
+            : "  its reset line would not take the pulse; it is not asked again before the next "
+              "boot\n");
+}
+
 void Console::lte() {
   if (!lteOk()) return;
   const uplink::Status& u = uplink_->status();
-  printf("lte: %s%s\n", interfaces::describe(u.state),
+  // A call the modem's library timed out is the uplink's state from that moment, whatever the
+  // last attempt left written down (task p24-01): asked of the rule, not of the status.
+  const bool unanswered = uplink_->unanswered() != nullptr;
+  printf("lte: %s%s\n",
+         interfaces::describe(unanswered ? interfaces::UplinkState::kUnanswered : u.state),
          u.ever_up ? "" : "; it has not been up in this boot");
+  printUnanswered();
   if (u.tried_this_boot) {
     printf("  last attempt: %s - %s\n", uplink::describe(u.last_failure),
            uplink::means(u.last_failure));
@@ -3733,6 +3754,7 @@ void Console::lteUp() {
          r.modem_reset ? "; the modem was reset (the one reset a wake is allowed)" : "",
          r.abandoned ? "; abandoned: the wake's budget ran out" : "",
          r.overran ? "; a modem call came back after its deadline" : "");
+  printUnanswered();
   printNextTry();
 }
 
@@ -4974,6 +4996,17 @@ void Console::printJournalEntry(std::size_t number, const update::Entry& entry) 
              static_cast<unsigned long>(number), static_cast<unsigned long>(entry.seq),
              cycle::name(static_cast<cycle::Wake>(p.wake)));
       printf("       it was in: %s\n", said);
+      return;
+    }
+    case update::kind::kModemUnanswered: {
+      cycle::UnansweredPayload p;
+      if (!cycle::decodeUnanswered(entry, &p)) break;
+      char first[80];
+      char second[120];
+      cycle::describeUnanswered(p, first, sizeof first, second, sizeof second);
+      printf("  %2lu. seq %lu: %s\n", static_cast<unsigned long>(number),
+             static_cast<unsigned long>(entry.seq), first);
+      printf("       %s\n", second);
       return;
     }
     case update::kind::kScannerSession: {

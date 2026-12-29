@@ -210,6 +210,14 @@ goes to sleep:
 | `not-registered` — no network found | try again, with a **growing backoff counted in wakes**: next wake, then every second, then every fourth, up to a cap |
 | `no-data` — registered, no packet service | a few retries inside the wake, then the backoff |
 
+**A modem that stops answering in the middle of a wake** is a different thing from no coverage.
+If one command to the modem is never answered, the unit stops asking it anything for the rest of
+that wake, resets the modem by its reset line, and goes to sleep as usual; the next wake starts
+afresh. One wake is lost and nothing else. `lte` and the journal name the command (`the modem did
+not answer …`), the wake's line ends `nothing sent: a modem call was not answered`, and a unit that
+says it at most wakes has a modem or a network worth looking at. A connection the far end simply
+refuses is not this, and costs nothing but the call.
+
 The backoff is counted in **wakes**, not in hours, because a Walter has no clock it can trust
 across a deep sleep. `lte` on the console says which failure it was and how many wakes until the
 next attempt.

@@ -57,6 +57,7 @@
 #include "fakes/fake_own_update.h"
 #include "fakes/fake_pins.h"
 #include "fakes/fake_heap_report.h"
+#include "fakes/fake_modem_reset.h"
 #include "fakes/fake_retained.h"
 #include "fakes/fake_scratch.h"
 #include "fakes/fake_sleeper.h"
@@ -294,6 +295,9 @@ struct WakeWorld {
   fakes::FakeOwnUpdate own{64 * 1024};
   sim::ScriptedRadio rak{clock};
   sim::FakeModem modem{clock};
+  // The modem's reset line (task p24-01): the world's, because the modem on the other end of it
+  // is, and so its pulses are counted over every life of the Walter.
+  fakes::FakeModemResetLine modem_line;
   sim::FakeHttp http{clock};
   fakes::SimKeyValue kv;
   ScriptedBackend backend{clock};
@@ -336,6 +340,10 @@ struct WakeWorld {
     // The store dates its records from its own wall clock; a unit that has never attached
     // stores a 0 there, which is a case of its own and not the one most tests want.
     images.wall.give(1760000000);
+    // One modem, and one library in front of it (task p24-01, sim/modem_library.h): the sockets'
+    // calls go through the same door as the uplink's, and a pulse of the line resets the modem.
+    http.socket.library = &modem.library;
+    modem_line.on_pulse = [this] { modem.resetByLine(); };
   }
 
   // Anything the world has to do as time passes: the chip's radio booting after a reset, when
@@ -423,6 +431,11 @@ struct WakeWalter {
   core::flasher::Flasher flasher{board, clock, slots};
   core::settings::Settings settings{w.kv};
   core::uplink::Settings modem_settings{};
+  // The rule every call into the modem's library is held to (task p24-01,
+  // core/uplink/modem_calls.h): this boot's, on this boot's clock, told whether the boot is a
+  // wake from deep sleep - which main/ reads off the sleeper and the bench off the world.
+  core::uplink::ModemCalls modem_calls{w.modem_line, clock,
+                                       w.woke != interfaces::WokeBy::kNotFromSleep};
   core::uplink::UplinkPolicy uplink{w.modem, clock, w.retained, modem_settings};
   fakes::FakeSleeper sleeper{w.clock, pins};
   FakeUplink server;  // the self-update trial's third condition (host_test/.../self_bench.h)
@@ -487,6 +500,9 @@ struct WakeWalter {
     REQUIRE(w.images.store.begin() == core::image::StoreError::kNone);
     // The modem is handed deadlines on *this* Walter's clock, which began now (sim/fake_modem.h).
     w.modem.walterBooted(w.clock.nowMs());
+    // ... and its library is this boot's, with this boot's rule in front of it (task p24-01).
+    w.modem.library.booted(&modem_calls);
+    uplink.watchCalls(&modem_calls);
     // And the network's clock has been running while the Walter slept.
     w.modem.time_epoch = kNetworkEpoch + static_cast<std::uint32_t>(w.clock.nowMs() / 1000u);
     // main/'s own order: the pins safe, the holds released, the wake cause read, safe again.
@@ -609,6 +625,8 @@ struct WakeWalter {
     CHECK(pins.violations.empty());
     // The scripted backend outlives this life: its pointer to this one's duty cycle must not.
     w.backend.duty = nullptr;
+    // And neither must the library's pointer to this life's rule.
+    w.modem.library.calls = nullptr;
 #if WALTER_AGENT
     // This life's console is about to go; the library's sink must not reach it afterwards (the
     // platform's own destructor takes the sink away, but it runs after the console's), and

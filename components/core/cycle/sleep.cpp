@@ -1,5 +1,6 @@
 #include "core/cycle/sleep.h"
 
+#include "core/cycle/modem_unanswered.h"
 #include "core/cycle/wake_progress.h"
 
 namespace core {
@@ -170,6 +171,20 @@ void Sleep::journal(Wrote what, const SleepResult& r, const power::Decision& d, 
   (void)journal_->append(update::kind::kDutyCycle, bytes, kPayloadBytes);
 }
 
+void Sleep::journalUnanswered() {
+  const uplink::Unanswered* none = uplink_.unanswered();
+  if (none == nullptr || unanswered_said_) return;
+  unanswered_said_ = true;
+  if (journal_ == nullptr) return;
+  interfaces::WallTime now{};
+  const std::uint32_t at_epoch = wall_.now(&now) ? now.epoch : 0;
+  const uplink::ModemCalls* calls = uplink_.calls();
+  std::uint8_t bytes[kUnansweredPayloadBytes];
+  encodeUnanswered(*none, calls != nullptr && calls->wokeFromSleep(), wake_.info().wakes, at_epoch,
+                   bytes);
+  (void)journal_->append(update::kind::kModemUnanswered, bytes, kUnansweredPayloadBytes);
+}
+
 std::uint32_t Sleep::dueIn(std::uint32_t interval_s) const {
   // The clock starts at zero at every wake from deep sleep (interfaces/clock.h), so what it says
   // is how long ago this wake began. To the nearest second and not down to it, so that the half
@@ -254,8 +269,18 @@ SleepResult Sleep::sleepFor(std::uint32_t seconds, const power::Decision& decisi
     r.journalled = journal_ != nullptr;
   }
 
-  // 4. The modem down: always safe to call, and this is the way out of every wake.
+  // 4. The modem down, on the way out of every wake - **and by a way that always returns** (task
+  // p24-01). On 27 December 2026 this line was a call into the modem's library with no deadline,
+  // made after that library had timed a dial out, and it never came back: the unit stayed awake
+  // for forty-six hours. core/uplink/modem_calls.h decides the way now (`wayDown`): the modem's own
+  // answer where the library may still be asked; its reset line where that call is not answered;
+  // nothing more where an earlier call of this boot was not and the line has been pulsed already;
+  // and the line at a boot that is not a wake from deep sleep and never started the library,
+  // because the modem is not reset with the chip.
   uplink_.takeDown();
+  // ... and what the journal keeps of a call that was not answered, the take-down's included:
+  // which call, in which wake, that the modem was reset by its line. Once a boot.
+  journalUnanswered();
 
   // 5. The pins safe, and then held (§2 rules 1 and 5), with the radio's line given the chip's
   // pull-up when it is to wake us.

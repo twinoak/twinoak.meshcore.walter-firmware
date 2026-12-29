@@ -82,11 +82,15 @@ TEST_CASE("agent calls says what the modem said in the newest failed call") {
   INFO(said);
   // The list is still the list: a call that did not come back 2xx, with nothing answered.
   CHECK(has(said, "did not come back 2xx"));
-  CHECK(has(said, "nothing answered, the connection closed before the body was complete"));
+  // Since task p24-01 a command the library gave up on is the last thing asked of the modem in
+  // that boot, and the call it happened in says so; the calls after it say the same and ask
+  // nothing, so the record under the list stays the one of the call the modem went silent in.
+  CHECK(has(said, "nothing answered, the modem did not answer a call and was reset by its line"));
+  CHECK(bench.world.modem_line.pulses == 1);
   // And under it, what the modem said in it - which nothing of this firmware could say before.
   const std::string record = receivingOf(said);
   REQUIRE_FALSE(record.empty());
-  CHECK(has(record, "what the modem said in it"));
+  CHECK(has(record, "what the modem said in it (config)"));
   CHECK(has(record, "on socket "));
   CHECK(has(record, "bytes sent"));
   CHECK(has(record, "3 receives answered \"nothing buffered yet\""));

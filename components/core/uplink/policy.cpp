@@ -238,7 +238,9 @@ void UplinkPolicy::sequence(Result* result) {
   std::uint64_t deadline = deadlineFor(kPresentDeadlineMs);
   bool there = link_.present(deadline);
   noteReturn(deadline);
-  if (!there && !reset_used_ && roomFor(kModemResetDeadlineMs)) {
+  // The one remedy inside the wake - and not where the first `AT` was a call the library timed
+  // out: the line has been pulsed for it already and a second ask is what the rule forbids.
+  if (!there && unanswered() == nullptr && !reset_used_ && roomFor(kModemResetDeadlineMs)) {
     reset_used_ = true;
     deadline = deadlineFor(kModemResetDeadlineMs);
     link_.resetModem(deadline);
@@ -394,6 +396,8 @@ void UplinkPolicy::sequence(Result* result) {
       break;
     }
     if (where == Registration::kDenied) break;
+    // A modem that was reset by its line registers nowhere: no two minutes of waiting for it.
+    if (unanswered() != nullptr) break;
     const std::uint64_t now = clock_.nowMs();
     if (now >= registration_deadline) break;
     std::uint32_t wait = kRegistrationPollMs;
@@ -421,6 +425,7 @@ void UplinkPolicy::sequence(Result* result) {
     deadline = deadlineFor(kDataDeadlineMs);
     data = link_.dataReady(deadline);
     noteReturn(deadline);
+    if (unanswered() != nullptr) break;  // nobody will be asked again: no wait between asks
     if (!data && attempt + 1 < kDataTries) clock_.delayMs(kDataRetryMs);
   }
   if (!data) {
@@ -438,6 +443,7 @@ void UplinkPolicy::sequence(Result* result) {
     noteReturn(deadline);
     if (answered) result->time = when;
     if (answered && when.origin == interfaces::TimeOrigin::kNetwork) break;
+    if (unanswered() != nullptr) break;
     if (attempt + 1 < kTimeTries) clock_.delayMs(kTimeRetryMs);
   }
   // A time that is not the network's is not a time: the epoch goes with the verdict, so that
@@ -454,6 +460,17 @@ Result UplinkPolicy::bringUp(std::uint32_t budget_ms) {
   openBudget(budget_ms);
   Result result;
   sequence(&result);
+  // A call that was not answered (policy.h, under the sequence): whatever the step made of the
+  // false it was handed - no card, no data, even *up* where the step was one that never fails -
+  // the modem said nothing and is not asked again in this boot.
+  if (const Unanswered* none = unanswered()) {
+    result.unanswered = true;
+    result.unanswered_call = none->call;
+    result.up = false;
+    result.failure = Failure::kModemSilent;
+    if (result.reached == Step::kUp) result.reached = Step::kTime;
+    takeDown();
+  }
   finish(&result);
   return result;
 }

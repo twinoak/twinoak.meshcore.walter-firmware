@@ -97,6 +97,9 @@ const char* ota_state_name(esp_ota_img_states_t state) {
 // The real things, with static storage: they live as long as the firmware runs, and nothing here
 // is allocated after start-up.
 platform::EspPins g_pins;
+// The modem's own reset line (task p24-01, interfaces/modem_reset.h): the one way to put the modem
+// down that needs no answer from it. Pulsed by core/uplink/modem_calls.h and by nothing else.
+platform::EspModemResetLine g_modem_reset;
 platform::EspClock g_clock;
 platform::RtcRetained g_retained;
 platform::EspRestart g_restart;
@@ -361,8 +364,20 @@ extern "C" void app_main() {
   // that is all; the library itself is started by the first call that needs it, so a wake the
   // backoff skips costs the modem nothing. When the modem runs is the wake cycle's business
   // (task p3-05), and until then `lte up` on the console is the only thing that brings it up.
-  static modem::WalterUplink modem_driver(g_clock);
+  //
+  // **And every call into the library goes through one door** (task p24-01,
+  // components/modem/include/modem/walter_door.h, rail R26), which holds the rule of
+  // core/uplink/modem_calls.h: after one call the library timed out, the modem is reset by its
+  // line and the library is not called again in this boot. The rule is told whether this boot is
+  // a wake from deep sleep - the sleeper read that above - because a boot that is not one, and
+  // never starts the library, puts the modem down by its line before it sleeps: the modem is not
+  // reset with the chip.
+  static core::uplink::ModemCalls modem_calls(
+      g_modem_reset, g_clock, g_sleeper.wokeBy() != interfaces::WokeBy::kNotFromSleep);
+  static modem::WalterDoor modem_door(modem_calls, g_clock);
+  static modem::WalterUplink modem_driver(modem_door, g_clock);
   static core::uplink::UplinkPolicy uplink(modem_driver, g_clock, g_retained);
+  uplink.watchCalls(&modem_calls);
   uplink.begin();
   {
     const core::uplink::Status& u = uplink.status();

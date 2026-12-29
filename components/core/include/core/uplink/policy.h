@@ -40,6 +40,12 @@
 //                               uplink that came up without a time is up, and the time is
 //                               reported beside it (core/uplink/clock_window.h).
 //
+// **And a call that was not answered ends the sequence wherever it is** (task p24-01,
+// core/uplink/modem_calls.h): the library timed a command out, the modem was reset by its line,
+// and nothing more is asked of it before the next boot. That is `modem-silent` whichever step it
+// happened at - the SIM and the network said nothing about themselves - and the remedy the
+// table gives for it, *a modem reset, once per wake*, is the line's pulse and not a second ask.
+//
 // -- the budget --------------------------------------------------------------------------------
 //
 // One number, handed in by the wake cycle (task p3-05), is how long this wake may spend on the
@@ -88,6 +94,7 @@
 
 #include "core/uplink/clock_window.h"
 #include "core/uplink/failure.h"
+#include "core/uplink/modem_calls.h"
 #include "core/uplink/psm.h"
 #include "interfaces/clock.h"
 #include "interfaces/retained.h"
@@ -265,6 +272,11 @@ struct Result {
   bool overran = false;     // a call came back after its deadline (the real modem can)
   bool modem_reset = false; // the one reset this wake was allowed
   bool rat_changed = false;
+  // A call into the modem's library was not answered (task p24-01, core/uplink/modem_calls.h):
+  // the modem was reset by its line, the failure is `modem-silent` whichever step it was at, and
+  // `unanswered_call` is the library's function, for the console. Empty when none was.
+  bool unanswered = false;
+  const char* unanswered_call = "";
   std::uint32_t spent_ms = 0;
   // `no-time` is not a failure of the uplink: it is reported here, beside it.
   interfaces::NetworkTime time{};
@@ -367,6 +379,17 @@ class UplinkPolicy {
   // The radio off. Always safe to call, and called on every way out of a wake.
   void takeDown();
 
+  // The rule every call into the modem's library is held to, when main/ built one (task p24-01,
+  // core/uplink/modem_calls.h): this class reads it - a call that was not answered ends the
+  // sequence as `modem-silent` - and so do the sleep, which journals it, and `lte`. nullptr - the
+  // default - is a build or a test without one, and then nothing here changes.
+  void watchCalls(const ModemCalls* calls) { calls_ = calls; }
+  const ModemCalls* calls() const { return calls_; }
+  // The one call of this boot that was not answered, or nullptr when every call was.
+  const Unanswered* unanswered() const {
+    return calls_ != nullptr && calls_->unanswered().happened ? &calls_->unanswered() : nullptr;
+  }
+
   interfaces::UplinkState state() const;
 
   // The four questions worth asking once it is up. Each spends from the same budget and returns
@@ -420,6 +443,7 @@ class UplinkPolicy {
   interfaces::Uplink& link_;
   interfaces::Clock& clock_;
   interfaces::Retained& retained_;
+  const ModemCalls* calls_ = nullptr;
   Settings settings_;
   Record record_{};
   Status status_{};

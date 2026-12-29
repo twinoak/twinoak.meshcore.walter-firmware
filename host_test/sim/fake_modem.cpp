@@ -42,6 +42,8 @@ interfaces::Identity FakeModem::makeIdentity() {
 
 void FakeModem::walterBooted(std::uint64_t world_ms) {
   base_ms_ = world_ms;
+  // The library's state is RAM: a boot has not started it until present() does.
+  library_started_ = false;
   // A wake begins, and nothing of the attach before the sleep is timed from: the radio was taken
   // down on the way out of that wake (core/cycle/sleep.h), so there is nothing left to time.
   attached_ = false;
@@ -93,12 +95,25 @@ bool FakeModem::dataNow() const {
 }
 
 interfaces::UplinkState FakeModem::state() const {
+  // A call was not answered in this boot: down, for a reason of its own, as the board's is.
+  if (library.calls != nullptr && !library.calls->mayAsk()) {
+    return interfaces::UplinkState::kUnanswered;
+  }
   if (!started_ || op_ != interfaces::OpState::kFull) return interfaces::UplinkState::kDown;
   if (!registeredNow()) return interfaces::UplinkState::kSearching;
   return dataNow() ? interfaces::UplinkState::kUp : interfaces::UplinkState::kRegistered;
 }
 
 bool FakeModem::present(std::uint64_t deadline_ms) {
+  // The board's present() is two calls: the library started, when it has not been, and the bare
+  // `AT` (components/modem/walter_uplink.cpp).
+  if (!library_started_) {
+    ModemLibrary::Call begin(&library, "begin");
+    if (!begin.goesOn()) return false;
+    library_started_ = true;
+  }
+  ModemLibrary::Call call(&library, "checkComm");
+  if (!call.goesOn()) return false;
   ++presents;
   // A deaf modem is one the deadline has to catch: that is the whole of `modem-silent`.
   if (!answers()) {
@@ -111,6 +126,8 @@ bool FakeModem::present(std::uint64_t deadline_ms) {
 }
 
 bool FakeModem::resetModem(std::uint64_t deadline_ms) {
+  ModemLibrary::Call call(&library, "reset");
+  if (!call.goesOn()) return false;
   ++resets;
   // A modem that is dead rather than merely wedged does not come back from a reset either: the
   // wait for its `+SYSSTART` runs to the deadline, as the real one's would.
@@ -125,10 +142,13 @@ bool FakeModem::resetModem(std::uint64_t deadline_ms) {
   deaf_until_reset = false;
   forgetEverything();
   started_ = true;
+  library_started_ = true;
   return true;
 }
 
 interfaces::SimState FakeModem::sim(std::uint64_t deadline_ms) {
+  ModemLibrary::Call call(&library, "getSIMState");
+  if (!call.goesOn()) return interfaces::SimState::kUnknown;
   ++sims;
   if (!answers() || !sim_answers) {
     spend(0xFFFFFFFFu, deadline_ms);
@@ -142,6 +162,8 @@ interfaces::SimState FakeModem::sim(std::uint64_t deadline_ms) {
 }
 
 interfaces::SimUnlock FakeModem::unlockSim(const char* pin, std::uint64_t deadline_ms) {
+  ModemLibrary::Call call(&library, "unlockSIM");
+  if (!call.goesOn()) return interfaces::SimUnlock::kFailed;
   ++unlocks;
   if (!answers() || !unlock_answers) {
     spend(0xFFFFFFFFu, deadline_ms);
@@ -156,6 +178,8 @@ interfaces::SimUnlock FakeModem::unlockSim(const char* pin, std::uint64_t deadli
 }
 
 bool FakeModem::rat(std::uint64_t deadline_ms, interfaces::Rat* out) {
+  ModemLibrary::Call call(&library, "getRAT");
+  if (!call.goesOn()) return false;
   ++rats_read;
   if (!answers()) {
     spend(0xFFFFFFFFu, deadline_ms);
@@ -167,6 +191,8 @@ bool FakeModem::rat(std::uint64_t deadline_ms, interfaces::Rat* out) {
 }
 
 bool FakeModem::setRat(interfaces::Rat rat, std::uint64_t deadline_ms) {
+  ModemLibrary::Call call(&library, "setRAT");
+  if (!call.goesOn()) return false;
   ++rats_set;
   if (!answers() || !rat_settable) {
     spend(0xFFFFFFFFu, deadline_ms);
@@ -178,6 +204,8 @@ bool FakeModem::setRat(interfaces::Rat rat, std::uint64_t deadline_ms) {
 }
 
 bool FakeModem::opState(interfaces::OpState state, std::uint64_t deadline_ms) {
+  ModemLibrary::Call call(&library, "setOpState");
+  if (!call.goesOn()) return false;
   ++op_states;
   if (!answers()) {
     spend(0xFFFFFFFFu, deadline_ms);
@@ -198,6 +226,8 @@ bool FakeModem::opState(interfaces::OpState state, std::uint64_t deadline_ms) {
 }
 
 bool FakeModem::definePdp(const char* apn, std::uint64_t deadline_ms) {
+  ModemLibrary::Call call(&library, "definePDPContext");
+  if (!call.goesOn()) return false;
   ++pdps;
   (void)apn;
   if (!answers() || !pdp_definable) {
@@ -208,6 +238,8 @@ bool FakeModem::definePdp(const char* apn, std::uint64_t deadline_ms) {
 }
 
 bool FakeModem::attach(std::uint64_t deadline_ms) {
+  // No call of the library's on the board, and none after one that was not answered.
+  if (library.calls != nullptr && !library.calls->mayAsk()) return false;
   ++attaches;
   if (!answers() || !attachable) {
     spend(0xFFFFFFFFu, deadline_ms);
@@ -220,6 +252,11 @@ bool FakeModem::attach(std::uint64_t deadline_ms) {
 }
 
 interfaces::Registration FakeModem::registration() {
+  // The library's buffered state: no command, so nothing that can go unanswered - and nothing
+  // that is asked once a call has.
+  if (library.calls != nullptr && !library.calls->mayAsk()) {
+    return interfaces::Registration::kNotSearching;
+  }
   ++registrations;
   if (!answers()) return interfaces::Registration::kUnknown;
   if (op_ != interfaces::OpState::kFull || !attached_) {
@@ -236,6 +273,8 @@ interfaces::Registration FakeModem::registration() {
 }
 
 bool FakeModem::dataReady(std::uint64_t deadline_ms) {
+  ModemLibrary::Call call(&library, "getPDPAddress");
+  if (!call.goesOn()) return false;
   ++data_asks;
   if (!answers()) {
     spend(0xFFFFFFFFu, deadline_ms);
@@ -246,6 +285,8 @@ bool FakeModem::dataReady(std::uint64_t deadline_ms) {
 }
 
 bool FakeModem::networkTime(std::uint64_t deadline_ms, interfaces::NetworkTime* out) {
+  ModemLibrary::Call call(&library, "getClock");
+  if (!call.goesOn()) return false;
   ++time_asks;
   if (!answers()) {
     spend(0xFFFFFFFFu, deadline_ms);
@@ -266,6 +307,8 @@ bool FakeModem::networkTime(std::uint64_t deadline_ms, interfaces::NetworkTime* 
 }
 
 bool FakeModem::signal(std::uint64_t deadline_ms, interfaces::Signal* out) {
+  ModemLibrary::Call call(&library, "getSignalQuality");
+  if (!call.goesOn()) return false;
   ++signals;
   if (!answers() || !signal_answered) {
     spend(0xFFFFFFFFu, deadline_ms);
@@ -277,6 +320,8 @@ bool FakeModem::signal(std::uint64_t deadline_ms, interfaces::Signal* out) {
 }
 
 bool FakeModem::identity(std::uint64_t deadline_ms, interfaces::Identity* out) {
+  ModemLibrary::Call call(&library, "getIdentity");
+  if (!call.goesOn()) return false;
   ++identities;
   if (!answers() || !identity_answered) {
     spend(0xFFFFFFFFu, deadline_ms);
@@ -289,6 +334,8 @@ bool FakeModem::identity(std::uint64_t deadline_ms, interfaces::Identity* out) {
 
 bool FakeModem::powerSaving(const interfaces::PowerSavingRequest& request,
                             std::uint64_t deadline_ms, interfaces::PowerSavingGrant* out) {
+  ModemLibrary::Call call(&library, "configPSM");
+  if (!call.goesOn()) return false;
   ++power_savings;
   last_request = request;
   if (!answers() || !power_saving_answered) {
@@ -309,7 +356,27 @@ bool FakeModem::powerSaving(const interfaces::PowerSavingRequest& request,
   return true;
 }
 
+void FakeModem::resetByLine() {
+  ++line_resets;
+  stopSearching();
+  unlocked_ = false;
+  op_ = interfaces::OpState::kOff;
+  attached_ = false;
+  attached_at_ms_ = 0;
+  registered_at_ms_ = 0;
+  was_registered_ = false;
+  time_asked_ = 0;
+}
+
 void FakeModem::takeDown() {
+  // How the modem goes down is the rule's decision when the bench has one, exactly as it is the
+  // board's (components/modem/walter_uplink.cpp, takeDown): by asking, by the line, or not at all.
+  if (library.calls != nullptr) {
+    last_way_down = library.calls->wayDown(library_started_);
+    if (last_way_down != core::uplink::WayDown::kAsk) return;
+  }
+  ModemLibrary::Call call(&library, "setOpState", true);
+  if (!call.goesOn()) return;
   ++take_downs;
   stopSearching();
   op_ = interfaces::OpState::kOff;
@@ -320,6 +387,7 @@ void FakeModem::takeDown() {
 void FakeModem::forgetEverything() {
   stopSearching();
   started_ = false;
+  library_started_ = false;
   unlocked_ = false;
   op_ = interfaces::OpState::kOff;
   attached_ = false;

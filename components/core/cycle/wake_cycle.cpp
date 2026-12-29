@@ -872,7 +872,10 @@ void WakeCycle::stepUplink() {
   known_.uplink.spent_ms = r.spent_ms;
   if (!r.up) {
     finish(Step::kUplink, Outcome::kFailed, uplink::describe(r.failure));
-    sentNothing(interfaces::Reached::kNoUplink);
+    // A call the modem's library timed out has a word of its own (task p24-01): *no uplink* is
+    // what a mast in a valley says, and this is not that.
+    sentNothing(r.unanswered ? interfaces::Reached::kModemUnanswered
+                             : interfaces::Reached::kNoUplink);
     return;
   }
   // The uplink came up: the first of `wake`'s three letters, into this wake's own entry in
@@ -965,6 +968,13 @@ void WakeCycle::stepBackend() {
   pass_.reached = pass_.exchanged == interfaces::Exchanged::kFailed ? interfaces::Reached::kUnsaid
                                                                    : answer_.reached;
   pass_.jobs_ran = answer_.jobs_ran;
+  // **Unless a call into the modem's library went unanswered while it ran** (task p24-01,
+  // core/uplink/modem_calls.h): then whatever was not answered by the server was not answered for
+  // that reason, and the record says so instead of *it did not say*. A heartbeat that was answered
+  // before it stays answered; the journal's own entry has the rest.
+  if (uplink_.unanswered() != nullptr && pass_.reached != interfaces::Reached::kAnswered) {
+    pass_.reached = interfaces::Reached::kModemUnanswered;
+  }
   pass_.owed_s = pass_.reached == interfaces::Reached::kWait ? answer_.sleep_at_least_s : 0;
   // ... and into this wake's own entry in retained storage, so that a boot later the list says
   // why this wake sent nothing (task p13-02). The seam's word overwrites step 6's, which is the

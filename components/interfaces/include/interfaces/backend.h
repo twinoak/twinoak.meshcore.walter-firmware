@@ -340,6 +340,11 @@ enum class Reached : std::uint8_t {
   // enum and not beside it so that the journal, the wake record and `wake`'s list have one
   // vocabulary for *why nothing was sent* and not two.
   kUplinkBackoff = 7,
+  // nothing was sent: a call into the modem's library was not answered in this wake, the modem
+  // was reset by its line and nothing more was asked of it (task p24-01,
+  // core/uplink/modem_calls.h). Written by the wake cycle, as the one above is: the uplink's own
+  // word for why the seam was not reached, or was reached and could send nothing.
+  kModemUnanswered = 8,
   kCount,
 };
 
@@ -354,6 +359,7 @@ inline const char* describe(Reached reached) {
     case Reached::kHalted: return "halted on a 401";
     case Reached::kElse: return "nothing to send";
     case Reached::kUplinkBackoff: return "the uplink's backoff";
+    case Reached::kModemUnanswered: return "a modem call was not answered";
     case Reached::kCount: break;
   }
   return "?";

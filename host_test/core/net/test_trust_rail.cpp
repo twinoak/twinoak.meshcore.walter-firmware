@@ -81,7 +81,14 @@ TEST_CASE("the library's validation levels: only URL_AND_CA is named, in one fil
   for (const fs::path& p : firmwareSources()) {
     const std::string source = readFile(p);
     for (const Hit& h : codeLinesWith(source, repoRelative(p), "WALTER_MODEM_TLS_VALIDATION_")) validation.push_back(h);
-    for (const Hit& h : codeLinesWith(source, repoRelative(p), "tlsConfigProfile")) configure.push_back(h);
+    // The call itself. Since task p24-01 every call into the library is made inside the door's
+    // ask(), which is given the call's name on the line above - so the name alone is on two
+    // lines, and what is counted is the line that makes the call.
+    for (const Hit& h : codeLinesWith(source, repoRelative(p), "WalterModem::tlsConfigProfile")) configure.push_back(h);
+    for (const Hit& h : codeLinesWith(source, repoRelative(p), "tlsConfigProfile")) {
+      CHECK_MESSAGE(h.file == "components/modem/walter_tls.cpp",
+                    h.file << ":" << h.line << ": tlsConfigProfile named outside walter_tls.cpp");
+    }
   }
   // Every mention of a validation level is the full one, and they are all in the one file.
   REQUIRE_FALSE(validation.empty());

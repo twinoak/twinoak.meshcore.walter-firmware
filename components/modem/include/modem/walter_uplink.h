@@ -1,5 +1,6 @@
 // interfaces::Uplink over `walter-modem` (task p3-01): the one place in this firmware that names
-// a WalterModem symbol. Thin on purpose - each method is the library calls and the mapping of
+// a WalterModem symbol (with walter_tls.cpp beside it, and every call of either made through the
+// one door of modem/walter_door.h since task p24-01). Thin on purpose - each method is the library calls and the mapping of
 // their results - because nothing here can be tested without a SIM and a tower. The sequence,
 // the deadlines, the budget and the backoff are core/uplink/policy.h, which is tested on the
 // host against host_test/sim/fake_modem.h.
@@ -63,6 +64,42 @@
 // after as well and reports the overrun. The static_assert below holds the library's own
 // configuration to the ceiling the policy's budget was sized for, so that a Kconfig change
 // cannot quietly make the budget a lie.
+//
+// **What that left out, and what happened on 27 December 2026** (task p24-01). The paragraph
+// above is true of a call the modem answers, and of one it never answers. It said nothing of the
+// third case: a call the library has given up on, **answered afterwards**. The library gives up by
+// handing its caller a time-out and moving on to the next command; it does not tell the modem
+// anything, and the modem is still working on the first. When that answer arrives the library
+// takes it for the answer to whatever command is current - or, with no command current, finishes
+// one that has no caller (`_finishQueueProcessing` on an item nobody waits for; the lock's
+// `SYNC_LOCK_NOTIFIED` set with no waiter). From then on a blocking call can wait for ever: the
+// condition variable has no time-out, and the notification it is waiting for was spent.
+//
+// Wake 2114 of the unit on the roof did exactly that. `socketDial` was handed a connection
+// time-out of 30 s (components/modem/walter_tls.cpp, kSocketConnectTimeoutS as it was), which is
+// the library's own command time-out to the millisecond; the host answered nothing; the library
+// gave up at 30 s and the modem's `ERROR` came a moment after. The next call was the socket's
+// close, and after it the take-down - neither came back, the wake never reached its sleep, and
+// the board sat with the modem registered until a person pulled the plug. Nothing in this
+// firmware bounded it: the wake's guard is ticked from the main task, which was the one waiting.
+//
+// So, since that task:
+//
+//   * **every call goes through one door** (modem/walter_door.h), which hands the library a
+//     response of its own and reads from it whether the call was answered, refused, or **not
+//     answered** - the library's time-out, or a `begin()` that came back false;
+//   * **a call that was not answered is the last one of its boot** (core/uplink/modem_calls.h).
+//     The library's state cannot be trusted after it and cannot be put right from outside, and
+//     the only thing that puts the modem right is its reset line, so that is pulsed there and
+//     then (platform/pins.h, EspModemResetLine) and nothing is asked again before the next boot.
+//     Everything above reads an uplink that is down, with the reason: `state()` here,
+//     `TlsOpen::kModemUnanswered`, the policy's `unanswered()`;
+//   * **no figure handed to the modem is the library's own time-out or more.** The dial's is 20 s
+//     with a static assertion that it ends ten seconds before the library does, so the modem's
+//     answer has somewhere to land (walter_tls.h).
+//
+// Rail R26 of tools/check_rails.py holds the first of those: a `WalterModem::` call written
+// outside the door fails the build's first step.
 #pragma once
 
 #include <cstdint>
@@ -72,6 +109,7 @@
 #include "core/uplink/policy.h"
 #include "interfaces/clock.h"
 #include "interfaces/uplink.h"
+#include "modem/walter_door.h"
 
 #if defined(CONFIG_WALTER_MODEM_CMD_TIMEOUT_MS) && \
     defined(CONFIG_WALTER_MODEM_DEFAULT_CMD_ATTEMPTS)
@@ -93,7 +131,11 @@ constexpr int kModemUartPort = 2;
 
 class WalterUplink final : public interfaces::Uplink {
  public:
-  explicit WalterUplink(interfaces::Clock& clock) : clock_(clock) {}
+  // `door`: the one way into the library (modem/walter_door.h), which main/ builds once and this
+  // object, the TLS socket and the certificate store all go through.
+  WalterUplink(WalterDoor& door, interfaces::Clock& clock) : door_(door), clock_(clock) {}
+
+  WalterDoor& door() const { return door_; }
 
   // Whether the library has been started in this boot. present() starts it when it has not,
   // which is how a wake the backoff skips costs the modem nothing at all.
@@ -121,7 +163,10 @@ class WalterUplink final : public interfaces::Uplink {
  private:
   // Is there any point in beginning a call: false when the deadline has already passed.
   bool before(std::uint64_t deadline_ms) const { return clock_.nowMs() < deadline_ms; }
+  // The library's buffered registration state, through the door: no command, no air time.
+  interfaces::Registration registrationNow() const;
 
+  WalterDoor& door_;
   interfaces::Clock& clock_;
   bool started_ = false;
   interfaces::OpState op_ = interfaces::OpState::kOff;

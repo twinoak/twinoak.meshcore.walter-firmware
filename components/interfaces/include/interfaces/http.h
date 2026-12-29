@@ -104,7 +104,17 @@ enum class HttpOutcome : std::uint8_t {
   // that went unanswered - therefore read on the console as a server that hung up. One of the two
   // sentences is about the other end and the other is about this board's modem.
   kSocketFailed = 13,
+  // A call into the modem's library was not answered, in this request or earlier in this boot:
+  // the modem was reset by its line and nothing more is asked of it before the next boot (task
+  // p24-01, interfaces/tls_socket.h, TlsOpen::kModemUnanswered). Fourteen, and the last a
+  // record's nibble has room for but one (core/net/call_record.h, walter_agent/call_log.h).
+  kModemUnanswered = 14,
 };
+
+// The last of them, for the two records that keep an outcome in four bits and read anything
+// past it as *not written by this firmware*.
+constexpr HttpOutcome kHttpOutcomeLast = HttpOutcome::kModemUnanswered;
+static_assert(static_cast<std::uint8_t>(kHttpOutcomeLast) <= 0x0F, "an outcome is kept in a nibble");
 
 inline const char* describe(HttpOutcome outcome) {
   switch (outcome) {
@@ -122,6 +132,7 @@ inline const char* describe(HttpOutcome outcome) {
     case HttpOutcome::kTrustFailed: return "the roots could not be loaded into the modem";
     case HttpOutcome::kDialRefused: return "the modem refused the connection: the host was unreachable or the TLS handshake failed (the library does not say which)";
     case HttpOutcome::kSocketFailed: return "the modem stopped answering for this socket before the body was complete";
+    case HttpOutcome::kModemUnanswered: return "the modem did not answer a call and was reset by its line: nothing more is asked of it before the next boot";
   }
   return "?";
 }

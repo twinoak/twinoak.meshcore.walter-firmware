@@ -141,8 +141,20 @@ interfaces::TlsOpen FakeTlsSocket::open(const char* host, std::uint16_t, std::ui
   last_root = root;
   last_host = host != nullptr ? host : "";
   if (open_) return interfaces::TlsOpen::kBusy;
+  // A call into the library that was not answered earlier in this boot: nothing is tried, and
+  // the answer is its own (components/modem/walter_tls.cpp, open()).
+  if (modemUnanswered()) return interfaces::TlsOpen::kModemUnanswered;
   if (no_uplink) return interfaces::TlsOpen::kNoUplink;
   if (root >= core::net::tlsRootCount()) return interfaces::TlsOpen::kNoSuchRoot;
+  // The dial, which is the call that was left unanswered on 27 December 2026. Left unanswered it
+  // has cost the library's whole time-out by the time this line returns, and the rule has had
+  // the modem reset by its line.
+  ModemLibrary::Call dial(library, "socketDial");
+  if (dial.unanswered()) return interfaces::TlsOpen::kModemUnanswered;
+  if (!dial.goesOn()) {
+    ++connect_failures;
+    return interfaces::TlsOpen::kDialRefused;
+  }
   if (!spend(connect_ms, deadline_ms)) return interfaces::TlsOpen::kTimeout;
   std::uint8_t chain_root = 0;
   if (!server_.rootOf(last_host, &chain_root)) {
@@ -183,6 +195,8 @@ bool FakeTlsSocket::send(const std::uint8_t* data, std::size_t size, std::uint64
   if (!open_ || data == nullptr) return false;
   // The board, when a late close had set the flag: `send` stops and the request never goes out.
   if (closedNow()) return false;
+  ModemLibrary::Call call(library, "socketSend");
+  if (!call.goesOn()) return false;
   if (!spend(piece_ms, deadline_ms)) return false;
   request_.append(reinterpret_cast<const char*>(data), size);
   if (!answered_ && requestComplete()) {
@@ -243,6 +257,12 @@ interfaces::TlsRecv FakeTlsSocket::receive(std::uint8_t* out, std::size_t max, s
                                            std::uint64_t deadline_ms) {
   if (got != nullptr) *got = 0;
   if (!open_ || out == nullptr || got == nullptr) return interfaces::TlsRecv::kError;
+  // One receive of this fake's is the board's whole loop of them, and so one call of the
+  // library's here: not asked after a call that was not answered, and left unanswered when the
+  // script says so - by name, or by the stall below, whose `receive_state` 2 **is** the library's
+  // own time-out (task p24-01).
+  ModemLibrary::Call call(library, "socketReceive");
+  if (!call.goesOn()) return interfaces::TlsRecv::kError;
   // -- the scripted modem first (task p15-02) ------------------------------------------------
   // The asks the board's own receive loop makes and answers before a byte of the response is
   // handed over: the polls that say *nothing buffered yet*, and then the one command the modem
@@ -262,6 +282,7 @@ interfaces::TlsRecv FakeTlsSocket::receive(std::uint8_t* out, std::size_t max, s
     // the wall is read before a receive and not during it (interfaces/tls_socket.h), so a 30 s
     // stall happens under a 15 s piece deadline and comes out as kError and not as a timeout.
     hang(receive_hangs_ms);
+    if (receive_state == core::net::kCallStateNoAnswer) call.wasLeftUnanswered();
     if (record_ != nullptr) {
       record_->receiveFailed(clock_.nowMs(), static_cast<std::uint32_t>(clock_.nowMs() - asked),
                              receive_state, receive_cme);
@@ -313,6 +334,8 @@ void FakeTlsSocket::close() {
   if (!open_) return;  // a refused open costs no connection and settles nothing
   ++closes;
   open_ = false;
+  // AT+SQNSH, when the library may still be asked; the socket is gone either way.
+  { ModemLibrary::Call call(library, "socketClose"); }
   endConnection();
 }
 

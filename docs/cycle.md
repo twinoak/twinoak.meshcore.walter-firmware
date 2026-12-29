@@ -193,6 +193,7 @@ all of them test for *failed* and nothing else).
 | `a wait still owed` | a backoff or a `Retry-After` the agent's loop is still inside. The seconds left go with it |
 | `no uplink` | there was no uplink to send it over |
 | `the uplink's backoff` | the modem was not brought up at all this wake, because the uplink's own backoff said not to (`core/uplink/policy.h`, `mayTry()`). **Written by the wake cycle, never by the seam** — step 8 needs step 6, so a wake the backoff skipped reaches no backend to answer for it (task p13-02) |
+| `a modem call was not answered` | a call into the modem's library was given up on by the library itself, in the uplink step or in a call of the backend's. The modem was reset by its line there and then and nothing more was asked of it in that boot (*A call that was not answered*, below). **Written by the wake cycle, never by the seam**, like the one above |
 | `not configured` | this unit has no server to send it to — **what the null backend of this repository answers, every wake** |
 | `halted on a 401` | the server refused this unit's token and a person has to act (`server.token`) |
 | `nothing to send` | nothing was sent for a reason this seam has no word for |
@@ -597,6 +598,33 @@ a unit with no download under way must not be saying it.
 A sleep is refused when the radio's update has a step in the air, when a transfer into the other
 application slot is open, or when this firmware is on trial. The wake then ends in
 `the sleep was refused`, the bound on the wake is what ends it, and the next boot resumes.
+
+### A call that was not answered (task p24-01)
+
+**A call into the modem's library that the library itself gave up on is the last call of that
+boot.** The modem is reset by its line there and then, nothing more is asked of it, every step
+that needs the uplink reads one that is down, and the wake goes on to its sleep. The next boot asks
+again. On 27 December 2026 a dial the library gave up on was answered by the modem a moment later,
+every call after it waited for ever — the take-down among them — and the unit sat awake with its
+modem registered until a person pulled the plug (`components/modem/include/modem/walter_uplink.h`,
+*the deadlines, honestly*).
+
+A call the modem **answers with an error** is not this: a refused connection, a wrong PIN, a
+network that says no are answers, and the next call is made as it always was.
+
+The sleep's fourth step **always leaves the modem down**, and how depends on what the boot did:
+by asking it, where the library was started and has answered everything; by its reset line, where
+that question is itself not answered; nothing more, where the line was pulsed earlier in the boot
+(never twice in one); by the line, at a boot that is **not** a wake from deep sleep and never
+started the library — after a crash the modem is in whatever state the life before left it in;
+and nothing at all at a wake from deep sleep that never started it, because the sleep before left
+it down.
+
+The unit says it in four places: the journal (`the modem did not answer` and the call by its name,
+the wake, and that the modem was reset by its line), `lte`, the line of `agent calls` for the call
+it happened in, and the wake's record (`nothing sent: a modem call was not answered`). The rule is
+`core/uplink/modem_calls.h`; every call goes through `modem/walter_door.h`, and rail R26 fails a
+call written anywhere else.
 
 ---
 
