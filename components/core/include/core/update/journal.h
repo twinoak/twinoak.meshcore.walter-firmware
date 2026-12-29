@@ -114,6 +114,11 @@ constexpr std::uint16_t kScannerSession = 0x000B;
 // that the modem was reset by its line. One entry a boot at most, and none for a wake in which
 // every call was answered.
 constexpr std::uint16_t kModemUnanswered = 0x000C;
+// **The wake before this boot was ended in a call into the modem's library that did not return**
+// (task p24-02, core/cycle/wake_watch.h and core/cycle/call_never_returned.h): which call, and
+// whether it was the second such end in a row. Written by the boot after, at its first step -
+// the task that ended that wake writes no flash.
+constexpr std::uint16_t kCallNeverReturned = 0x000D;
 }  // namespace kind
 
 struct Entry {

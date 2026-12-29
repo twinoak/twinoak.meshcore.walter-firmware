@@ -33,6 +33,7 @@
 #include "core/cycle/telemetry_ring.h"
 #include "core/cycle/wake_cycle.h"
 #include "core/cycle/wake_progress.h"
+#include "core/cycle/wake_watch.h"
 #include "core/flasher/flasher.h"
 #include "core/health/health.h"
 #include "core/image/store.h"
@@ -113,6 +114,12 @@ class ScriptedBackend final : public ifs::Backend {
   std::string hang_what;
   std::uint32_t hang_requests = 0;
   cyc::DutyCycle* duty = nullptr;  // the life of the Walter whose wake is being hung
+  // **A main task that is blocked, and not merely slow** (task p24-02): the hang waits and ticks
+  // nothing - no pump, no guard - which is a call that does not return, a lock nobody gives
+  // back. Only something outside this task can end that wake (core/cycle/wake_watch.h); `ended`
+  // is how a bench whose restart returns gets its exchange back.
+  bool blocked = false;
+  std::function<bool()> ended;
 
   // What it saw. A copy and not a pointer: the firmware's structure is a member of the WakeCycle
   // and is filled again at the next wake.
@@ -147,6 +154,15 @@ class ScriptedBackend final : public ifs::Backend {
       where.callIsOut(hang_what.c_str());
     } else if (hang == cyc::Doing::kJob) {
       where.jobIsRunning(hang_what.c_str(), hang_requests);
+    }
+    if (blocked) {
+      // Six hours a second at a time, which is *never* to every bound there is: the second task
+      // ends it, through the clock's waits, or nothing does.
+      for (int i = 0; i < 6 * 3600; ++i) {
+        if (ended && ended()) break;
+        clock_.delayMs(1000);
+      }
+      return ifs::Exchanged::kFailed;
     }
     // A second of simulated time a turn, bounded well past the longest bound a wake may have
     // (`core::cycle::kRaisedBoundMax`, 45 minutes): the guard is what ends this, never the count.
@@ -222,6 +238,7 @@ class ScriptedBackend final : public ifs::Backend {
     hang = cyc::Doing::kNothing;
     hang_what.clear();
     hang_requests = 0;
+    blocked = false;
   }
   const ifs::BackendKnowledge& last() const {
     REQUIRE(!seen.empty());
@@ -315,6 +332,14 @@ struct WakeWorld {
 #endif
   // Something else of the world that moves with the clock (a repeater's own clock).
   std::function<void(std::uint32_t)> on_tick;
+  // **The second task of the Walter that is running** (task p24-02, core/cycle/wake_watch.h): on
+  // a board a task of its own that asks once a second whatever the main task is doing; here it is
+  // run by the clock, at every wait of the firmware that begins a second or more after the last
+  // asking. A wait is the only place simulated time passes inside a call, so a call that never
+  // returns - which waits a second at a time - is asked about every second of it. Time a bench
+  // moves by hand (`clock.advance`, a sleep) asks nothing, as before.
+  std::function<void()> second_task;
+  std::uint64_t second_task_next_ms = 0;
 
   // What the next boot looks like.
   interfaces::WokeBy woke = interfaces::WokeBy::kNotFromSleep;
@@ -336,6 +361,10 @@ struct WakeWorld {
     clock.on_delay = [this](std::uint32_t ms) {
       settle();
       if (on_tick) on_tick(ms);
+      if (second_task && clock.nowMs() >= second_task_next_ms) {
+        second_task_next_ms = clock.nowMs() + 1000;
+        second_task();
+      }
     };
     // The store dates its records from its own wall clock; a unit that has never attached
     // stores a 0 there, which is a case of its own and not the one most tests want.
@@ -438,6 +467,10 @@ struct WakeWalter {
                                        w.woke != interfaces::WokeBy::kNotFromSleep};
   core::uplink::UplinkPolicy uplink{w.modem, clock, w.retained, modem_settings};
   fakes::FakeSleeper sleeper{w.clock, pins};
+  // The second place that asks whether this wake has to be ended (task p24-02): this life's, as
+  // main/ builds it - over this boot's clock, the record of why boots happen and the port. Its
+  // restart is the bench's one, so `restart.asked` counts whoever asked.
+  cyc::WakeWatch watch{clock, restart, health, sleeper};
   FakeUplink server;  // the self-update trial's third condition (host_test/.../self_bench.h)
 #if WALTER_AGENT
   // ... and the agent's reading of it (task p4-05): one heartbeat the server answered, when the
@@ -503,6 +536,13 @@ struct WakeWalter {
     // ... and its library is this boot's, with this boot's rule in front of it (task p24-01).
     w.modem.library.booted(&modem_calls);
     uplink.watchCalls(&modem_calls);
+    // ... and tells the second task which call is out (task p24-02), which the world's clock
+    // runs; a call that never returns comes back, on this bench, when that task has ended the
+    // wake and the restart returned.
+    modem_calls.tellOutside(&watch.call());
+    w.second_task = [this] { (void)watch.ask(); };
+    w.second_task_next_ms = 0;
+    w.modem.library.ended = [this] { return watch.ended(); };
     // And the network's clock has been running while the Walter slept.
     w.modem.time_epoch = kNetworkEpoch + static_cast<std::uint32_t>(w.clock.nowMs() / 1000u);
     // main/'s own order: the pins safe, the holds released, the wake cause read, safe again.
@@ -531,6 +571,9 @@ struct WakeWalter {
     // The scripted backend outlives a life of the Walter and the duty cycle does not: a hanging
     // exchange writes into *this* life's record and ticks *this* life's guard (task p15-06).
     w.backend.duty = duty.get();
+    w.backend.ended = [this] { return watch.ended(); };
+    // What decides the bound, told to the second task - before the arming, as in main/.
+    duty->guard().tellOutside(&watch.bound());
     // **Why the wake is worked out here and not in `begin()`.** main.cpp's order is
     // `duty.begin()` (main/main.cpp:492) and then the agent's `backend.begin()` (:614), and
     // since task p10-01 that order *matters*: the backend restores the agent library's state
@@ -625,8 +668,12 @@ struct WakeWalter {
     CHECK(pins.violations.empty());
     // The scripted backend outlives this life: its pointer to this one's duty cycle must not.
     w.backend.duty = nullptr;
+    w.backend.ended = nullptr;
     // And neither must the library's pointer to this life's rule.
     w.modem.library.calls = nullptr;
+    // ... nor the world's to this life's second task.
+    w.second_task = nullptr;
+    w.modem.library.ended = nullptr;
 #if WALTER_AGENT
     // This life's console is about to go; the library's sink must not reach it afterwards (the
     // platform's own destructor takes the sink away, but it runs after the console's), and
@@ -764,6 +811,31 @@ struct WakeBench {
     }
     walter->restart.does_not_return = false;
     return ended;
+  }
+
+  // **A wake ended from outside its own task** (task p24-02): a whole wake as `oneWake()` runs
+  // one, with a restart that does not return - so the pass stops where the second task stopped
+  // it, inside whatever it was inside, and the records are left as that reset leaves them. True
+  // when a restart ended it. The boot after is `bootAfterRestart()`.
+  bool wakeEndedByARestart(interfaces::WokeBy woke = interfaces::WokeBy::kTimer,
+                           core::health::ResetReason reset = core::health::ResetReason::kDeepSleepWake) {
+    boot(woke, reset);
+    walter->begin();
+    walter->restart.does_not_return = true;
+    bool ended = false;
+    try {
+      (void)walter->run();
+    } catch (const fakes::FakeRestart::Restarted&) {
+      ended = true;
+    }
+    walter->restart.does_not_return = false;
+    return ended;
+  }
+  // The boot a software restart leaves: not a wake from deep sleep, and whoever asked is what
+  // the retained record already says.
+  void bootAfterRestart() {
+    boot(interfaces::WokeBy::kNotFromSleep, core::health::ResetReason::kSoftware);
+    walter->begin();
   }
 
   // Every request type the radio was asked, over the whole life of the world.

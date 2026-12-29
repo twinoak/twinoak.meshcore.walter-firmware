@@ -218,6 +218,19 @@ not answer …`), the wake's line ends `nothing sent: a modem call was not answe
 says it at most wakes has a modem or a network worth looking at. A connection the far end simply
 refuses is not this, and costs nothing but the call.
 
+**A modem call that never comes back at all** is the third thing, and the worst: the unit's main
+work is stopped inside it and cannot give up. A second, small task in the unit watches for
+exactly that. Once a command to the modem has been out for 45 seconds - fifteen more than the
+modem's own software allows it - that task restarts the unit, and the wake after it starts
+afresh. The same task ends any wake that has run past its limit while the main work was stuck
+somewhere else. What is read afterwards: `journal` has *the wake before wake N was ended in a
+modem call* with the command's name and its seconds; `wake` shows that wake as a watchdog with
+*ended from outside its own task* under it; `reboots` names the command too. It counts as one
+failed attempt at the modem. If it happens twice running, the third wake leaves the modem off
+altogether, resets it by its line on the way to sleep, and the wake after that tries again - so
+a unit whose modem has stopped for good keeps sleeping, and keeps its radio supervised, instead
+of sitting awake until the battery is flat. A cable in the port does not hold this off.
+
 The backoff is counted in **wakes**, not in hours, because a Walter has no clock it can trust
 across a deep sleep. `lte` on the console says which failure it was and how many wakes until the
 next attempt.

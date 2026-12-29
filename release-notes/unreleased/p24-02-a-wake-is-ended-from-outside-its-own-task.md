@@ -1,0 +1,1 @@
+A unit whose modem software never comes back from a command no longer sits awake until the battery is flat: a second, small watcher inside the unit restarts it after 45 seconds, and the same watcher ends any wake that runs past its limit. `journal`, `wake` and `reboots` name the command. Tested against a simulated modem and in an emulator only; not yet on a board.

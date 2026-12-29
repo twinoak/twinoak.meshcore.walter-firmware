@@ -95,6 +95,7 @@ idf_component_register(
        # A call the modem's library timed out is the last one of its boot (task p24-01): the rule
        # the door of components/modem/ and the host tests' modem both go through.
        "uplink/modem_calls.cpp"
+       "uplink/call_in_hand.cpp"
        # The HTTPS client (task p3-02): the URL, HTTP/1.1 as bytes, the transport over a TLS
        # socket, the roots and their loader, the client, the download in ranges; and the fetch of
        # a release and the self-update trial's TLS handshake over them.
@@ -118,6 +119,8 @@ idf_component_register(
        "power/interval_policy.cpp"
        "cycle/wake_reason.cpp"
        "cycle/wake_guard.cpp"
+       "cycle/wake_watch.cpp"
+       "cycle/call_never_returned.cpp"
        "cycle/wake_room.cpp"
        "cycle/sleep.cpp"
        # ... and the journal's entry for a modem call that was not answered (task p24-01).

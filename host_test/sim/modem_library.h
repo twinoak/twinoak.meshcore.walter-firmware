@@ -21,6 +21,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -47,6 +48,19 @@ class ModemLibrary {
   // The take-down itself is left unanswered: it is `setOpState`, as bringing the radio up is,
   // and a test has to be able to choose the one on the way into the sleep.
   bool take_down_unanswered = false;
+  // **The call that does not come back** (task p24-02), and how many of them return first: the
+  // library's caller waits on a condition variable with no time-out, and this is that wait. It
+  // lasts `stays_out_ms` - by default six hours, which is *never* to every ceiling and every
+  // bound this firmware has - a second of the world's clock at a time, so that whatever a bench
+  // runs as time passes (its second task) runs each second of it. A bench whose restart returns
+  // gives `ended`, and the call then comes back when that says so; one whose restart does not
+  // return is left by the exception. A call that does come back after all is *answered*.
+  const char* stuck = nullptr;
+  int stuck_after = 0;
+  bool take_down_stuck = false;  // the `setOpState` on the way into a sleep: 27 December's
+  std::uint32_t stays_out_ms = 6u * 60 * 60 * 1000;
+  std::function<bool()> ended;
+  int stayed_out = 0;  // how many calls did
   // The call the modem answers with an error.
   const char* refused = nullptr;
   std::uint32_t command_timeout_ms = kLibraryCommandTimeoutMs;
@@ -60,6 +74,7 @@ class ModemLibrary {
   // A boot: the library's state is RAM. `rule` is this boot's (nullptr for none).
   void booted(core::uplink::ModemCalls* rule) {
     calls = rule;
+    ended = nullptr;
     unanswered_in_this_boot_ = false;
   }
 
@@ -101,6 +116,11 @@ class ModemLibrary {
         leaveUnanswered();
         return;
       }
+      bool stick = take_down && lib_->take_down_stuck;
+      if (!take_down && lib_->stuck != nullptr && std::strcmp(name, lib_->stuck) == 0) {
+        stick = lib_->stuck_after-- <= 0;
+      }
+      if (stick) stayOut();
       if (lib_->refused != nullptr && std::strcmp(name, lib_->refused) == 0) {
         end_ = core::uplink::CallEnd::kRefused;
         if (lib_->calls != nullptr) (void)lib_->calls->end(false, false);
@@ -136,6 +156,13 @@ class ModemLibrary {
     }
 
    private:
+    void stayOut() {
+      ++lib_->stayed_out;
+      for (std::uint32_t out = 0; out < lib_->stays_out_ms; out += 1000) {
+        if (lib_->ended && lib_->ended()) return;
+        lib_->clock_.delayMs(1000);
+      }
+    }
     void leaveUnanswered() {
       // The library's whole time-out, whatever deadline the caller had: its blocking call cannot
       // be cut short (components/modem/include/modem/walter_uplink.h, *the deadlines, honestly*).

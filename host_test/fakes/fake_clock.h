@@ -38,9 +38,14 @@ class FakeClock final : public interfaces::Clock {
   void delayMs(std::uint32_t ms) override {
     delayed_ms += ms;
     if (on_delay && !in_hook_) {
-      in_hook_ = true;
+      // Put back on every way out of the hook: a bench's second task may end the wake from
+      // inside it, and a restart that does not return leaves by an exception (task p24-02).
+      struct InHook {
+        bool& flag;
+        explicit InHook(bool& f) : flag(f) { flag = true; }
+        ~InHook() { flag = false; }
+      } in_hook(in_hook_);
       on_delay(ms);
-      in_hook_ = false;
     }
     // A delay of a tick or more blocks on the board: the stretch that ends here is the one the
     // watchdog was counting, and the next one starts when the delay is over.

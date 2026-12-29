@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "core/cycle/call_never_returned.h"
 #include "core/image/crypto/ed25519.h"
 #include "core/image/this_image.h"
 #include "core/image/trust.h"
@@ -919,6 +920,14 @@ void Console::reboots() {
     printf("  %lu. %s", static_cast<unsigned long>(i + 1), health::name(r.reason));
     if (r.reason == health::ResetReason::kDeepSleepWake) printf(" (%s)", health::name(r.wake));
     if (r.reason == health::ResetReason::kSoftware) printf(" (%s)", health::name(r.requested));
+    // Which call, when a wake was ended in one that did not return (task p24-02): the number the
+    // second task left in retained memory, as a name and the seconds that call was allowed.
+    if (r.reason == health::ResetReason::kSoftware &&
+        r.requested == health::Restart::kModemCallStuck) {
+      char what[80];
+      (void)cycle::describeNeverReturned(r.detail, what, sizeof what);
+      printf(": %s", what);
+    }
     if (i == 0) {
       print(" - this boot");
     }
@@ -947,6 +956,14 @@ void Console::heap() {
          static_cast<unsigned long>(f.largest_block), static_cast<unsigned long>(f.min_free));
   printf("main task stack: %lu bytes, %lu never used (the high-water mark)\n",
          static_cast<unsigned long>(f.stack_bytes), static_cast<unsigned long>(f.stack_unused));
+  // The second task's (task p24-02, core/cycle/wake_watch.h): the one that ends a wake the main
+  // task cannot. Its stack is static storage, so nothing of it is in the figures above; what it
+  // never used is the same mark, read of that task. A build with no such task prints no line.
+  if (f.watch_stack_bytes != 0) {
+    printf("second task stack: %lu bytes, static, %lu never used (it ends a wake the main task "
+           "cannot)\n", static_cast<unsigned long>(f.watch_stack_bytes),
+           static_cast<unsigned long>(f.watch_stack_unused));
+  }
   printPsramLine();
   print("the block is what decides whether an image starts: the main task's stack has to come "
         "out of one, and tools/heap_at_start.py says so before the image is built "
@@ -4755,6 +4772,15 @@ void Console::wake() {
       (void)cycle::describeWhere(duty_->progress().before(), where, sizeof where);
       printf("       it was in: %s\n", where);
     }
+    // **And which modem call, when that is what it was ended in** (task p24-02). This boot's own
+    // record says who asked for the restart that began it, so the line belongs to entry 1 - the
+    // wake that restart ended - and to no other.
+    if (i == 1 && health_.thisBoot().reason == health::ResetReason::kSoftware &&
+        health_.thisBoot().requested == health::Restart::kModemCallStuck) {
+      char what[80];
+      (void)cycle::describeNeverReturned(health_.thisBoot().detail, what, sizeof what);
+      printf("       ended from outside its own task: %s\n", what);
+    }
   }
 }
 
@@ -4996,6 +5022,17 @@ void Console::printJournalEntry(std::size_t number, const update::Entry& entry) 
              static_cast<unsigned long>(number), static_cast<unsigned long>(entry.seq),
              cycle::name(static_cast<cycle::Wake>(p.wake)));
       printf("       it was in: %s\n", said);
+      return;
+    }
+    case update::kind::kCallNeverReturned: {
+      cycle::NeverReturnedPayload p;
+      if (!cycle::decodeNeverReturned(entry, &p)) break;
+      char first[160];
+      char second[120];
+      cycle::describeNeverReturned(p, first, sizeof first, second, sizeof second);
+      printf("  %2lu. seq %lu: %s\n", static_cast<unsigned long>(number),
+             static_cast<unsigned long>(entry.seq), first);
+      printf("       %s\n", second);
       return;
     }
     case update::kind::kModemUnanswered: {

@@ -567,6 +567,10 @@ class WakeCycle {
   void journalWake();
   // ... and one line for the wake before this boot, when it did not reach sleep (task p15-06).
   void journalMidway();
+  // ... and one for a wake that was ended in a modem call that did not return (task p24-02),
+  // which this boot also counts against the uplink - and, the second time in a row, answers by
+  // leaving the modem down.
+  void journalNeverReturned();
   // **Why nothing was sent**, when a step settles it (task p13-02): into this pass - which the
   // record line and the journal entry are written from - and into this wake's own entry in
   // retained storage, which is what `wake` prints a boot later. One reading, two readers, as
@@ -645,6 +649,10 @@ class WakeCycle {
   // Whether the word about the wake before has been said: once a boot, not once a pass, because
   // `cycle now` is a second pass of the same boot (task p15-06).
   bool midway_said_ = false;
+  // The same for a wake ended in a modem call (task p24-02), and what the second such end in a
+  // row decides for this boot: the modem is not started (core/cycle/wake_watch.h).
+  bool never_returned_said_ = false;
+  bool modem_left_down_ = false;
   std::uint64_t began_ms_ = 0;
   std::uint64_t step_began_ms_ = 0;
   // The radio's clock, as step 4's STATUS reported it.

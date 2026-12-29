@@ -1,5 +1,7 @@
 #include "platform/heap.h"
 
+#include "platform/wake_watch_task.h"
+
 #include "esp_heap_caps.h"
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
@@ -69,6 +71,11 @@ core::console::HeapReport::Figures EspHeapReport::read() {
   f.min_free = static_cast<std::uint32_t>(heap_caps_get_minimum_free_size(kCaps));
   f.stack_bytes = CONFIG_ESP_MAIN_TASK_STACK_SIZE;
   f.stack_unused = static_cast<std::uint32_t>(uxTaskGetStackHighWaterMark(nullptr));
+  // The second task's (task p24-02, platform/wake_watch_task.h): static storage, so its size is
+  // a constant and in none of the figures above; the mark is that task's own. Both 0 until it
+  // has been started.
+  f.watch_stack_unused = wakeWatchStackUnused();
+  f.watch_stack_bytes = f.watch_stack_unused != 0 ? kWakeWatchStackBytes : 0;
   return f;
 }
 

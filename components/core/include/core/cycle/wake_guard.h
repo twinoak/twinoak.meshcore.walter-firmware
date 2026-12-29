@@ -1,12 +1,20 @@
 // The bound on a wake (task p3-04): **without a USB host, the Walter is never awake
 // indefinitely.**
 //
-// Every step of a wake is bounded already - the link's three attempts, the uplink's budget, the
-// HTTPS client's deadlines, the supervisor's waits - but a bound per step is not a bound on the
-// whole, and the failure this exists for is the one no step owns: a wake that keeps finding one
-// more thing to do, or a step that returns and is begun again. A Walter awake on a mast draws
+// Every step of a wake is meant to be bounded - the link's three attempts, the uplink's budget,
+// the HTTPS client's deadlines, the supervisor's waits - but a bound per step is not a bound on
+// the whole, and the failure this exists for is the one no step owns: a wake that keeps finding
+// one more thing to do, or a step that returns and is begun again. A Walter awake on a mast draws
 // tens of milliamps instead of tens of microamps, and the battery it is spending is the
 // repeater's.
+//
+// **And on 27 December 2026 one step was not bounded** (task p24-02): a call into the modem's
+// library never returned, `tick()` below is asked by the task that was inside it, and the unit
+// was awake for forty-six hours. So the bound is asked from **two places** now. `tick()` is the
+// main task's, as the loop turns; core/cycle/wake_watch.h is a second task's, once a second,
+// working from what this object tells it (`tellOutside`) - the same bound, raised and put back
+// where it is here, held off by the same two things. Whichever asks first ends the wake. That
+// file says what each of the two can and cannot see.
 //
 // So: a wake is armed when it begins, `tick()` is called as the loop turns, and a wake that has
 // not reached sleep within `kWakeBoundMs` is **ended by reset**. The next boot's record says who
@@ -36,6 +44,7 @@
 
 #include <cstdint>
 
+#include "core/cycle/wake_watch.h"
 #include "core/health/health.h"
 #include "interfaces/clock.h"
 #include "interfaces/restart.h"
@@ -208,12 +217,22 @@ class WakeGuard {
 
   const GuardStatus& status() const { return status_; }
 
+  // **What decides the bound, told to the second task that asks it** (task p24-02,
+  // core/cycle/wake_watch.h): when the wake was armed, its bound as it is now, `stay` and since
+  // when, and whether this object has ended the wake itself. Told at once and then whenever one
+  // of them changes. nullptr - the default - tells nobody. Called once, before the wake is armed.
+  void tellOutside(BoundTold* told) {
+    told_ = told;
+    refresh();
+  }
+
  private:
   void refresh();
 
   interfaces::Clock& clock_;
   interfaces::Restart& restart_;
   health::Health& health_;
+  BoundTold* told_ = nullptr;
   GuardStatus status_{};
   std::uint64_t armed_at_ms_ = 0;
   std::uint32_t bound_ms_ = kWakeBoundMs;

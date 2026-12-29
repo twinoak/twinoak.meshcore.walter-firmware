@@ -58,6 +58,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "core/uplink/call_in_hand.h"
 #include "interfaces/clock.h"
 #include "interfaces/modem_reset.h"
 
@@ -125,6 +126,12 @@ class ModemCalls {
   const Unanswered& unanswered() const { return unanswered_; }
   bool wokeFromSleep() const { return woke_from_sleep_; }
 
+  // **Which call is out, told to the task that ends one that never returns** (task p24-02,
+  // core/uplink/call_in_hand.h): begin() says which and since when before the library is
+  // entered, end() takes it back. nullptr - the default - tells nobody. Called once, before the
+  // first call.
+  void tellOutside(CallInHand* told) { told_ = told; }
+
   // What was counted in this boot: calls that reached the library, calls the rule kept from it,
   // and pulses of the line (0 or 1).
   std::uint32_t asked() const { return asked_; }
@@ -138,6 +145,7 @@ class ModemCalls {
   interfaces::ModemResetLine& line_;
   interfaces::Clock& clock_;
   Unanswered unanswered_{};
+  CallInHand* told_ = nullptr;
   const char* in_hand_ = nullptr;
   std::uint64_t began_ms_ = 0;
   std::uint32_t asked_ = 0;

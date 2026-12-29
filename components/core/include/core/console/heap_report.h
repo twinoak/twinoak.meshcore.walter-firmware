@@ -52,6 +52,11 @@ class HeapReport {
     // for, so what it never used is the first place to look if it ever has to come down.
     std::uint32_t stack_bytes = 0;
     std::uint32_t stack_unused = 0;
+    // The same two of **the second task** (task p24-02, core/cycle/wake_watch.h): its stack's
+    // size, which is static storage and so in none of the figures above, and the least of it
+    // that has ever been unused. 0 and 0 where no such task was started.
+    std::uint32_t watch_stack_bytes = 0;
+    std::uint32_t watch_stack_unused = 0;
   };
 
   virtual Figures read() = 0;
