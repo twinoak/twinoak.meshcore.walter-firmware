@@ -88,7 +88,7 @@ FailedCall CallLog::unpack(const std::uint8_t* at) {
   call.what = kind < static_cast<std::uint8_t>(CallKind::kCount) ? static_cast<CallKind>(kind)
                                                                  : CallKind::kUnknown;
   call.status = get16(at + 1);
-  call.outcome = outcome <= static_cast<std::uint8_t>(interfaces::HttpOutcome::kSocketFailed)
+  call.outcome = outcome <= static_cast<std::uint8_t>(interfaces::kHttpOutcomeLast)
                      ? static_cast<interfaces::HttpOutcome>(outcome)
                      : interfaces::HttpOutcome::kOk;
   call.wake = get16(at + 3);

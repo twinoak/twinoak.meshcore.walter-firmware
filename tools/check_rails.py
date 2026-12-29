@@ -191,7 +191,9 @@ def rail_reset_never_high(r):
         r.broken("a GPIO output mode is configured outside components/platform/pins.cpp:",
                  shown(outside))
     else:
-        r.looked_at("the GPIO output modes appear only in platform/pins.cpp's setMode switch")
+        r.looked_at("the GPIO output modes appear only in platform/pins.cpp: setMode's switch, and "
+                    "the pulse of the modem's own reset pad (task p24-01), which is no pin of the "
+                    "radio's")
 
     # The other half: the fake pins check the wire on every transition, in every test of the
     # suite, and host_test/rails/ holds the suite's own tally to zero.
@@ -612,7 +614,9 @@ def rail_tls_verified(r):
     else:
         r.looked_at("URL_AND_CA appears only in %s" % TLS_FILE)
 
-    calls = grep(r"tlsConfigProfile", files)
+    # The call, by the library's own name for it. Since task p24-01 the door is handed the call's
+    # name on the line before (rail R26), so the bare word is on two lines and the call on one.
+    calls = grep(r"WalterModem::tlsConfigProfile", files)
     if len(calls) != 1 or calls[0][0] != TLS_FILE:
         r.broken("tlsConfigProfile appears in %d code lines; it must be exactly one, in %s:"
                  % (len(calls), TLS_FILE), shown(calls))
@@ -1476,6 +1480,89 @@ def rail_quiet_in_a_step(r):
     return r
 
 
+# ---- R26: no call into the modem library outside the one door (task p24-01) --------------------
+
+# On 27 December a dial the library gave up on at its own 30 s was answered by the modem a moment
+# later, the late answer finished a command that had no caller, and every call into the library
+# after it waited for ever - the take-down among them, so the unit never slept. The rule that came
+# of it (a call that was not answered is the last of its boot) is logic in core/uplink/modem_calls
+# and is held by tests; what a test cannot hold is that **every** call goes through it. That is
+# this rail: a `WalterModem::name(` in the firmware is inside the argument of the door's `ask(` or
+# `askWithout(`, in components/modem and nowhere else, and the name the door is given is the name
+# of the call.
+MODEM_DOOR = "components/modem/include/modem/walter_door.h"
+MODEM_DOOR_CALLERS = "components/modem/"
+MODEM_CALL = re.compile(r"\bWalterModem::(\w+)\s*\(")
+MODEM_DOOR_WORDS = ("ask", "askWithout")
+
+
+def enclosing_door(text, at):
+    """The name handed to the door whose argument list the position `at` is inside, or None.
+    Walks back over the parentheses that are still open at `at`."""
+    depth = 0
+    i = at - 1
+    while i >= 0:
+        c = text[i]
+        if c == ")":
+            depth += 1
+        elif c == "(":
+            if depth > 0:
+                depth -= 1
+            else:
+                word = re.search(r"(\w+)\s*$", text[:i])
+                if word and word.group(1) in MODEM_DOOR_WORDS:
+                    name = re.match(r'\s*"(\w+)"', text[i + 1:])
+                    return name.group(1) if name else ""
+        i -= 1
+    return None
+
+
+def rail_one_door_to_the_modem(r):
+    """Task p24-01: every call into the modem library is made through modem::WalterDoor, which
+    knows the call's name, reads how it ended, and makes none once one was not answered."""
+    outside = []
+    misnamed = []
+    through = 0
+    for path in sources("components", "main"):
+        if path == MODEM_DOOR:
+            continue
+        text = without_comments(read(path))
+        for hit in MODEM_CALL.finditer(text):
+            line = text.count("\n", 0, hit.start()) + 1
+            where = "%s:%d: WalterModem::%s(" % (path, line, hit.group(1))
+            if not path.startswith(MODEM_DOOR_CALLERS):
+                outside.append(where + " - outside components/modem")
+                continue
+            name = enclosing_door(text, hit.start())
+            if name is None:
+                outside.append(where + " - not inside the door's ask() or askWithout()")
+            elif name != hit.group(1):
+                misnamed.append(where + " - the door was told it is %r" % name)
+            else:
+                through += 1
+    r.problems(outside, "a call into the modem library is written outside the door:")
+    r.problems(misnamed, "the door is given a name that is not the call's:")
+    if through == 0:
+        r.broken("no call into the modem library was found at all: the rail is looking at nothing")
+    r.looked_at("%d calls of WalterModem:: in components/modem, each inside the argument of the "
+                "door's ask() or askWithout() and each named for what it calls; none anywhere "
+                "else in components/ or main/" % through)
+
+    # The door itself: it hands the response, reads the library's time-out, and asks the rule.
+    r.problems(must_contain(MODEM_DOOR, "kLibraryStateTimeout", "calls_.begin(", "calls_.end(") +
+               must_contain("components/modem/walter_uplink.cpp",
+                            "WALTER_MODEM_STATE_TIMEOUT) == modem::kLibraryStateTimeout"),
+               "the door no longer reads how a call ended:")
+    r.problems(must_contain("components/core/uplink/modem_calls.cpp", "pulseOnce()"),
+               "the rule no longer resets the modem by its line:")
+    r.problems(must_exist("host_test/core/uplink/test_modem_calls.cpp",
+                          "host_test/core/cycle/test_a_call_that_timed_out.cpp"),
+               "the tests of task p24-01 are gone:")
+    r.says("every call into the modem library goes through the one door, and a call that was not "
+           "answered is the last of its boot (host_test/core/cycle/test_a_call_that_timed_out.cpp)")
+    return r
+
+
 RAILS = [
     ("R1", "nRESET is never output-high", rail_reset_never_high),
     ("R2", "radio-facing pins are inputs before KILL; two resets a second apart", rail_kill_and_spacing),
@@ -1504,6 +1591,7 @@ RAILS = [
     ("R24", "nothing but the room of a session asks for external memory",
      rail_only_the_room_is_external),
     ("R25", "nothing reaches the server between a step's command and its end", rail_quiet_in_a_step),
+    ("R26", "no call into the modem library outside the one door", rail_one_door_to_the_modem),
 ]
 
 
@@ -1791,7 +1879,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="the rails, in one place")
     parser.add_argument("--list", action="store_true", help="the table, nothing run")
     parser.add_argument("--verbose", "-v", action="store_true", help="what each rail looked at")
-    parser.add_argument("--only", metavar="ID", help="one entry (R1 ... R22, R3b, A, B)")
+    parser.add_argument("--only", metavar="ID", help="one entry (R1 ... R26, R3b, A, B)")
     args = parser.parse_args(argv)
 
     entries = RAILS + EXTRA

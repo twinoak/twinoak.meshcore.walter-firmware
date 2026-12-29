@@ -6,6 +6,11 @@
 #include "core/uplink/clock_window.h"
 #include "core/uplink/psm.h"
 
+// The door reads a time-out by its number (modem/walter_door.h says why); this is the number.
+static_assert(static_cast<int>(WALTER_MODEM_STATE_TIMEOUT) == modem::kLibraryStateTimeout,
+              "the library's WALTER_MODEM_STATE_TIMEOUT is no longer what the door reads as a "
+              "call that was not answered: move kLibraryStateTimeout with it");
+
 namespace modem {
 
 namespace {
@@ -152,26 +157,52 @@ void copyInto(char* out, std::size_t size, const char* text) {
 
 }  // namespace
 
+// Every call into the library below is made through the door (modem/walter_door.h, rail R26): it
+// names the call, hands the library a response structure and reads whether the modem answered.
+// After one call that was not answered the door makes none, and every method here reads as a
+// modem that is down.
+
 interfaces::UplinkState WalterUplink::state() const {
+  if (!door_.open()) return interfaces::UplinkState::kUnanswered;
   if (!started_ || op_ != interfaces::OpState::kFull) return interfaces::UplinkState::kDown;
   // getNetworkRegState() is the library's buffered +CEREG state: no command, no air time.
-  if (fromRegState(WalterModem::getNetworkRegState()) != interfaces::Registration::kRegistered) {
+  if (registrationNow() != interfaces::Registration::kRegistered) {
     return interfaces::UplinkState::kSearching;
   }
   return data_ ? interfaces::UplinkState::kUp : interfaces::UplinkState::kRegistered;
 }
 
+interfaces::Registration WalterUplink::registrationNow() const {
+  WalterModemNetworkRegState reg = WALTER_MODEM_NETWORK_REG_NOT_SEARCHING;
+  const core::uplink::CallEnd end =
+      door_.askWithout("getNetworkRegState", NoResponse::kNeverUnanswered, [&reg] {
+        reg = WalterModem::getNetworkRegState();
+        return true;
+      });
+  return answered(end) ? fromRegState(reg) : interfaces::Registration::kNotSearching;
+}
+
 bool WalterUplink::present(std::uint64_t deadline_ms) {
   if (!before(deadline_ms)) return false;
   if (!started_) {
-    // 0: the library must not take over this firmware's task watchdog (walter_uplink.h).
-    if (!WalterModem::begin(static_cast<uart_port_t>(kModemUartPort), 0)) return false;
+    // 0: the library must not take over this firmware's task watchdog (walter_uplink.h). A false
+    // is read as *not answered* and is the last call of this boot (walter_door.h says why).
+    const core::uplink::CallEnd began =
+        door_.askWithout("begin", NoResponse::kFalseIsNotAnswered, [] {
+          return WalterModem::begin(static_cast<uart_port_t>(kModemUartPort), 0);
+        });
+    if (!answered(began)) return false;
     started_ = true;
     op_ = interfaces::OpState::kOff;
-    WalterModem::setNetworkEventHandler(networkEvent, nullptr);
+    (void)door_.askWithout("setNetworkEventHandler", NoResponse::kNeverUnanswered, [] {
+      WalterModem::setNetworkEventHandler(networkEvent, nullptr);
+      return true;
+    });
   }
   if (!before(deadline_ms)) return false;
-  return WalterModem::checkComm();
+  WalterModemRsp rsp = {};
+  return answered(
+      door_.ask("checkComm", &rsp, [](WalterModemRsp* r) { return WalterModem::checkComm(r); }));
 }
 
 bool WalterUplink::resetModem(std::uint64_t deadline_ms) {
@@ -179,12 +210,15 @@ bool WalterUplink::resetModem(std::uint64_t deadline_ms) {
   if (!started_) return present(deadline_ms);
   // The physical reset, not softReset: a modem that is not answering will not answer `AT^RESET`
   // either (WalterModem.cpp, reset() pulses the module's reset pin and waits for +SYSSTART).
-  const bool ok = WalterModem::reset();
-  // Whatever came of it, nothing the modem knew survives it.
+  WalterModemRsp rsp = {};
+  const core::uplink::CallEnd end =
+      door_.ask("reset", &rsp, [](WalterModemRsp* r) { return WalterModem::reset(r); });
+  // Whatever came of it - and when the door made no call at all - nothing the modem knew is
+  // counted on.
   op_ = interfaces::OpState::kOff;
   data_ = false;
   g_psm_granted = false;
-  return ok;
+  return answered(end);
 }
 
 // How long between two `AT+CPIN?` while the card is still being read.
@@ -201,7 +235,14 @@ interfaces::SimState WalterUplink::sim(std::uint64_t deadline_ms) {
   interfaces::SimState last = interfaces::SimState::kUnknown;
   while (before(deadline_ms)) {
     WalterModemRsp rsp = {};
-    if (!WalterModem::getSIMState(&rsp)) {
+    const core::uplink::CallEnd end = door_.ask(
+        "getSIMState", &rsp, [](WalterModemRsp* r) { return WalterModem::getSIMState(r); });
+    // Not answered, or not asked because an earlier call was not: the card said nothing, and
+    // asking again is what the door will not do. No ten seconds of polling a closed door.
+    if (end == core::uplink::CallEnd::kNotAnswered || end == core::uplink::CallEnd::kNotAsked) {
+      return interfaces::SimState::kUnknown;
+    }
+    if (!answered(end)) {
       last = fromCmeError(rsp);
     } else if (rsp.type != WALTER_MODEM_RSP_DATA_TYPE_SIM_STATE) {
       last = interfaces::SimState::kUnknown;
@@ -222,7 +263,10 @@ interfaces::SimUnlock WalterUplink::unlockSim(const char* pin, std::uint64_t dea
   if (!before(deadline_ms)) return interfaces::SimUnlock::kFailed;
   if (pin == nullptr || pin[0] == 0) return interfaces::SimUnlock::kFailed;
   WalterModemRsp rsp = {};
-  if (WalterModem::unlockSIM(&rsp, nullptr, nullptr, pin)) return interfaces::SimUnlock::kAccepted;
+  const core::uplink::CallEnd end = door_.ask("unlockSIM", &rsp, [pin](WalterModemRsp* r) {
+    return WalterModem::unlockSIM(r, nullptr, nullptr, pin);
+  });
+  if (answered(end)) return interfaces::SimUnlock::kAccepted;
   // The card said no - that is one of its three tries gone - as against the command not getting
   // through at all, which costs nothing and may be retried. The CME code is how they are told
   // apart; anything else is read as "the command failed", the safe side (core/uplink/policy.cpp
@@ -255,7 +299,10 @@ bool WalterUplink::rat(std::uint64_t deadline_ms, interfaces::Rat* out) {
   }
   if (!before(deadline_ms)) return false;
   WalterModemRsp rsp = {};
-  if (!WalterModem::getRAT(&rsp)) return false;
+  if (!answered(door_.ask("getRAT", &rsp,
+                          [](WalterModemRsp* r) { return WalterModem::getRAT(r); }))) {
+    return false;
+  }
   if (rsp.type != WALTER_MODEM_RSP_DATA_TYPE_RAT) return false;
   *out = fromRat(rsp.data.rat);
   return true;
@@ -265,7 +312,12 @@ bool WalterUplink::setRat(interfaces::Rat rat, std::uint64_t deadline_ms) {
   if (!before(deadline_ms)) return false;
   WalterModemRAT wanted = WALTER_MODEM_RAT_LTEM;
   if (!toRat(rat, &wanted)) return false;
-  if (!WalterModem::setRAT(wanted)) return false;
+  WalterModemRsp rsp = {};
+  if (!answered(door_.ask("setRAT", &rsp, [wanted](WalterModemRsp* r) {
+        return WalterModem::setRAT(wanted, r);
+      }))) {
+    return false;
+  }
   rat_ = rat;
   rat_set_ = true;
   return true;
@@ -279,14 +331,29 @@ bool WalterUplink::opState(interfaces::OpState state, std::uint64_t deadline_ms)
     case interfaces::OpState::kNoRf: wanted = WALTER_MODEM_OPSTATE_NO_RF; break;
     case interfaces::OpState::kFull: wanted = WALTER_MODEM_OPSTATE_FULL; break;
   }
-  if (!WalterModem::setOpState(wanted)) return false;
+  WalterModemRsp rsp = {};
+  if (!answered(door_.ask("setOpState", &rsp, [wanted](WalterModemRsp* r) {
+        return WalterModem::setOpState(wanted, r);
+      }))) {
+    return false;
+  }
   op_ = state;
   if (state != interfaces::OpState::kFull) data_ = false;
   if (state == interfaces::OpState::kFull) {
     // Automatic operator selection: the examples' `lteConnect` does this right after the radio
     // goes on, and without it a modem whose NVM holds a manual selection from a previous life
-    // searches for a network that is not there.
-    WalterModem::setNetworkSelectionMode(WALTER_MODEM_NETWORK_SEL_MODE_AUTOMATIC);
+    // searches for a network that is not there. A refusal of it is not a failure of the radio
+    // going on; a selection that was **not answered** is, like any call that was not.
+    const core::uplink::CallEnd selected =
+        door_.ask("setNetworkSelectionMode", &rsp, [](WalterModemRsp* r) {
+          return WalterModem::setNetworkSelectionMode(
+              WALTER_MODEM_NETWORK_SEL_MODE_AUTOMATIC, nullptr,
+              WALTER_MODEM_OPERATOR_FORMAT_LONG_ALPHANUMERIC, r);
+        });
+    if (selected == core::uplink::CallEnd::kNotAnswered) {
+      op_ = interfaces::OpState::kOff;
+      return false;
+    }
   }
   return true;
 }
@@ -296,7 +363,11 @@ bool WalterUplink::definePdp(const char* apn, std::uint64_t deadline_ms) {
   // Context 1, the primary one, as the library's own default and every example uses. An empty
   // APN is passed as an empty string, which is `AT+CGDCONT=1,"IP",""` - "let the network
   // choose".
-  return WalterModem::definePDPContext(1, apn != nullptr ? apn : "");
+  const char* name = apn != nullptr ? apn : "";
+  WalterModemRsp rsp = {};
+  return answered(door_.ask("definePDPContext", &rsp, [name](WalterModemRsp* r) {
+    return WalterModem::definePDPContext(1, name, r);
+  }));
 }
 
 // On LTE the attach is part of the registration: once the radio is on with automatic operator
@@ -310,19 +381,23 @@ bool WalterUplink::definePdp(const char* apn, std::uint64_t deadline_ms) {
 // `+CEREG`). The attach state is not persistent across a `CFUN` cycle, so nothing from a previous
 // life can be left behind that this would have undone.
 bool WalterUplink::attach(std::uint64_t deadline_ms) {
-  return before(deadline_ms);
+  return door_.open() && before(deadline_ms);
 }
 
 interfaces::Registration WalterUplink::registration() {
   if (!started_) return interfaces::Registration::kNotSearching;
-  return fromRegState(WalterModem::getNetworkRegState());
+  return registrationNow();
 }
 
 bool WalterUplink::dataReady(std::uint64_t deadline_ms) {
   if (!before(deadline_ms)) return false;
   WalterModemRsp rsp = {};
   data_ = false;
-  if (!WalterModem::getPDPAddress(&rsp)) return false;
+  if (!answered(door_.ask("getPDPAddress", &rsp, [](WalterModemRsp* r) {
+        return WalterModem::getPDPAddress(r);
+      }))) {
+    return false;
+  }
   if (rsp.type != WALTER_MODEM_RSP_DATA_TYPE_PDP_ADDR) return false;
   // An address is the proof: registered with no address is a network that let us in and gave us
   // nothing, which is the `no-data` of the taxonomy.
@@ -334,7 +409,10 @@ bool WalterUplink::dataReady(std::uint64_t deadline_ms) {
 bool WalterUplink::networkTime(std::uint64_t deadline_ms, interfaces::NetworkTime* out) {
   if (!before(deadline_ms) || out == nullptr) return false;
   WalterModemRsp rsp = {};
-  if (!WalterModem::getClock(&rsp)) return false;
+  if (!answered(door_.ask("getClock", &rsp,
+                          [](WalterModemRsp* r) { return WalterModem::getClock(r); }))) {
+    return false;
+  }
   if (rsp.type != WALTER_MODEM_RSP_DATA_TYPE_CLOCK) return false;
   // epochTime is an int64 and is -1 when the library's own floor (2023-01-01) was not reached.
   // The window that decides whether this is the network's time is core/uplink/clock_window.h -
@@ -355,7 +433,9 @@ bool WalterUplink::signal(std::uint64_t deadline_ms, interfaces::Signal* out) {
   // RSRP and RSRQ: `AT+CESQ`, which the modem answers whether or not it has registered.
   if (before(deadline_ms)) {
     WalterModemRsp rsp = {};
-    if (WalterModem::getSignalQuality(&rsp) &&
+    if (answered(door_.ask("getSignalQuality", &rsp, [](WalterModemRsp* r) {
+          return WalterModem::getSignalQuality(r);
+        })) &&
         rsp.type == WALTER_MODEM_RSP_DATA_TYPE_SIGNAL_QUALITY) {
       out->rsrp_known = true;
       out->rsrp_dbm = static_cast<std::int16_t>(rsp.data.signalQuality.rsrp);
@@ -368,7 +448,9 @@ bool WalterUplink::signal(std::uint64_t deadline_ms, interfaces::Signal* out) {
   // RSSI: `AT+CSQ`, in dBm, "in the range [-113dBm, -51dBm]".
   if (before(deadline_ms)) {
     WalterModemRsp rsp = {};
-    if (WalterModem::getRSSI(&rsp) && rsp.type == WALTER_MODEM_RSP_DATA_TYPE_RSSI) {
+    if (answered(door_.ask("getRSSI", &rsp,
+                           [](WalterModemRsp* r) { return WalterModem::getRSSI(r); })) &&
+        rsp.type == WALTER_MODEM_RSP_DATA_TYPE_RSSI) {
       out->rssi_known = true;
       out->rssi_dbm = static_cast<std::int16_t>(rsp.data.rssi);
       any = true;
@@ -378,7 +460,9 @@ bool WalterUplink::signal(std::uint64_t deadline_ms, interfaces::Signal* out) {
   // one, so a failure here is not a failure of the reading.
   if (before(deadline_ms)) {
     WalterModemRsp rsp = {};
-    if (WalterModem::getCellInformation(WALTER_MODEM_SQNMONI_REPORTS_SERVING_CELL, &rsp) &&
+    if (answered(door_.ask("getCellInformation", &rsp, [](WalterModemRsp* r) {
+          return WalterModem::getCellInformation(WALTER_MODEM_SQNMONI_REPORTS_SERVING_CELL, r);
+        })) &&
         rsp.type == WALTER_MODEM_RSP_DATA_TYPE_CELL_INFO) {
       copyInto(out->operator_name, sizeof out->operator_name, rsp.data.cellInformation.netName);
       out->band = rsp.data.cellInformation.band;
@@ -402,7 +486,9 @@ bool WalterUplink::identity(std::uint64_t deadline_ms, interfaces::Identity* out
   bool any = false;
   if (before(deadline_ms)) {
     WalterModemRsp rsp = {};
-    if (WalterModem::getIdentity(&rsp) && rsp.type == WALTER_MODEM_RSP_DATA_TYPE_IDENTITY) {
+    if (answered(door_.ask("getIdentity", &rsp,
+                           [](WalterModemRsp* r) { return WalterModem::getIdentity(r); })) &&
+        rsp.type == WALTER_MODEM_RSP_DATA_TYPE_IDENTITY) {
       copyInto(out->imei, sizeof out->imei, rsp.data.identity.imei);
       any = true;
     }
@@ -411,14 +497,18 @@ bool WalterUplink::identity(std::uint64_t deadline_ms, interfaces::Identity* out
   // (WalterModem.h, getSIMCardID and getSIMCardIMSI say so).
   if (before(deadline_ms)) {
     WalterModemRsp rsp = {};
-    if (WalterModem::getSIMCardID(&rsp) && rsp.type == WALTER_MODEM_RSP_DATA_TYPE_SIM_CARD_ID) {
+    if (answered(door_.ask("getSIMCardID", &rsp,
+                           [](WalterModemRsp* r) { return WalterModem::getSIMCardID(r); })) &&
+        rsp.type == WALTER_MODEM_RSP_DATA_TYPE_SIM_CARD_ID) {
       copyInto(out->iccid, sizeof out->iccid, rsp.data.simCardID.iccid);
       any = true;
     }
   }
   if (before(deadline_ms)) {
     WalterModemRsp rsp = {};
-    if (WalterModem::getSIMCardIMSI(&rsp) &&
+    if (answered(door_.ask("getSIMCardIMSI", &rsp, [](WalterModemRsp* r) {
+          return WalterModem::getSIMCardIMSI(r);
+        })) &&
         rsp.type == WALTER_MODEM_RSP_DATA_TYPE_SIM_CARD_IMSI) {
       copyInto(out->imsi, sizeof out->imsi, rsp.data.imsi);
       any = true;
@@ -434,6 +524,7 @@ bool WalterUplink::powerSaving(const interfaces::PowerSavingRequest& request,
   out->requested = request.mode;
   if (!before(deadline_ms)) return false;
   bool asked = false;
+  WalterModemRsp rsp = {};
   if (request.mode == interfaces::PowerSavingMode::kPsm) {
     char tau[9] = {};
     char active[9] = {};
@@ -442,9 +533,13 @@ bool WalterUplink::powerSaving(const interfaces::PowerSavingRequest& request,
     // `AT+CPSMS=1,,,"<tau>","<active>"`: the two 3GPP octets as bit strings (WalterModem.cpp,
     // configPSM). The library's own durationToTAU() would have made them and is wrong at 1.5.0,
     // so core/uplink/psm.h does it instead - with the reason written down there.
-    asked = WalterModem::configPSM(WALTER_MODEM_PSM_ENABLE, tau, active);
+    asked = answered(door_.ask("configPSM", &rsp, [&tau, &active](WalterModemRsp* r) {
+      return WalterModem::configPSM(WALTER_MODEM_PSM_ENABLE, tau, active, r);
+    }));
   } else {
-    asked = WalterModem::configPSM(WALTER_MODEM_PSM_DISABLE);
+    asked = answered(door_.ask("configPSM", &rsp, [](WalterModemRsp* r) {
+      return WalterModem::configPSM(WALTER_MODEM_PSM_DISABLE, nullptr, nullptr, r);
+    }));
     if (asked) g_psm_granted = false;
   }
   out->asked = asked;
@@ -459,14 +554,24 @@ bool WalterUplink::powerSaving(const interfaces::PowerSavingRequest& request,
   return true;
 }
 
+// The way into a sleep, and the call that did not come back on 27 December 2026 (walter_uplink.h,
+// *the deadlines, honestly*). Which way the modem goes down is core/uplink/modem_calls.h's
+// decision, where a host test holds every row of it; what is here is the one row that is a call.
 void WalterUplink::takeDown() {
-  if (!started_) return;
-  // The radio off. **Not WalterModem::sleep()**: that one calls esp_deep_sleep() and takes the
-  // whole board down with it (WalterModem.cpp:4452), which is the duty cycle's decision to make
-  // and not this one's (task p3-04; tasks/phase-3/reports/01.md).
-  WalterModem::setOpState(WALTER_MODEM_OPSTATE_MINIMUM);
+  const core::uplink::WayDown way = door_.calls().wayDown(started_);
+  // By the line - now, or earlier in this boot - or nothing to put down at all. Whatever this
+  // object believed of the modem is not counted on either way.
   op_ = interfaces::OpState::kOff;
   data_ = false;
+  if (way != core::uplink::WayDown::kAsk) return;
+  // The radio off. **Not WalterModem::sleep()**: that one calls esp_deep_sleep() and takes the
+  // whole board down with it (WalterModem.cpp:4452), which is the duty cycle's decision to make
+  // and not this one's (task p3-04; tasks/phase-3/reports/01.md). Not answered: the door has the
+  // line pulsed before it returns, so the sleep that follows this still leaves the modem down.
+  WalterModemRsp rsp = {};
+  (void)door_.ask("setOpState", &rsp, [](WalterModemRsp* r) {
+    return WalterModem::setOpState(WALTER_MODEM_OPSTATE_MINIMUM, r);
+  });
 }
 
 }  // namespace modem

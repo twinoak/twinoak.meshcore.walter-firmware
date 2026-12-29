@@ -156,7 +156,8 @@ TEST_CASE("a wake asks nothing again and writes no key of its own") {
   const std::string said = bench.v().runLine("agent calls");
   INFO(said);
   // The call failed, the list and the record say so, and nothing of this wake says *asked again*.
-  CHECK(has(said, "nothing answered, the connection closed before the body was complete"));
+  // (and since task p24-01, that the unanswered command was the last asked in that boot)
+  CHECK(has(said, "nothing answered, the modem did not answer a call and was reset by its line"));
   CHECK(bench.world.kv.has(core::net::kCallRecordKey));
   CHECK_FALSE(has(said, "asked again"));
   CHECK_FALSE(bench.world.kv.has(agent::kRetiredReadAgainKey));

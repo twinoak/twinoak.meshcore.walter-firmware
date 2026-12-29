@@ -139,8 +139,10 @@ TEST_CASE("both blocks, each named: the call that failed and the call that worke
   REQUIRE_FALSE(failed.empty());
   REQUIRE_FALSE(worked.empty());
   // Each is named for what it is, and neither is read as the other.
-  CHECK(has(failed, "what the modem said in it (heartbeat)"));
-  CHECK(has(failed, "it ended as: the connection closed before the body was complete"));
+  // The call the modem went silent in, which since task p24-01 is the last one that asked it
+  // anything in that boot: the heartbeat after it asked nothing and left this record alone.
+  CHECK(has(failed, "what the modem said in it (config)"));
+  CHECK(has(failed, "it ended as: the modem did not answer a call and was reset by its line"));
   CHECK(has(failed, "a receive failed after 30000 ms"));
   CHECK(has(worked, "what the modem said in the latest call that was answered ("));
   CHECK(has(worked, "it ended as: ok"));

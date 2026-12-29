@@ -32,6 +32,10 @@ enum class UplinkState : std::uint8_t {
   kSearching = 1,   // the radio is on and no network has registered us
   kRegistered = 2,  // registered, no packet data proved yet
   kUp = 3,          // registered, with a packet data context that has an address
+  // Down, and for a reason of its own (task p24-01, core/uplink/modem_calls.h): a call into the
+  // modem's library was not answered in this boot, the modem was reset by its line, and nothing
+  // more is asked of it before the next boot. Everything that tests for kUp reads it as down.
+  kUnanswered = 4,
 };
 
 inline const char* describe(UplinkState state) {
@@ -40,6 +44,8 @@ inline const char* describe(UplinkState state) {
     case UplinkState::kSearching: return "searching";
     case UplinkState::kRegistered: return "registered (no data yet)";
     case UplinkState::kUp: return "up";
+    case UplinkState::kUnanswered:
+      return "down: a modem call was not answered, and nothing more is asked before the next boot";
   }
   return "?";
 }
@@ -279,6 +285,8 @@ class Uplink {
   // -- and down again ------------------------------------------------------------------------
   // The radio off and the context detached, as far as it goes. Never fails loudly: a take-down
   // is what happens on the way out of a wake, including the ways out that are failures.
+  // **And it always returns** (task p24-01): where the modem cannot be asked it is put down by
+  // its reset line, which needs no answer (core/uplink/modem_calls.h, `wayDown`).
   virtual void takeDown() = 0;
 };
 

@@ -91,13 +91,33 @@ constexpr int kSecondSocketLowest = 2;
 // AT+SQNSCFG's parameters. The packet size the modem's stack sends with: 1500 is the Ethernet
 // MTU and the most the command allows; our requests are a few hundred bytes. The exchange
 // timeout (seconds of silence before the modem closes the socket itself) is 0, disabled: the
-// deadlines are this firmware's (core/net/http_over_tls.h). The connect timeout is the modem's
-// own bound on AT+SQNSD, in seconds; 30 so that the library's command timeout (30 s) is not what
-// ends a dial. The send delay is how long the modem waits to coalesce writes; 0 ms, send at once.
+// deadlines are this firmware's (core/net/http_over_tls.h). The send delay is how long the modem
+// waits to coalesce writes; 0 ms, send at once.
 constexpr std::uint16_t kSocketPacketBytes = 1500;
 constexpr std::uint16_t kSocketExchangeTimeoutS = 0;
-constexpr std::uint16_t kSocketConnectTimeoutS = 30;
 constexpr std::uint16_t kSocketSendDelayMs = 0;
+
+// The connect timeout: the modem's own bound on AT+SQNSD, in seconds (the library sends it to
+// `AT+SQNSCFG` in tenths, proto/WalterSocket.cpp). **Twenty, so that the modem answers a dial
+// before the library gives up on it.**
+//
+// It was thirty until task p24-01, "so that the library's command timeout (30 s) is not what ends
+// a dial" - and it did the opposite. Two timers of the same thirty seconds, and the library's
+// starts first: on a dial that found nothing the library gave up first, the modem's own `ERROR`
+// arrived a moment later and finished a command nobody was waiting for any more, and from then on
+// every call into the library waited for ever. That is how the unit in service came to be awake
+// for forty-six hours from 27 December 2026 (core/uplink/modem_calls.h has the four steps). What
+// it is measured against: the first connection of a wake took 10.6 s on a good signal.
+//
+// The assertion holds the ten seconds between the two, so that neither this figure nor the
+// library's Kconfig value can be moved back onto the other.
+constexpr std::uint16_t kSocketConnectTimeoutS = 20;
+constexpr std::uint32_t kDialAnsweredBeforeLibraryMs = 10000;
+static_assert(kSocketConnectTimeoutS * 1000u + kDialAnsweredBeforeLibraryMs <=
+                  kLibraryCommandTimeoutMs,
+              "the modem's own bound on a dial must end at least ten seconds before the library's "
+              "command time-out does: a dial that finds nothing has to be answered by the modem, "
+              "not given up on by the library (27 December 2026, core/uplink/modem_calls.h)");
 
 // How often the modem is asked for received bytes when it has not rung. A `+SQNSRING` is the
 // cue; this is the net under it, so that a missed ring costs a poll and not the deadline.
@@ -120,6 +140,8 @@ class WalterTlsSocket final : public interfaces::TlsSocket {
   interfaces::TlsRecv receive(std::uint8_t* out, std::size_t max, std::size_t* got,
                               std::uint64_t deadline_ms) override;
   void close() override;
+  // A call into the library went unanswered in this boot: the door is shut (walter_door.h).
+  bool modemUnanswered() const override { return !uplink_.door().open(); }
 
   // The rotation, for the console's counters and so that the library's event handler can reach
   // it: the handler is given `this` as its argument and nothing here is a global any more.
@@ -141,6 +163,13 @@ class WalterTlsSocket final : public interfaces::TlsSocket {
 
  private:
   bool before(std::uint64_t deadline_ms) const { return clock_.nowMs() < deadline_ms; }
+  // The one door into the library, which is the uplink's (modem/walter_door.h).
+  WalterDoor& door() const { return uplink_.door(); }
+  // What open() answers for a step that failed: the step's own word, or - where the call was one
+  // the library timed out - that the modem did not answer.
+  interfaces::TlsOpen orUnanswered(interfaces::TlsOpen otherwise) const {
+    return modemUnanswered() ? interfaces::TlsOpen::kModemUnanswered : otherwise;
+  }
 
   // AT+SQNSCFG for `id` with this firmware's parameters. False when the library carries no entry
   // with that id (no command goes out) or the modem refused.

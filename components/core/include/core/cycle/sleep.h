@@ -242,6 +242,9 @@ class Sleep {
   SleepResult sleepFor(std::uint32_t seconds, const power::Decision& decision,
                        bool arm_radio_line, bool by_hand, bool beat);
   void journal(Wrote what, const SleepResult& r, const power::Decision& d, bool by_hand);
+  // A modem call of this boot that was not answered, into the journal, once (task p24-01,
+  // core/cycle/modem_unanswered.h).
+  void journalUnanswered();
   bool worthALine(const power::Decision& d, const SleepResult& r, bool by_hand) const;
 
   interfaces::Sleeper& sleeper_;
@@ -256,6 +259,7 @@ class Sleep {
   update::SelfUpdate* self_ = nullptr;
   update::Journal* journal_ = nullptr;
   SleepResult last_{};
+  bool unanswered_said_ = false;
 };
 
 }  // namespace cycle

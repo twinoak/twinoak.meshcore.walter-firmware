@@ -205,7 +205,7 @@ std::uint8_t CallRecord::dropped() const { return static_cast<std::uint8_t>((byt
 
 interfaces::HttpOutcome CallRecord::outcome() const {
   const std::uint8_t value = static_cast<std::uint8_t>((bytes_[1] >> 4) & 0x0Fu);
-  return value <= static_cast<std::uint8_t>(interfaces::HttpOutcome::kSocketFailed)
+  return value <= static_cast<std::uint8_t>(interfaces::kHttpOutcomeLast)
              ? static_cast<interfaces::HttpOutcome>(value)
              : interfaces::HttpOutcome::kOk;
 }

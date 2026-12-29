@@ -53,9 +53,12 @@ void WalterTlsSocket::noteClose(int id) {
 
 bool WalterTlsSocket::configure(int id) {
   // The socket's parameters, every time: a previous life of the modem may have left others.
-  return WalterModem::socketConfig(id, kSocketPdpContext, kSocketPacketBytes,
-                                   kSocketExchangeTimeoutS, kSocketConnectTimeoutS,
-                                   kSocketSendDelayMs);
+  WalterModemRsp rsp = {};
+  return answered(door().ask("socketConfig", &rsp, [id](WalterModemRsp* r) {
+    return WalterModem::socketConfig(id, kSocketPdpContext, kSocketPacketBytes,
+                                     kSocketExchangeTimeoutS, kSocketConnectTimeoutS,
+                                     kSocketSendDelayMs, r);
+  }));
 }
 
 void WalterTlsSocket::askForASecondSocket(std::uint64_t deadline_ms) {
@@ -75,9 +78,12 @@ void WalterTlsSocket::askForASecondSocket(std::uint64_t deadline_ms) {
   esp_log_level_set("DEPRECATION", ESP_LOG_NONE);
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-  const bool reserved =
-      WalterModem::socketConfig(nullptr, nullptr, nullptr, kSocketPdpContext, kSocketPacketBytes,
-                                kSocketExchangeTimeoutS, kSocketConnectTimeoutS, kSocketSendDelayMs);
+  WalterModemRsp rsp = {};
+  const bool reserved = answered(door().ask("socketConfig", &rsp, [](WalterModemRsp* r) {
+    return WalterModem::socketConfig(r, nullptr, nullptr, kSocketPdpContext, kSocketPacketBytes,
+                                     kSocketExchangeTimeoutS, kSocketConnectTimeoutS,
+                                     kSocketSendDelayMs);
+  }));
 #pragma GCC diagnostic pop
   if (!reserved) return;
   // Which id it was. `rsp->data.profileId` is zeroed by `_queueModemCMD` before the command even
@@ -96,27 +102,39 @@ interfaces::TlsOpen WalterTlsSocket::open(const char* host, std::uint16_t port, 
                                           std::uint64_t deadline_ms) {
   if (open_) return interfaces::TlsOpen::kBusy;
   if (host == nullptr || host[0] == 0) return interfaces::TlsOpen::kConnectFailed;
+  // A call into the library that was not answered earlier in this boot: nothing is tried, and the
+  // reason is its own and not *the uplink is not up* (task p24-01, core/uplink/modem_calls.h).
+  if (modemUnanswered()) return interfaces::TlsOpen::kModemUnanswered;
   if (uplink_.state() != interfaces::UplinkState::kUp) return interfaces::TlsOpen::kNoUplink;
   if (root >= core::net::tlsRootCount()) return interfaces::TlsOpen::kNoSuchRoot;
   if (!before(deadline_ms)) return interfaces::TlsOpen::kTimeout;
   if (!handler_set_) {
-    WalterModem::setSocketEventHandler(socketEvent, this);
+    WalterTlsSocket* const self = this;
+    (void)door().askWithout("setSocketEventHandler", NoResponse::kNeverUnanswered, [self] {
+      WalterModem::setSocketEventHandler(socketEvent, self);
+      return true;
+    });
     handler_set_ = true;
   }
   if (!asked_for_a_second_) askForASecondSocket(deadline_ms);
+  if (modemUnanswered()) return interfaces::TlsOpen::kModemUnanswered;
   if (!before(deadline_ms)) return interfaces::TlsOpen::kTimeout;
 
   // The id this connection takes, and its parameters. A configure that fails on the second id is
   // a modem whose socket set has been reset under us (its ids are all 1 again), so the second is
   // given up and the first - which every entry carries - is used instead; the next modem start
   // asks again.
+  //
+  // `orUnanswered()` is what every failure below answers through: the step's own word where the
+  // modem answered and said no, and kModemUnanswered where the call was one the library timed out.
   int id = rotation_.nextId();
   if (!configure(id)) {
-    if (id == kSocketId) return interfaces::TlsOpen::kConnectFailed;
+    if (id == kSocketId) return orUnanswered(interfaces::TlsOpen::kConnectFailed);
+    if (modemUnanswered()) return interfaces::TlsOpen::kModemUnanswered;
     asked_for_a_second_ = false;
     rotation_.useIds(kSocketId, 0);
     id = kSocketId;
-    if (!configure(id)) return interfaces::TlsOpen::kConnectFailed;
+    if (!configure(id)) return orUnanswered(interfaces::TlsOpen::kConnectFailed);
   }
   if (!before(deadline_ms)) return interfaces::TlsOpen::kTimeout;
   // The rule: wait out a close this id still owes, then start with its flags clear.
@@ -126,28 +144,43 @@ interfaces::TlsOpen WalterTlsSocket::open(const char* host, std::uint16_t port, 
   if (record_ != nullptr) record_->onSocket(id);
   if (!before(deadline_ms)) return interfaces::TlsOpen::kTimeout;
   // Rings that say how much arrived, bytes as bytes, no listening, bytes sent as bytes.
-  if (!WalterModem::socketConfigExtended(id, WALTER_MODEM_SOCKET_RING_MODE_DATA_AMOUNT,
-                                         WALTER_MODEM_SOCKET_RECV_MODE_TEXT, 0,
-                                         WALTER_MODEM_SOCKET_LISTEN_MODE_DISABLED,
-                                         WALTER_MODEM_SOCKET_SEND_MODE_TEXT)) {
+  WalterModemRsp rsp = {};
+  if (!answered(door().ask("socketConfigExtended", &rsp, [id](WalterModemRsp* r) {
+        return WalterModem::socketConfigExtended(id, WALTER_MODEM_SOCKET_RING_MODE_DATA_AMOUNT,
+                                                 WALTER_MODEM_SOCKET_RECV_MODE_TEXT, 0,
+                                                 WALTER_MODEM_SOCKET_LISTEN_MODE_DISABLED,
+                                                 WALTER_MODEM_SOCKET_SEND_MODE_TEXT, r);
+      }))) {
     rotation_.cancel();
-    return interfaces::TlsOpen::kConnectFailed;
+    return orUnanswered(interfaces::TlsOpen::kConnectFailed);
   }
   if (!before(deadline_ms)) return interfaces::TlsOpen::kTimeout;
   // TLS on, with the profile that validates the chain against this root (core/net/trust.h:
   // tlsProfileOf). The profile itself was configured by WalterTlsStore::configureProfile.
-  if (!WalterModem::socketConfigSecure(id, true, core::net::tlsProfileOf(root))) {
+  const int profile = core::net::tlsProfileOf(root);
+  if (!answered(door().ask("socketConfigSecure", &rsp, [id, profile](WalterModemRsp* r) {
+        return WalterModem::socketConfigSecure(id, true, profile, r);
+      }))) {
     rotation_.cancel();
-    return interfaces::TlsOpen::kConnectFailed;
+    return orUnanswered(interfaces::TlsOpen::kConnectFailed);
   }
   if (!before(deadline_ms)) return interfaces::TlsOpen::kTimeout;
   // The dial: DNS, TCP and the TLS handshake, in command mode. One ERROR for all three failures
-  // (walter_tls.h), hence kDialRefused.
-  if (!WalterModem::socketDial(id, WALTER_MODEM_SOCKET_PROTO_TCP, port, host)) {
+  // (walter_tls.h), hence kDialRefused - **and a dial the modem did not answer at all is not one
+  // of them** (task p24-01): the modem's own bound on a dial is kSocketConnectTimeoutS, ten
+  // seconds under the library's command time-out, so a dial that finds nothing is answered `ERROR`
+  // by the modem and is refused; one the library had to give up on is the call of 27 December
+  // 2026, and the door has had the modem reset by its line before this line is reached.
+  const core::uplink::CallEnd dialled =
+      door().ask("socketDial", &rsp, [id, port, host](WalterModemRsp* r) {
+        return WalterModem::socketDial(id, WALTER_MODEM_SOCKET_PROTO_TCP, port, host, 0,
+                                       WALTER_MODEM_ACCEPT_ANY_REMOTE_DISABLED, r);
+      });
+  if (!answered(dialled)) {
     // Nothing answered, so nothing will close: cancel(). A `+SQNSH` the modem may yet send for
     // a half-opened connection sets this id's flag and the next begin() on it clears it again.
     rotation_.cancel();
-    return interfaces::TlsOpen::kDialRefused;
+    return orUnanswered(interfaces::TlsOpen::kDialRefused);
   }
   received_ = false;
   open_ = true;
@@ -162,8 +195,12 @@ bool WalterTlsSocket::send(const std::uint8_t* data, std::size_t size, std::uint
     const std::size_t n = size > kSocketReceiveMax ? kSocketReceiveMax : size;
     // The library takes a non-const pointer and does not write through it (it hands the bytes to
     // uart_write_bytes after the modem's prompt).
-    if (!WalterModem::socketSend(id, const_cast<std::uint8_t*>(data), static_cast<std::uint16_t>(n),
-                                 WALTER_MODEM_RAI_NO_INFO)) {
+    WalterModemRsp rsp = {};
+    std::uint8_t* const bytes = const_cast<std::uint8_t*>(data);
+    if (!answered(door().ask("socketSend", &rsp, [id, bytes, n](WalterModemRsp* r) {
+          return WalterModem::socketSend(id, bytes, static_cast<std::uint16_t>(n),
+                                         WALTER_MODEM_RAI_NO_INFO, r);
+        }))) {
       return false;
     }
     data += n;
@@ -193,10 +230,17 @@ interfaces::TlsRecv WalterTlsSocket::receive(std::uint8_t* out, std::size_t max,
     // its own command timeout ends it, and on this board one of these takes 30 seconds and that
     // is the whole fault (task p15-02, core/net/call_record.h).
     const std::uint64_t asked_at = clock_.nowMs();
-    const bool answered = WalterModem::socketReceive(id, out, want, &rsp);
+    const core::uplink::CallEnd end =
+        door().ask("socketReceive", &rsp, [id, out, want](WalterModemRsp* r) {
+          return WalterModem::socketReceive(id, out, want, r);
+        });
+    // An earlier call of this boot was not answered: this one was not made, and there is nothing
+    // the modem said about it to write down.
+    if (end == core::uplink::CallEnd::kNotAsked) return interfaces::TlsRecv::kError;
+    const bool got_answer = end == core::uplink::CallEnd::kAnswered;
     const std::uint64_t came_back = clock_.nowMs();
     const std::uint32_t took_ms = static_cast<std::uint32_t>(came_back - asked_at);
-    if (!answered) {
+    if (!got_answer) {
       const bool not_yet = rsp.type == WALTER_MODEM_RSP_DATA_TYPE_CME_ERROR &&
                            rsp.data.cmeError == WALTER_MODEM_CME_OPERATION_NOT_SUPPORTED;
       if (!not_yet && record_ != nullptr) {
@@ -251,7 +295,12 @@ void WalterTlsSocket::close() {
   if (!open_) return;
   open_ = false;
   // AT+SQNSH. A socket the other end already closed answers ERROR, which is fine: it is closed.
-  WalterModem::socketClose(rotation_.currentId());
+  // And where a call of this boot was not answered nothing is sent at all: the modem was reset
+  // by its line, which closed every socket it had.
+  const int id = rotation_.currentId();
+  WalterModemRsp rsp = {};
+  (void)door().ask("socketClose", &rsp,
+                   [id](WalterModemRsp* r) { return WalterModem::socketClose(id, r); });
   // What this id owes is settled after the close command, not before it: the server's `+SQNSH`
   // may well have been dispatched while that command was in flight, and then nothing is owed.
   //
@@ -274,8 +323,13 @@ void WalterTlsSocket::close() {
 bool WalterTlsStore::writeRoot(std::uint8_t slot, const char* pem, std::uint64_t deadline_ms) {
   if (pem == nullptr || pem[0] == 0 || !uplink_.started()) return false;
   if (clock_.nowMs() >= deadline_ms) return false;
-  // AT+SQNSNVW="certificate",<slot>,<size> and the PEM as the data (tlsWriteCredential).
-  return WalterModem::tlsWriteCredential(false, slot, pem);
+  // AT+SQNSNVW="certificate",<slot>,<size> and the PEM as the data (tlsWriteCredential). The
+  // library hands its own command no response structure, so whether a false was the modem's or
+  // the library's time-out is read by the clock (modem/walter_door.h).
+  return answered(
+      uplink_.door().askWithout("tlsWriteCredential", NoResponse::kByTheClock, [slot, pem] {
+        return WalterModem::tlsWriteCredential(false, slot, pem);
+      }));
 }
 
 bool WalterTlsStore::configureProfile(std::uint8_t profile, std::uint8_t slot, std::uint64_t deadline_ms) {
@@ -284,8 +338,11 @@ bool WalterTlsStore::configureProfile(std::uint8_t profile, std::uint8_t slot, s
   // AT+SQNSPCFG=<profile>,<TLS 1.2>,"",<validate the chain AND the host name>,<slot>,,,"","",0,1,0
   // (WalterModem.cpp, tlsConfigProfile). The library's default for the validation argument is
   // "validate nothing"; it is never left to the default here, and this is the only call.
-  return WalterModem::tlsConfigProfile(profile, WALTER_MODEM_TLS_VALIDATION_URL_AND_CA,
-                                       WALTER_MODEM_TLS_VERSION_12, slot);
+  WalterModemRsp rsp = {};
+  return answered(uplink_.door().ask("tlsConfigProfile", &rsp, [profile, slot](WalterModemRsp* r) {
+    return WalterModem::tlsConfigProfile(profile, WALTER_MODEM_TLS_VALIDATION_URL_AND_CA,
+                                         WALTER_MODEM_TLS_VERSION_12, slot, 0xff, 0xff, r);
+  }));
 }
 
 }  // namespace modem

@@ -20,12 +20,27 @@
 
 #include "fakes/fake_clock.h"
 #include "interfaces/uplink.h"
+#include "sim/modem_library.h"
 
 namespace sim {
 
 class FakeModem final : public interfaces::Uplink {
  public:
-  explicit FakeModem(fakes::FakeClock& clock) : clock_(clock) {}
+  explicit FakeModem(fakes::FakeClock& clock) : library(clock), clock_(clock) {}
+
+  // -- the library every call goes through (task p24-01, sim/modem_library.h) -----------------
+  // The one door, on the host: which call the modem leaves unanswered, which calls reached it,
+  // and the rule of core/uplink/modem_calls.h when the bench has one. With no rule and no script
+  // every call goes on as it always did, which is every test written before that task.
+  ModemLibrary library;
+  // How many times the reset line put this modem down, and how the last take-down went.
+  int line_resets = 0;
+  core::uplink::WayDown last_way_down = core::uplink::WayDown::kNothing;
+  // The modem's reset line was pulsed: the radio off, everything it knew gone, and - unlike
+  // resetModem() - nobody waiting for it to come back.
+  void resetByLine();
+  // Whether the modem's radio is on: what a sleep must never leave behind.
+  bool radioOn() const { return op_ == interfaces::OpState::kFull; }
 
   // -- the script ----------------------------------------------------------------------------
 
@@ -157,6 +172,9 @@ class FakeModem final : public interfaces::Uplink {
   fakes::FakeClock& clock_;
   std::uint64_t base_ms_ = 0;  // where the Walter's own clock began, in the world's time
   bool started_ = false;
+  // Whether the library was started in this boot (walterBooted() is a boot): what the rule's
+  // way down is asked with, as the board asks it with its own `started_`.
+  bool library_started_ = false;
   bool unlocked_ = false;
   interfaces::OpState op_ = interfaces::OpState::kOff;
   bool attached_ = false;

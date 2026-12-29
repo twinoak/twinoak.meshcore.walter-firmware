@@ -109,6 +109,11 @@ constexpr std::uint16_t kWakeMidway = 0x000A;
 // and is terminal, and a session is open across two runs of that machine and the steps between
 // them. The entry says open before the first flash and says closed only at `restored`.
 constexpr std::uint16_t kScannerSession = 0x000B;
+// **A call into the modem's library that was not answered** (task p24-01,
+// core/uplink/modem_calls.h and core/cycle/modem_unanswered.h): which call, in which wake, and
+// that the modem was reset by its line. One entry a boot at most, and none for a wake in which
+// every call was answered.
+constexpr std::uint16_t kModemUnanswered = 0x000C;
 }  // namespace kind
 
 struct Entry {

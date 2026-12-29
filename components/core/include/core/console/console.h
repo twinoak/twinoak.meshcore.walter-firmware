@@ -31,6 +31,7 @@
 #include "core/console/report_source.h"
 #include "core/cycle/agent_attention.h"
 #include "core/cycle/duty_cycle.h"
+#include "core/cycle/modem_unanswered.h"
 #include "core/cycle/wake_cycle.h"
 #include "core/settings/settings.h"
 #include "core/flasher/flasher.h"
@@ -399,6 +400,7 @@ class Console final : public ReportSource {
   void printSignal(const interfaces::Signal& signal);
   void printPowerSaving(const interfaces::PowerSavingGrant& grant);
   void printNextTry();
+  void printUnanswered();  // a modem call that was not answered (task p24-01)
 
   // The HTTPS client (task p3-02).
   bool httpOk();    // false, with one error line, when this build has no client

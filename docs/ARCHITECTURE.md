@@ -195,7 +195,9 @@ components/
   modem/                the Walter's LTE modem behind interfaces/' uplink: the one component that
                         names a WalterModem symbol, on UART2 because UART1 is the radio's (task
                         p3-01); and its TLS over socket 1 and its certificate slots, with the one
-                        call in this firmware that configures a TLS profile (task p3-02)
+                        call in this firmware that configures a TLS profile (task p3-02);
+                        every call into the library through the one door of walter_door.h,
+                        which makes none after one that was not answered (task p24-01)
 host_test/              a CMake project of its own: core/ + fakes + simulators + tests, built with the host compiler
   fakes/                fake pins that check the pin rules, a clock whose delays take no time, retained
                         storage as a map, a settings store as a map that can be empty, corrupt,
