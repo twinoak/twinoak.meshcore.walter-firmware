@@ -3264,6 +3264,55 @@ run it.** With no cable in: a boot that finds a USB host is a person's and runs 
 - [ ] **A `reboot` keeps its wait.** Typed at a unit that owes one, and the cable pulled. Expected:
       `wake` in the boot after says `nothing sent: a wait still owed` where the wait had not run out.
 
+## 34. The chip's own watchdog under the bound
+
+From task p24-04. Under the two tasks that end a wake there is now the chip's own RTC watchdog,
+armed with each wake's bound and a minute and switched off before every sleep. **The rule was
+tested on the host through a seam; the register calls have run in an emulator that has no such
+watchdog, and on no board.** Nothing below has been seen.
+
+- [ ] ★ **The boot line.** After the `heap:` line a boot prints `the chip's watchdog: there;
+      4260 s (the longest bound and a minute) fits it at <n> Hz (slow clock measured <m> Hz,
+      nominal 136000)`. Write down `<n>` and `<m>`, at room temperature and - if the unit has
+      been outside - cold. Expected: `<m>` within a fifth of 136 000, and `<n>` the larger of
+      `<m>` and 136 000. `not there` on a board, or a `WARNING` line, is a finding and the unit
+      is not to go on a mast.
+
+- [ ] ★ **A day of hourly sleeps.** A unit at its hour's interval, no cable, for a day. Expected:
+      every wake in `wake` and in `journal` is `timer`; **no** `the chip's watchdog` anywhere, and
+      `reboots` shows only `wake from deep sleep (timer)`. One watchdog boot in that day is the
+      watchdog ending a sleep, which it must never do: bring back the journal.
+
+- [ ] ★ *stall* **Everything dead.** `stall all` (task p24-05), no cable. Expected: the unit is
+      back **six minutes** after the wake began - the five-minute bound and a minute - and not at
+      five; time it with a watch against the load coming down and going up again. After the
+      boot: `wake` says `this wake: the chip's watchdog: nothing of this firmware answered`,
+      `journal` has *the wake before wake N was ended by the chip's watchdog* with *nothing of
+      this firmware answered: no task ended it at its bound* under it, `reboots` says the same,
+      and the heartbeat's `wakesMidway` is one more. **Also read:** `reboots` still shows the
+      boots before this one and `wake` still counts on from where it was - the watchdog's first
+      stage resets the system and leaves the RTC memory alone. If both read as after a power cut,
+      the second stage did it; write that down.
+
+- [ ] *stall* **The same in a wake whose bound was raised.** `stall all` during an apply, or with
+      the bound raised by `agent wake`. Expected: back a minute after *that* bound, and not at
+      six minutes.
+
+- [ ] *stall* **With a cable in.** `stall all` with the cable left in. Expected: **nothing**
+      ends it - the watchdog is off under a USB host as the bound is, and with both tasks stopped
+      there is nobody to see the cable go. The reset button is the way out. This is the one
+      state the three layers do not cover, and it needs a person at a cable to enter.
+
+- [ ] **A `reboot` is still a reboot.** Type `reboot`. Expected: `boot <n>: software reset, asked
+      for on the console` as before. `the chip's watchdog reset, asked for on the console` here
+      would mean the software reset is not happening and the restart's own second of watchdog is
+      doing the work - harmless, and worth knowing.
+
+- [ ] **A panic still leaves its core dump.** `coredump` after a provoked panic (a bench build)
+      reads as it did: the panic handler takes the watchdog over for ten seconds and the dump is
+      written inside them. A boot that reads `the chip's watchdog` after a panic is a dump that
+      took longer than that.
+
 ## What to bring back
 
 Every named constant this firmware carries that **no measurement has settled** - the ones the

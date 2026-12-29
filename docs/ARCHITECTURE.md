@@ -1305,7 +1305,11 @@ As built (task p3-04), the parts of that sequence that are not the wake itself:
   two tasks: the main one, and `core/cycle/wake_watch.h` once a second from a task of its own
   (`platform/wake_watch_task.h`), which also ends a wake whose main task is inside a modem call
   past its ceiling. The second writes no flash and prints nothing; `core/told.h` is how it reads
-  what the main task knows without ever reading half of it. A USB host and the console's `stay` hold it
+  what the main task knows without ever reading half of it. And under both, since task p24-04,
+  the chip's own RTC watchdog (`core/cycle/chip_watchdog.h`, `interfaces/chip_watchdog.h`,
+  `platform/chip_watchdog.cpp`): the guard arms it with the bound and a minute, tells it again
+  only when the bound changes, and switches it off as the last thing before the call that
+  sleeps - nothing feeds it. A USB host and the console's `stay` hold it
   off, and nothing else does. `main/` arms it once a boot (task p3-05) and the wake cycle is what
   reaches sleep; two things may **raise** the bound for the wake in hand — a climb of the
   supervisor's ladder and an update — and nothing can remove it.

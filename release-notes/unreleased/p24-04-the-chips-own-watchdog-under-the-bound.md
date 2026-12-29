@@ -1,0 +1,1 @@
+A unit whose software has stopped altogether, so that neither of its own two checks can end the wake, is now restarted by a timer in the chip itself, a minute after the wake's limit; `wake`, `journal` and `reboots` then say "the chip's watchdog". With a cable in the port it is off. Tested against a simulated timer only; the real one has not run on a board.

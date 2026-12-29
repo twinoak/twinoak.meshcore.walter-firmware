@@ -477,7 +477,9 @@ the whole reason the reset is safe (`docs/update.md`).
 and a second task asks the same question once a second by the same rule, with the bound as the
 main task last raised it or put it back. A wake whose main task never comes round again is ended
 at the same second as one whose main task does; *A wake ended from outside its own task*, further
-down, is what each of the two can and cannot see.
+down, is what each of the two can and cannot see. **And under both, since task p24-04, the chip's
+own watchdog is armed at every one of these bounds and a minute** — raised and put back with the
+bound, never fed — for a wake neither task ends (*Three layers*, further down).
 
 ### The bound covers what the wake took on (task p16-06)
 
@@ -758,6 +760,83 @@ without a modem, over and over, and never a flat battery.
 
 **What it costs** is in the boot's `heap:` line and in `heap`: the second task's stack is static,
 so it is in neither figure of the heap, and both lines say how much of it has never been used.
+
+### Three layers: the chip's own watchdog under the bound (task p24-04)
+
+Both askers above are this firmware's: a task each, on a scheduler that has to be running. Under
+them, since task p24-04, is the one thing in the chip that needs none of that — the **RTC
+watchdog**, counted by the slow clock and acted on by hardware (`core/cycle/chip_watchdog.h` says
+what was read of it in ESP-IDF, `platform/chip_watchdog.cpp` is the register calls). It is armed
+with each wake's bound **and a minute**, so that it only ever speaks after the other two had
+their turn and said nothing.
+
+| | who asks | what it can see | when it speaks | what the boot after reads |
+|---|---|---|---|---|
+| 1 | **the main task**, `WakeGuard::tick()`, as its loop turns | everything it knows at that moment: the bound, a cable, `stay` | at the bound — and it says goodbye first: the journal, a flush, then the restart | `software (the wake did not reach sleep inside its bound)`: a **watchdog** wake |
+| 2 | **a second task**, `WakeWatch::ask()`, once a second | what the main task last told it, and the port, which it asks itself; the modem call in hand | at the bound, in the same second as 1; and at a modem call's ceiling, **whatever holds the bound off** | the same, or `software (a modem call did not return)` and the call: a **watchdog** wake, and a failure of the uplink |
+| 3 | **the chip**, its RTC watchdog. Nothing asks: it was told once and counts | nothing. It knows a number of ticks | at the bound **and a minute**, if nobody has told it otherwise | `the chip's watchdog: nothing of this firmware answered`: a **watchdog** wake with those words, a journal entry of its own, `wakesMidway` one more |
+
+**It is told, never fed.** The guard arms it where the bound is armed, with what is left of the
+bound and the margin; it is told again when the bound itself changes — `allow()`, `raiseFor()`,
+`putBack()`, a wake armed again — and at no other time. There is no timer, no idle hook and no
+loop that keeps it quiet: a watchdog that something feeds is only as good as the thing that
+feeds it, and the day this one is for is the day nothing runs.
+
+**It is held off where the bound is, and only there**: a USB host and the minute's grace after
+it, and `stay`. It is in force again at the tick that finds the cable gone or `stay` off, for
+what is left of the bound and the margin. **With a cable in and everything dead, nothing is
+left**: the main task cannot notice the cable going, the second task — which asks the port
+itself, and ends a modem call past its ceiling cable or no cable — is the last thing there is,
+and if it is dead too the unit stays as it is until a person presses the reset button. A cable is
+a person, and a desk; a mast has neither.
+
+**It never ends a sleep.** It is switched off as the last thing before the call that sleeps
+(`core/cycle/sleep.cpp`) — after the radio's answers, the modem's way down and the pads, which is
+where the wake of 27 December stopped and where it is therefore still in force — and the boot
+that follows a wake from sleep arms it again. ESP-IDF's bootloader and start-up have the same
+watchdog for the first seconds of every boot and leave it off before `app_main`.
+
+**A restart that was asked for is not taken for it.** `esp_restart()` takes the watchdog over for
+one second to guard itself. So a `reboot`, the Walter's own update and the bound's own restart
+reach the next boot as a software reset — or, where the software reset did not happen and that
+second ended it instead, as the chip's watchdog *with somebody's name in the record*, which is
+read as that somebody's restart: `the chip's watchdog (asked for on the console)`. Only a boot
+with nobody's name is the chip's own.
+
+**It fits.** The longest bound there is and the margin are 71 minutes. The watchdog's range, as
+ESP-IDF's call takes it, is 2^32 ticks of the slow clock: 8 h 46 min at the internal oscillator's
+nominal 136 kHz. A static assertion holds the 71 minutes to it at four times that frequency, and
+the boot says what the clock measured:
+
+```
+the chip's watchdog: there; 4260 s (the longest bound and a minute) fits it at <n> Hz (slow clock measured <m> Hz, nominal 136000)
+```
+
+The time-out is counted with the measured frequency where that is above nominal and with nominal
+otherwise — an oscillator that runs fast would otherwise speak early, and one that runs slow
+makes it late by as much, which costs a minute or two on a day nothing else worked. An emulator
+has no such watchdog; the line then reads *not there* and the boot goes on.
+
+**The boot after says it**, where the wake's reason is settled:
+
+```
+cycle: the wake before this one was ended by the chip's watchdog: nothing of this firmware answered
+journal
+   3. seq 4: the wake before wake 4 was ended by the chip's watchdog
+       nothing of this firmware answered: no task ended it at its bound; in step 8
+   4. seq 3: the wake before did not reach sleep (watchdog)
+       it was in: step 8 (backend), the call out: `heartbeat`, on the modem, 0 s in it
+wake
+this wake: the chip's watchdog: nothing of this firmware answered
+reboots
+  1. the chip's watchdog: nothing of this firmware answered - this boot
+```
+
+It is counted in `wakesMidway` **wherever that wake was**, a step or none: a wake the chip had to
+end is a fault in every case, where a wake the bound ended with no step begun is a bench session
+whose cable came out. The same reset is also what ends a boot that hung before `app_main` and a
+panic handler that hung in its core dump — ESP-IDF arms this watchdog for both — and those read
+the same way, with no step in the entry: nothing of this firmware answered then either.
 
 ---
 

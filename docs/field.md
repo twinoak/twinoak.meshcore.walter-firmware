@@ -238,6 +238,14 @@ altogether, resets it by its line on the way to sleep, and the wake after that t
 a unit whose modem has stopped for good keeps sleeping, and keeps its radio supervised, instead
 of sitting awake until the battery is flat. A cable in the port does not hold this off.
 
+**And if that small task has stopped too** - nothing of the unit's software running at all -
+the chip itself restarts the unit, a minute after the wake's limit. It has a timer of its own for
+that, which needs no software to keep going and is set at the start of every wake. What is read
+afterwards: `wake` says *the chip's watchdog: nothing of this firmware answered*, and `journal`
+and `reboots` say the same. One such line is worth a report with the journal in it: it is the
+thing that is not supposed to be needed. With a cable in the port this last timer is off, as the
+wake's limit is; the reset button is what there is then.
+
 The backoff is counted in **wakes**, not in hours, because a Walter has no clock it can trust
 across a deep sleep. `lte` on the console says which failure it was and how many wakes until the
 next attempt.
