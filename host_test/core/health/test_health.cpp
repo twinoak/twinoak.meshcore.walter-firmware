@@ -24,7 +24,9 @@ TEST_CASE("every ESP-IDF reset reason maps to one of ours, and unknown codes to 
       {codes::kRstUnknown, ResetReason::kUnknown},    {codes::kRstPowerOn, ResetReason::kPowerOn},
       {codes::kRstExt, ResetReason::kResetPin},       {codes::kRstSw, ResetReason::kSoftware},
       {codes::kRstPanic, ResetReason::kPanic},        {codes::kRstIntWdt, ResetReason::kWatchdog},
-      {codes::kRstTaskWdt, ResetReason::kWatchdog},   {codes::kRstWdt, ResetReason::kWatchdog},
+      // ESP_RST_WDT is the RTC watchdog's: the chip's own, which has a reason of its own since
+      // task p24-04 (core/cycle/chip_watchdog.h).
+      {codes::kRstTaskWdt, ResetReason::kWatchdog},   {codes::kRstWdt, ResetReason::kChipWatchdog},
       {codes::kRstDeepSleep, ResetReason::kDeepSleepWake},
       {codes::kRstBrownout, ResetReason::kBrownout},  {codes::kRstSdio, ResetReason::kOther},
       {codes::kRstUsb, ResetReason::kUsb},            {codes::kRstJtag, ResetReason::kOther},
@@ -54,7 +56,7 @@ TEST_CASE("every wake cause that matters maps: timer, a pin, not from sleep, oth
 }
 
 TEST_CASE("every reason and cause has a name") {
-  for (int i = 0; i <= static_cast<int>(ResetReason::kOther); ++i) {
+  for (int i = 0; i <= static_cast<int>(ResetReason::kChipWatchdog); ++i) {
     CHECK(std::string(core::health::name(static_cast<ResetReason>(i))) != "?");
   }
   for (int i = 0; i <= static_cast<int>(WakeCause::kOther); ++i) {
@@ -62,6 +64,9 @@ TEST_CASE("every reason and cause has a name") {
   }
   CHECK(std::string(core::health::name(Restart::kConsole)) == "asked for on the console");
   CHECK(std::string(core::health::name(static_cast<ResetReason>(200))) == "?");
+  // The stored numbers do not move: the chip's watchdog was added after the last of them.
+  CHECK(static_cast<int>(ResetReason::kOther) == 9);
+  CHECK(static_cast<int>(ResetReason::kChipWatchdog) == 10);
 }
 
 TEST_CASE("the first boot: the record starts here") {

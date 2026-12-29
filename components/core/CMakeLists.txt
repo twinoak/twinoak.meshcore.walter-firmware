@@ -120,7 +120,7 @@ idf_component_register(
        "cycle/wake_reason.cpp"
        "cycle/wake_guard.cpp"
        "cycle/wake_watch.cpp"
-       "cycle/call_never_returned.cpp"
+       "cycle/call_never_returned.cpp" "cycle/chip_watchdog_entry.cpp"
        "cycle/wake_room.cpp"
        "cycle/sleep.cpp"
        # ... and the journal's entry for a modem call that was not answered (task p24-01).

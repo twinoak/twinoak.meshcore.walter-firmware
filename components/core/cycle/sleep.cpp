@@ -318,7 +318,14 @@ SleepResult Sleep::sleepFor(std::uint32_t seconds, const power::Decision& decisi
   interfaces::SleepPlan plan{};
   plan.seconds = seconds;
   plan.radio_line = arm_radio_line;
+  // 7. **The chip's own watchdog off, as the last thing before the call that sleeps** (task
+  // p24-04, core/cycle/chip_watchdog.h). It was in force through everything above - the radio's
+  // answers, the modem's way down, the pads - which is where 27 December's wake stopped; and it
+  // must never end a sleep. The boot on the other side arms it again.
+  if (guard_ != nullptr) guard_->aboutToSleep();
   if (!sleeper_.sleep(plan)) {
+    // Still awake after all: the chip's watchdog in force again, before anything else.
+    if (guard_ != nullptr) guard_->sleepRefused();
     // The call that does not return, returned. The pads are still held, so put them back before
     // anything else drives one.
     (void)pins_.releaseHolds();

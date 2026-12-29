@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include "core/cycle/call_never_returned.h"
+#include "core/cycle/chip_watchdog_entry.h"
 #include "core/image/crypto/ed25519.h"
 #include "core/image/this_image.h"
 #include "core/image/trust.h"
@@ -215,7 +216,7 @@ void Console::begin() {
     if (boot.reason == health::ResetReason::kDeepSleepWake) {
       printf("boot %lu: %s (%s)\n", static_cast<unsigned long>(health_.boots()),
              health::name(boot.reason), health::name(boot.wake));
-    } else if (boot.reason == health::ResetReason::kSoftware) {
+    } else if (boot.reason == health::ResetReason::kSoftware || health::restartFinishedByChip(boot)) {
       printf("boot %lu: %s reset, %s\n", static_cast<unsigned long>(health_.boots()),
              health::name(boot.reason), health::name(boot.requested));
     } else {
@@ -288,7 +289,7 @@ void Console::begin() {
   if (duty_ != nullptr) {
     const cycle::WakeInfo& w = duty_->wake();
     if (says(settings::Level::kInfo)) {
-      printf("wake: %s ('wake', 'power')\n", cycle::describe(w.wake));
+      printf("wake: %s ('wake', 'power')\n", cycle::describe(w));
     }
     if (w.line_disarmed && says(settings::Level::kWarn)) {
       printf("wake: the radio's line is NOT armed as a wake source: %lu spurious wake(s) reached "
@@ -739,7 +740,7 @@ void Console::status() {
            health::name(boot.reason), health::name(boot.wake),
            static_cast<unsigned long>(health_.uptimeS()),
            static_cast<unsigned long>(health_.boots()));
-  } else if (boot.reason == health::ResetReason::kSoftware) {
+  } else if (boot.reason == health::ResetReason::kSoftware || health::restartFinishedByChip(boot)) {
     printf("booted: %s reset, %s; uptime %lu s, boot %lu since the record began\n",
            health::name(boot.reason), health::name(boot.requested),
            static_cast<unsigned long>(health_.uptimeS()),
@@ -919,11 +920,14 @@ void Console::reboots() {
     const health::BootRecord& r = health_.at(i);
     printf("  %lu. %s", static_cast<unsigned long>(i + 1), health::name(r.reason));
     if (r.reason == health::ResetReason::kDeepSleepWake) printf(" (%s)", health::name(r.wake));
-    if (r.reason == health::ResetReason::kSoftware) printf(" (%s)", health::name(r.requested));
+    if (r.reason == health::ResetReason::kSoftware || health::restartFinishedByChip(r)) {
+      printf(" (%s)", health::name(r.requested));
+    }
+    // The chip's own watchdog with nobody's name beside it (task p24-04).
+    if (health::byChipWatchdog(r)) print(": nothing of this firmware answered");
     // Which call, when a wake was ended in one that did not return (task p24-02): the number the
     // second task left in retained memory, as a name and the seconds that call was allowed.
-    if (r.reason == health::ResetReason::kSoftware &&
-        r.requested == health::Restart::kModemCallStuck) {
+    if (health::askedFor(r, health::Restart::kModemCallStuck)) {
       char what[80];
       (void)cycle::describeNeverReturned(r.detail, what, sizeof what);
       printf(": %s", what);
@@ -4607,7 +4611,7 @@ bool Console::dutyOk() {
 void Console::wake() {
   if (!dutyOk()) return;
   const cycle::WakeInfo& w = duty_->wake();
-  printf("this wake: %s\n", cycle::describe(w.wake));
+  printf("this wake: %s\n", cycle::describe(w));
   // **When** (task p13-01). A list of the last ten wakes answers *what* this unit did; lining it
   // up with something that happened elsewhere - a wake request on meshmaster.dk's page, a job id
   // - needs a time of day, and the record below carries none: it is eight bytes a wake in RTC
@@ -4775,8 +4779,7 @@ void Console::wake() {
     // **And which modem call, when that is what it was ended in** (task p24-02). This boot's own
     // record says who asked for the restart that began it, so the line belongs to entry 1 - the
     // wake that restart ended - and to no other.
-    if (i == 1 && health_.thisBoot().reason == health::ResetReason::kSoftware &&
-        health_.thisBoot().requested == health::Restart::kModemCallStuck) {
+    if (i == 1 && health::askedFor(health_.thisBoot(), health::Restart::kModemCallStuck)) {
       char what[80];
       (void)cycle::describeNeverReturned(health_.thisBoot().detail, what, sizeof what);
       printf("       ended from outside its own task: %s\n", what);
@@ -5030,6 +5033,17 @@ void Console::printJournalEntry(std::size_t number, const update::Entry& entry) 
       char first[160];
       char second[120];
       cycle::describeNeverReturned(p, first, sizeof first, second, sizeof second);
+      printf("  %2lu. seq %lu: %s\n", static_cast<unsigned long>(number),
+             static_cast<unsigned long>(entry.seq), first);
+      printf("       %s\n", second);
+      return;
+    }
+    case update::kind::kChipWatchdog: {
+      cycle::ChipWatchdogPayload p;
+      if (!cycle::decodeChipWatchdog(entry, &p)) break;
+      char first[120];
+      char second[120];
+      cycle::describeChipWatchdog(p, first, sizeof first, second, sizeof second);
       printf("  %2lu. seq %lu: %s\n", static_cast<unsigned long>(number),
              static_cast<unsigned long>(entry.seq), first);
       printf("       %s\n", second);

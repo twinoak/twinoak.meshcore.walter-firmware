@@ -119,6 +119,11 @@ constexpr std::uint16_t kModemUnanswered = 0x000C;
 // whether it was the second such end in a row. Written by the boot after, at its first step -
 // the task that ended that wake writes no flash.
 constexpr std::uint16_t kCallNeverReturned = 0x000D;
+// **The wake before this boot was ended by the chip's own watchdog** (task p24-04,
+// core/cycle/chip_watchdog.h and core/cycle/chip_watchdog_entry.h): nothing of this firmware
+// answered - not the wake's own task at the bound, not the second task. Written by the boot
+// after, at its first step.
+constexpr std::uint16_t kChipWatchdog = 0x000E;
 }  // namespace kind
 
 struct Entry {

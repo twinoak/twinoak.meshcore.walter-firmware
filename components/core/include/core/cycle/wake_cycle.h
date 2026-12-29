@@ -574,6 +574,7 @@ class WakeCycle {
   // which this boot also counts against the uplink - and, the second time in a row, answers by
   // leaving the modem down.
   void journalNeverReturned();
+  void journalChipWatchdog();
   // **Why nothing was sent**, when a step settles it (task p13-02): into this pass - which the
   // record line and the journal entry are written from - and into this wake's own entry in
   // retained storage, which is what `wake` prints a boot later. One reading, two readers, as
@@ -655,6 +656,7 @@ class WakeCycle {
   // The same for a wake ended in a modem call (task p24-02), and what the second such end in a
   // row decides for this boot: the modem is not started (core/cycle/wake_watch.h).
   bool never_returned_said_ = false;
+  bool chip_watchdog_said_ = false;
   bool modem_left_down_ = false;
   std::uint64_t began_ms_ = 0;
   std::uint64_t step_began_ms_ = 0;

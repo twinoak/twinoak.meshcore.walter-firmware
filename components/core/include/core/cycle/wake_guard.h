@@ -38,14 +38,26 @@
 // an update - and the supervisor's ladder - may do is **raise this wake's bound** to what that
 // machine needs, which task p3-05 added and `allow()` below is: a longer bound, still a bound.
 //
+// **And under both askers, the chip's own watchdog** (task p24-04, core/cycle/chip_watchdog.h),
+// for the day neither of them runs. This object is where the bound is armed, changed and held
+// off, so this object is what tells the chip: **the bound and a minute**, counted from the
+// arming as the bound is; told again when the bound itself changes (`arm()`, `allow()`,
+// `raiseFor()`, `putBack()`) and **never on a timer - nothing feeds it**; off wherever the bound
+// does not apply (a disarmed guard, a USB host and its grace, `stay`) and in force again when
+// that ends; and off as the last thing before the call that sleeps (`aboutToSleep()`), because
+// it must never end a sleep. Once the restart has been asked for it is left exactly as it was:
+// a restart that does not restart is one of the things it is there for.
+//
 // Logic: no ESP-IDF include, no heap. The restart goes through `interfaces::Restart`, so a host
 // test watches it being asked for instead of dying.
 #pragma once
 
 #include <cstdint>
 
+#include "core/cycle/chip_watchdog.h"
 #include "core/cycle/wake_watch.h"
 #include "core/health/health.h"
+#include "interfaces/chip_watchdog.h"
 #include "interfaces/clock.h"
 #include "interfaces/restart.h"
 
@@ -115,6 +127,17 @@ constexpr std::uint32_t kWakeBoundMs = 5u * 60 * 1000;
 // what it needs raises it.
 constexpr std::uint32_t kRaisedBoundMax = 70u * 60 * 1000;
 static_assert(kRaisedBoundMax > kWakeBoundMs, "a raised bound is longer than the ordinary one");
+
+// **The longest the chip's watchdog is ever armed for fits it** (task p24-04): the longest bound
+// there is and the margin, at **four times** the nominal frequency of the fastest slow clock the
+// chip has - so the figures fit whatever the oscillator really runs at, and the frequency the
+// platform counts with is never more than twice nominal (`slowClockHzToUse`). 71 minutes of a
+// range of 8 h 46 min at nominal. What the boot measured is in its log beside this
+// (main/main.cpp).
+constexpr std::uint32_t kChipLongestMs = kRaisedBoundMax + kChipMarginMs;
+static_assert(chipFits(kChipLongestMs, 4u * kSlowClockNominalHz),
+              "the longest bound and the margin have to be inside the chip's watchdog's range");
+static_assert(chipFits(kChipSecondStageMs, 4u * kSlowClockNominalHz), "and its second stage");
 
 // How long `stay` keeps the Walter awake without a cable. Twelve hours: a bench day, and not a
 // week. `stay off` ends it sooner.
@@ -226,8 +249,25 @@ class WakeGuard {
     refresh();
   }
 
+  // **The chip's own watchdog, which this object keeps at the bound and a minute** (task p24-04,
+  // the top of this file). nullptr - the default - is a guard with none. Called once, before the
+  // wake is armed.
+  void watchedByChip(interfaces::ChipWatchdog* chip) {
+    chip_ = chip;
+    refresh();
+  }
+  // **The last thing before the call that sleeps** (core/cycle/sleep.cpp): the chip's watchdog
+  // off, so that it never ends a sleep. And the word taken back where the chip would not take
+  // the sleep plan and the call returned: in force again, with what is left of the bound and the
+  // margin. `arm()` and `disarm()` end it too.
+  void aboutToSleep();
+  void sleepRefused();
+  // Whether the chip's watchdog is in force by this object's telling.
+  bool chipInForce() const { return chip_on_; }
+
  private:
   void refresh();
+  void tellChip();
 
   interfaces::Clock& clock_;
   interfaces::Restart& restart_;
@@ -243,6 +283,13 @@ class WakeGuard {
   bool usb_host_ = false;
   bool usb_gone_known_ = false;  // a host has been seen to go: the grace is being counted
   bool overrun_ = false;
+  // The chip's watchdog: whether it is in force, and the bound and the arming it was told for -
+  // it is told again when one of those two is no longer true, and at no other time.
+  bool chip_on_ = false;
+  bool sleeping_ = false;
+  interfaces::ChipWatchdog* chip_ = nullptr;
+  std::uint32_t chip_bound_ms_ = 0;
+  std::uint64_t chip_armed_at_ms_ = 0;
 };
 
 }  // namespace cycle

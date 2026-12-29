@@ -18,7 +18,9 @@
 //   4. **the pins safe, and then held** (§2 rules 1 and 5): `RadioPins::holdForSleep()`, with the
 //      radio's line armed when it is to wake us. TX included - pulled up, so the radio's receiver
 //      does not see a break for hours.
-//   5. **sleep.** On the board this does not return.
+//   5. **the chip's own watchdog off** (task p24-04): in force through every step above, and
+//      never across a sleep.
+//   6. **sleep.** On the board this does not return.
 //
 // -- when it refuses ----------------------------------------------------------------------------
 //
@@ -62,6 +64,7 @@
 #include <cstdint>
 
 #include "core/board/radio_pins.h"
+#include "core/cycle/wake_guard.h"
 #include "core/cycle/wake_reason.h"
 #include "core/link/client/client.h"
 #include "core/power/interval_policy.h"
@@ -206,6 +209,10 @@ class Sleep {
         interfaces::WallClock& wall, update::RadioUpdate* update = nullptr,
         update::SelfUpdate* self = nullptr, update::Journal* journal = nullptr);
 
+  // The guard whose chip watchdog is switched off as the last thing before the call that sleeps
+  // (task p24-04, `WakeGuard::aboutToSleep`). nullptr - the default - is a sleep with none.
+  void guardedBy(WakeGuard* guard) { guard_ = guard; }
+
   // Go to sleep for `seconds`, with the radio's line armed when `arm_radio_line` says so, in the
   // band `decision` settled on. **On the board this does not return.** `by_hand` marks a
   // person's `sleep now` in the journal.
@@ -268,6 +275,7 @@ class Sleep {
   update::RadioUpdate* update_ = nullptr;
   update::SelfUpdate* self_ = nullptr;
   update::Journal* journal_ = nullptr;
+  WakeGuard* guard_ = nullptr;
   SleepResult last_{};
   bool unanswered_said_ = false;
 };

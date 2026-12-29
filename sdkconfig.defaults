@@ -131,6 +131,14 @@ CONFIG_ESP_TASK_WDT_PANIC=y
 CONFIG_ESP_TASK_WDT_TIMEOUT_S=30
 CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=y
 CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=y
+# The RTC watchdog is not configured here and is used all the same (task p24-04,
+# components/core/include/core/cycle/chip_watchdog.h): ESP-IDF's defaults stand - the bootloader
+# arms it for 9 s (CONFIG_BOOTLOADER_WDT_ENABLE, CONFIG_BOOTLOADER_WDT_TIME_MS) and start-up
+# switches it off before app_main - and from there it is this firmware's, armed with each wake's
+# bound and a minute for the day neither the task watchdog above nor anything else of the firmware
+# runs. CONFIG_BOOTLOADER_WDT_DISABLE_IN_USER_CODE must stay unset: with it the bootloader's nine
+# seconds would still be counting in app_main, and components/platform/chip_watchdog.cpp stops the
+# build on it.
 # The brownout detector: on, at ESP-IDF's default threshold for the S3. The unit runs from a battery
 # through a converter; a clean reset beats a flash write at a sagging rail.
 CONFIG_ESP_BROWNOUT_DET=y

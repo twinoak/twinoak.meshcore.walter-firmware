@@ -41,6 +41,11 @@ const char* describe(Wake wake) {
   return "?";
 }
 
+const char* describe(const WakeInfo& info) {
+  return info.wake == Wake::kWatchdog && info.chip_watchdog ? kChipWatchdogWords
+                                                            : describe(info.wake);
+}
+
 WakeReason::WakeReason(interfaces::Retained& retained, interfaces::Clock& clock)
     : retained_(retained), clock_(clock) {}
 
@@ -172,6 +177,23 @@ void WakeReason::begin(const health::BootRecord& boot, interfaces::WokeBy woke, 
       break;
     case health::ResetReason::kWatchdog:
       wake = Wake::kWatchdog;
+      break;
+    case health::ResetReason::kChipWatchdog:
+      // The chip's own watchdog (task p24-04, core/cycle/chip_watchdog.h). **A restart that was
+      // asked for is not taken for it**: `esp_restart()` arms the same watchdog for a second to
+      // guard itself, so a boot with this reason and somebody's name in the record is that
+      // somebody's restart, finished the hard way - a person's `reboot` and the Walter's own
+      // update are a reset, and the bound's own and the second task's are the watchdog they
+      // always were. With nobody's name, nothing of this firmware answered.
+      if (boot.requested == health::Restart::kNotRequested) {
+        wake = Wake::kWatchdog;
+        info_.chip_watchdog = true;
+      } else {
+        wake = boot.requested == health::Restart::kWakeOverrun ||
+                       boot.requested == health::Restart::kModemCallStuck
+                   ? Wake::kWatchdog
+                   : Wake::kReset;
+      }
       break;
     case health::ResetReason::kOther:
     case health::ResetReason::kUnknown:

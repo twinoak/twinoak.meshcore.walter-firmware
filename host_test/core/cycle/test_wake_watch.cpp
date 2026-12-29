@@ -33,6 +33,7 @@
 #include "core/uplink/call_in_hand.h"
 #include "core/uplink/modem_calls.h"
 #include "fakes/capture.h"
+#include "fakes/fake_chip_watchdog.h"
 #include "fakes/fake_clock.h"
 #include "fakes/fake_modem_reset.h"
 #include "fakes/fake_pins.h"
@@ -63,10 +64,13 @@ struct WatchBench {
   WakeGuard guard{clock, restart, health};
   WakeWatch watch{clock, restart, health, port};
   core::uplink::ModemCalls calls{line, clock, true};
+  // The chip's own watchdog under both askers (task p24-04).
+  fakes::FakeChipWatchdog chip{clock};
 
   WatchBench() {
     health.begin(core::health::ResetReason::kPowerOn, core::health::WakeCause::kNotFromSleep);
     guard.tellOutside(&watch.bound());
+    guard.watchedByChip(&chip);
     calls.tellOutside(&watch.call());
   }
 
@@ -105,17 +109,41 @@ constexpr std::int64_t kNeverEnded = -1;
 // test_wake_guard.cpp's bench does and as main/'s loop does - the port read and handed to the
 // guard at every turn. With it true **the main task never turns**: nothing ticks the guard,
 // nothing tells it about the port, and the second asker is asked once a second.
-std::int64_t endsAt(const std::vector<Op>& script, bool second_task) {
+//
+// **And at every asking, the chip's own watchdog is held to its rule** (task p24-04) where
+// `chip_seconds` is given: it is in force exactly when the bound applies, and never set to
+// speak sooner than the bound and the margin - so whichever asker ends the wake, it had a whole
+// minute before the chip would have. `*chip_seconds` counts the askings that found it in force.
+std::int64_t endsAt(const std::vector<Op>& script, bool second_task,
+                    std::uint32_t* chip_seconds = nullptr) {
   WatchBench b;
   std::uint32_t found = kWakeBoundMs;
   const std::uint32_t step = second_task ? 1000 : 100;
+  const auto chipHeld = [&]() {
+    if (chip_seconds == nullptr) return;
+    // In force exactly where the bound applies. (The guard knows the port as of its last tick,
+    // which with the main loop turning is this one.)
+    const bool applies = b.guard.boundApplies();
+    CHECK(b.chip.on == applies);
+    CHECK(b.guard.chipInForce() == applies);
+    if (!applies) return;
+    ++*chip_seconds;
+    // Never sooner than the bound and the margin: what is left of the watchdog is what is left
+    // of the bound and a minute, or more.
+    CHECK(b.chip.leftMs() >= b.guard.leftOfBoundMs() + core::cycle::kChipMarginMs);
+    CHECK_FALSE(b.chip.ranOut());
+  };
   const auto ask = [&]() {
     if (second_task) {
       const Asked a = b.watch.ask();
       return a == Asked::kModemCall || a == Asked::kBound;
     }
     b.guard.usbHostIs(b.port.usb);
-    return b.guard.tick();
+    const bool ended = b.guard.tick();
+    // After the tick, which is what brings the guard's own state up to this moment; and not
+    // once the wake has been ended, when the restart has the watchdog.
+    if (!ended) chipHeld();
+    return ended;
   };
   for (const Op& op : script) {
     switch (op.what) {
@@ -208,6 +236,22 @@ TEST_CASE("the two askers agree: every sequence of test_wake_guard gives the sam
     // together would not pass.
     CHECK(by_tick == s.ends_s);
   }
+}
+
+TEST_CASE("at no second of any sequence of test_wake_guard is the chip's watchdog set to speak sooner than the bound and the margin") {
+  std::uint32_t looked_at = 0;
+  for (const Sequence& s : sequences()) {
+    CAPTURE(s.name);
+    std::uint32_t chip_seconds = 0;
+    const std::int64_t ended = endsAt(s.script, false, &chip_seconds);
+    // The sequence still ends where it ended without the watchdog under it.
+    CHECK(ended == s.ends_s);
+    looked_at += chip_seconds;
+  }
+  // And it was looked at: the askings, over all the sequences, that found the watchdog in force
+  // - ten a second for every second a bound applied. (A sequence whose wake is under a cable or
+  // `stay` from its first tick to its last has none, and is held to *off* at every one.)
+  CHECK(looked_at > 50000);
 }
 
 TEST_CASE("a main loop that never turns again ends its wake at the bound, and the boot after reads who asked") {

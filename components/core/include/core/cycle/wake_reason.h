@@ -69,6 +69,12 @@ enum class Wake : std::uint8_t {
 
 const char* name(Wake wake);
 const char* describe(Wake wake);  // one line, for `wake` and the boot
+struct WakeInfo;
+// The same line for the wake in hand, which has words of its own where the watchdog was the
+// chip's (task p24-04): *the chip's watchdog: nothing of this firmware answered*.
+const char* describe(const WakeInfo& info);
+// Those words, for the journal's line and the console's.
+constexpr const char kChipWatchdogWords[] = "the chip's watchdog: nothing of this firmware answered";
 
 // §8: the event is sent 300 ms after the zeros and then every kAttentionRepeatMs, kAttentionRepeats
 // times - so the last of them is 300 + 9 * 1000 ms after the line first moved. The window is that
@@ -275,6 +281,9 @@ struct WakeInfo {
   std::uint8_t faults_in_a_row = 0;
   interfaces::WokeBy woke_by = interfaces::WokeBy::kNotFromSleep;
   health::ResetReason reset = health::ResetReason::kUnknown;
+  // `wake` is kWatchdog and it was **the chip's own** (task p24-04): neither this firmware's bound
+  // nor its second task ended the wake before, and nobody had asked for a restart.
+  bool chip_watchdog = false;
   std::uint32_t spurious_total = 0;
   std::uint32_t wakes = 0;      // wakes counted since the record began (a power cut)
   std::uint32_t listened_ms = 0;  // how much of the attention window was spent listening
