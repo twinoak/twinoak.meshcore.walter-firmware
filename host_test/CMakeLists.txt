@@ -411,9 +411,9 @@ target_include_directories(core_tests PRIVATE ${CMAKE_CURRENT_LIST_DIR}/shim/cry
 # Two more GoogleTest binaries, because the simulated stock repeater they put behind the RAK is
 # the library's FakeMesh, which is written against GoogleTest:
 #
-#   agent_core_runner_link_tests  test_runner.cpp - the library's own 206 cases, **unchanged**
-#                                 (170 of them run: see LINK_SHIM_SKIPPED at the end of this
-#                                 file for the thirty-six a RAK on a wire cannot be scripted
+#   agent_core_runner_link_tests  test_runner.cpp - the library's own 225 cases, **unchanged**
+#                                 (188 of them run: see LINK_SHIM_SKIPPED at the end of this
+#                                 file for the thirty-seven a RAK on a wire cannot be scripted
 #                                 for) -
 #                                 compiled with host_test/agent-link/shim/ first on its include
 #                                 path, where `support/FakeMesh.h` and `support/FakePlatform.h`
@@ -504,6 +504,7 @@ target_include_directories(agent_backend_tests SYSTEM PRIVATE ${CORE}/third_part
 target_compile_definitions(agent_backend_tests PRIVATE
   PROJECT_DIR="${AGENT_CORE_PROJECT}"
   FIXTURES_DIR="${AGENT_CORE_HOST}/tests/fixtures/contracts"
+  AHEAD_FIXTURES_DIR="${AGENT_CORE_HOST}/tests/fixtures/contracts-ahead"
   COMPANION_DIR="${AGENT_CORE_HOST}/tests/fixtures/companion"
   TWINOAK_VERSION="${TWINOAK_VERSION}"
   TWINOAK_SPEC_FIXTURES="${SPEC_FIXTURES}"
@@ -540,10 +541,10 @@ endforeach()
 # scenarios through the modem's uplink (task p4-03); the agent behind the seam with a repeater on
 # the air, and the month (task p4-05).
 #
-# **Sixteen of the library's own cases are not run through the link shim**, in three groups, and
-# they are the only cases of either suite that are not. Each group is a thing the Heltec's radio
-# can do that a RAK on a wire cannot, and every one of them runs unchanged in upstream's own
-# `agent_core_runner` binary, where it belongs.
+# **Thirty-seven of the library's own cases are not run through the link shim**, in the groups
+# below, and they are the only cases of either suite that are not. Each group is a thing the
+# Heltec's radio can do that a RAK on a wire cannot, and every one of them runs unchanged in
+# upstream's own `agent_core_runner` binary, where it belongs.
 #
 # **A reply that came home late** (two cases, the sync task of `agent-core` v0.7.3). Both script a
 # reply that arrived after its own wait and assert that the wait **goes on** and finds the answer
@@ -566,6 +567,13 @@ endforeach()
 # by a route this end cannot read. `host_test/agent-link/test_link_mesh.cpp`'s
 # `AMeshOverTheLinkTellsNoWayBackAndSaysSoInEveryJobsLog` is the Walter's half of all eleven: the
 # default answers *not told*, nothing goes on the air for it, and the log says so once a job.
+#
+# **One way back a job** (one case, the bump to `agent-core` v0.7.21, upstream's task p1.38-105).
+# Since v0.7.20 a job that logs in tells its way back once and not before every try of its login,
+# and the case counts the `wayback` frames of a job whose login took three tries. `LinkMesh` tells
+# none, for the reason of the eleven above, so there is nothing on this road to count. The three
+# tries themselves are held here by `host_test/agent-link/test_link_mesh.cpp`'s
+# `TheSendCarriesACeilingAndTheWaltersOwnTimerDecides`.
 #
 # **A job log capped at 1 024 bytes** (three cases, and **gone at v0.7.19**). The log is a ring of
 # whole entries (`mm::JobLog`) and this road writes **more** of them than upstream's: the sentence
@@ -618,6 +626,8 @@ set(LINK_SHIM_SKIP_CASES
     AWayBackLostOnTheAirIsToldOnceMoreAndThenTheRepliesAreDirect
     ADeadWayBackEndsTheJobAsSilenceDoesAndNothingNewIsTried
     TheWayBackAndTheLoginAreOneSlotOfTheGateAndOneTransaction
+    # one way back a job (v0.7.21)
+    AJobOfThreeLoginTriesTellsOneWayBack
     # the way home, and the ways back a `none` job tells (v0.7.19)
     ASessionHeldForTheRepeaterIsGoneAfterARouteFloodAndTheNextJobLogsInAgain
     AFloodedLoginWhoseReplyCameHomeAnotherWayTellsTheReplysOwnPath
