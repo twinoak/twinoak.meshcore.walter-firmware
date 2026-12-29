@@ -36,6 +36,7 @@ const char* name(Restart request) {
     case Restart::kSelfUpdateSwitch: return "the Walter's own update, switching to the other slot";
     case Restart::kSelfUpdateRollback: return "the Walter's own update, the trial image rejected itself";
     case Restart::kWakeOverrun: return "the wake did not reach sleep inside its bound";
+    case Restart::kModemCallStuck: return "a modem call did not return";
   }
   return "?";
 }
@@ -99,12 +100,14 @@ void Health::begin(ResetReason reason, WakeCause wake) {
   entry.wake = reason == ResetReason::kDeepSleepWake ? wake : WakeCause::kNotFromSleep;
   entry.requested = reason == ResetReason::kSoftware ? static_cast<Restart>(record_.requested)
                                                      : Restart::kNotRequested;
+  entry.detail = entry.requested == Restart::kModemCallStuck ? record_.detail : 0;
   entry.previous_uptime_s = survived_ ? record_.last_uptime_s : 0;
   for (std::size_t i = kRemembered - 1; i > 0; --i) record_.items[i] = record_.items[i - 1];
   record_.items[0] = entry;
   if (record_.count < kRemembered) record_.count++;
 
   record_.requested = static_cast<std::uint8_t>(Restart::kNotRequested);
+  record_.detail = 0;
   record_.last_uptime_s = 0;
   store();
 }
@@ -118,8 +121,21 @@ void Health::tick() {
 
 void Health::noteRestart(Restart who) {
   record_.requested = static_cast<std::uint8_t>(who);
+  record_.detail = 0;
   record_.last_uptime_s = uptimeS();
   store();
+}
+
+void Health::noteRestartFromOutside(Restart who, std::uint8_t detail) {
+  // A copy of the caller's own, and `record_` only read: see the header.
+  Record mine{};
+  const bool read = retained_.load(interfaces::RetainedSlot::kHealth, &mine, sizeof mine) &&
+                    mine.count <= kRemembered;
+  if (!read) mine = record_;
+  mine.requested = static_cast<std::uint8_t>(who);
+  mine.detail = detail;
+  mine.last_uptime_s = uptimeS();
+  retained_.store(interfaces::RetainedSlot::kHealth, &mine, sizeof mine);
 }
 
 const BootRecord& Health::at(std::size_t index) const {

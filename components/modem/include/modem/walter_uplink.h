@@ -100,6 +100,19 @@
 //
 // Rail R26 of tools/check_rails.py holds the first of those: a `WalterModem::` call written
 // outside the door fails the build's first step.
+//
+// **And the first sentence of this section still holds, so a second task holds the wake to it**
+// (task p24-02). The three points above keep this firmware from making a call *after* one the
+// library gave up on. None of them returns a call that is already inside the library and is not
+// coming back - and nothing run by the task that made the call can, because that task is the one
+// waiting. So the door says which call is out and since when before it goes in
+// (core/uplink/call_in_hand.h), and a task of its own asks once a second whether it has
+// outlasted *the library's time-out for each command it can send, and fifteen seconds*
+// (core/cycle/wake_watch.h, platform/wake_watch_task.h). Past that the library's own task is not
+// doing its work, and the wake is ended by a restart - with a cable in as well, and with `stay`.
+// The boot after says which call, counts it against the uplink, and after two in a row leaves
+// the modem down for one boot. The honest summary of the deadlines is therefore: **a deadline
+// still cannot cut a call short; a restart can, and now does.**
 #pragma once
 
 #include <cstdint>

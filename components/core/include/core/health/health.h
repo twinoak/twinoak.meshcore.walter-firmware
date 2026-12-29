@@ -47,6 +47,10 @@ enum class Restart : std::uint8_t {
   kWakeOverrun = 4,         // the duty cycle's bound on a wake: it did not reach sleep in time
                             // (task p3-04, core/cycle/wake_guard.h). The next wake reads this
                             // as a watchdog, which is what it is - this firmware's own.
+  kModemCallStuck = 5,      // a call into the modem's library did not return inside its ceiling
+                            // and the wake was ended from outside its own task (task p24-02,
+                            // core/cycle/wake_watch.h). Which call is `BootRecord::detail`. Read
+                            // as a watchdog too.
 };
 
 const char* name(ResetReason reason);
@@ -76,8 +80,14 @@ struct BootRecord {
   ResetReason reason;
   WakeCause wake;
   Restart requested;              // who asked, when reason is kSoftware (else kNotRequested)
+  // What the one who asked had to say beside its name (task p24-02): for kModemCallStuck, which
+  // call - its number in core/uplink/call_in_hand.h's table. 0 for every other. **In the byte the
+  // compiler left empty here**, so the record is the size it was and a unit in service keeps its
+  // five boots across the update that brings this.
+  std::uint8_t detail;
   std::uint32_t previous_uptime_s;  // how long the run before this boot lasted; 0 if unknown
 };
+static_assert(sizeof(BootRecord) == 8, "the boot record's size is its layout in retained memory");
 
 class Health {
  public:
@@ -94,6 +104,15 @@ class Health {
   // Before a planned restart: the next boot's record says who asked.
   void noteRestart(Restart who);
 
+  // **The same, asked by a task that is not the one this object lives in** (task p24-02,
+  // core/cycle/wake_watch.h), a moment before that task restarts the board. It touches nothing of
+  // this object that the main task may be in the middle of changing: the record is read out of
+  // retained memory into the caller's own stack, given who asked and `detail`, and stored - RTC
+  // memory, no flash. Where the slot does not read back (the main task was stopped half-way
+  // through its once-a-second write of the same slot) it starts from this object's copy, whose
+  // worst case is an uptime a second old.
+  void noteRestartFromOutside(Restart who, std::uint8_t detail);
+
   bool recordSurvived() const { return survived_; }  // false after a power cut: the log starts here
   std::uint32_t boots() const { return record_.boots; }
   std::size_t count() const { return record_.count; }
@@ -107,7 +126,8 @@ class Health {
     std::uint32_t last_uptime_s;  // the uptime, a moment ago
     std::uint8_t count;           // how many of items[] are real
     std::uint8_t requested;       // a Restart, set before a planned restart
-    std::uint8_t reserved[2];
+    std::uint8_t detail;          // what goes into the next BootRecord's `detail` with it
+    std::uint8_t reserved[1];
     BootRecord items[kRemembered];
   };
 

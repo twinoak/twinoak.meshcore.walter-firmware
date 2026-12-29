@@ -139,9 +139,31 @@ void WakeGuard::refresh() {
   status_.left_ms = status_.state == Guard::kArmed && status_.awake_ms < bound_ms_
                         ? bound_ms_ - status_.awake_ms
                         : 0;
+
+  // What the second asker works from (core/cycle/wake_watch.h): written only when one of them
+  // changed, which is a few times a wake and not ten times a second.
+  if (told_ != nullptr) {
+    BoundState s;
+    s.armed = armed_;
+    s.staying = staying_;
+    s.ended = overrun_;
+    s.bound_ms = bound_ms_;
+    s.armed_at_ms = armed_at_ms_;
+    s.staying_since_ms = staying_since_ms_;
+    told_->tell(s);
+  }
 }
 
 bool WakeGuard::tick() {
+  // The second asker got there first (core/cycle/wake_watch.h): the restart has been asked for,
+  // who asked is written down, and this wake is over. On a board this line is not reached - the
+  // restart does not return - and a host test's does, which is why it is here.
+  if (told_ != nullptr && !overrun_ && told_->wasEndedOutside()) {
+    overrun_ = true;
+    ++status_.overruns;
+    refresh();
+    return true;
+  }
   refresh();
   if (status_.state != Guard::kArmed) return false;
   if (status_.awake_ms < bound_ms_) return false;

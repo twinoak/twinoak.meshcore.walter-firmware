@@ -7,10 +7,12 @@
 # Task p3-03: the settings in NVS behind interfaces::KeyValue (key_value.cpp). Task p3-04: deep
 # sleep, its two wake sources and whether a USB host is there (sleeper.cpp). Task p16-05: the
 # module's PSRAM behind the external half of interfaces::Scratch (heap.cpp, esp_psram).
+# Task p24-02: the second task, which asks once a second whether the wake has to be ended from
+# outside its own (wake_watch_task.cpp; the asking itself is core/cycle/wake_watch.h).
 idf_component_register(
   SRCS "pins.cpp" "clock.cpp" "retained.cpp" "boot.cpp" "usb_console.cpp" "uart.cpp"
        "flash_partition.cpp" "own_update.cpp" "key_value.cpp" "sleeper.cpp"
-       "entropy.cpp" "heap.cpp"
+       "entropy.cpp" "heap.cpp" "wake_watch_task.cpp"
   INCLUDE_DIRS "include"
   REQUIRES interfaces core esp_driver_gpio esp_driver_uart esp_timer
            esp_driver_usb_serial_jtag vfs esp_system esp_hw_support esp_rom soc

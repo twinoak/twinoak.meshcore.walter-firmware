@@ -25,9 +25,30 @@
 // second `begin()` would create the library's queues and tasks a second time over the first.
 // `tlsWriteCredential()` passes NULL to its own command: a false from it is read by the clock -
 // not answered when it took the library's whole command time-out, refused when it came back
-// sooner. `askWithout()` is the door for those two, and for the three calls that send no command
-// at all (the two event handlers and the buffered registration state), which go through it so
-// that the rule and the rail have no exception.
+// sooner. `askWithout()` is the door for those two, for the two event handlers, which send no
+// command at all, and for `getNetworkRegState()`, which has no response to read - so that the
+// rule and the rail have no exception.
+//
+// -- and a call that never comes back at all (task p24-02) ---------------------------------------
+//
+// Everything above is about a call that **returns** and says how it ended. The library's caller
+// waits on a condition variable with no time-out of its own, and on 27 December 2026 the call
+// that hung simply did not return. So `ask()` and `askWithout()` also say **which call is out and
+// since when** before they enter the library, and take it back when it returns - through
+// `ModemCalls::begin` and `end`, which they already call - and a second task asks once a second
+// whether that call has outlasted its ceiling (core/cycle/wake_watch.h). The ceiling is the
+// library's command time-out for each command the call can send, and fifteen seconds:
+//
+//   **the table is core/uplink/call_in_hand.cpp** - every name this door is handed, with the
+//   commands that call can send, read in the library at 1.5.0. It is in core/ and not in this
+//   directory because the boot after has to turn the number back into the name, and because the
+//   host tests' modem goes through the same `begin` and `end`; a host test reads this component's
+//   sources and fails on a name the table does not have. What is held **here** is the two Kconfig
+//   figures the ceilings are worked out from, by the static assertions below.
+//
+// (`getNetworkRegState()` was described in this header as reading a buffer. At 1.5.0 it queues
+// `AT+CEREG?` and waits for it without a time-out of its own - WalterModem.cpp - so it is one
+// command like the rest, and it is exactly the kind of call the second task is for.)
 #pragma once
 
 #include <cstdint>
@@ -47,6 +68,19 @@ namespace modem {
 constexpr std::uint32_t kLibraryCommandTimeoutMs = CONFIG_WALTER_MODEM_CMD_TIMEOUT_MS;
 #else
 constexpr std::uint32_t kLibraryCommandTimeoutMs = 180000;
+#endif
+
+// The ceilings of core/uplink/call_in_hand.h are worked out from these two, as that file has
+// them: one command is given up on after 30 s, and is sent once.
+static_assert(kLibraryCommandTimeoutMs == core::uplink::kLibraryCommandMs,
+              "a modem call's ceiling is worked out from the library's command time-out: "
+              "CONFIG_WALTER_MODEM_CMD_TIMEOUT_MS and core/uplink/call_in_hand.h must agree");
+#ifdef CONFIG_WALTER_MODEM_DEFAULT_CMD_ATTEMPTS
+static_assert(CONFIG_WALTER_MODEM_DEFAULT_CMD_ATTEMPTS == core::uplink::kLibraryCommandAttempts,
+              "a modem call's ceiling counts each command once: "
+              "CONFIG_WALTER_MODEM_DEFAULT_CMD_ATTEMPTS and core/uplink/call_in_hand.h must agree");
+#else
+#error "CONFIG_WALTER_MODEM_DEFAULT_CMD_ATTEMPTS is not set: a modem call's ceiling cannot be held to it"
 #endif
 
 // The library's word for *I gave up on this command* in a response's `result`:

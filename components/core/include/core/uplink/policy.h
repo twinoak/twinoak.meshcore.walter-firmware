@@ -419,6 +419,13 @@ class UplinkPolicy {
     settings_.psm_active_s = active_s;
   }
 
+  // **The wake before this boot was ended in a call into the modem's library that did not
+  // return** (task p24-02, core/cycle/wake_watch.h). That wake could count nothing - it was ended
+  // by a restart from another task - so this boot counts it: one failure of the uplink,
+  // `modem-silent`, in the retained record, as `finish()` counts one. It is not an attempt of this
+  // boot and moves neither `tries` nor the wakes counted since the last one.
+  void noteCallNeverReturned();
+
   // The bench, and `lte up` from a person: the backoff forgotten, so the next wake tries.
   // Never called by anything automatic.
   void forgetBackoff();

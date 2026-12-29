@@ -18,6 +18,7 @@
 #include "core/cycle/telemetry_ring.h"
 #include "core/cycle/wake_counters.h"
 #include "core/cycle/wake_cycle.h"
+#include "core/cycle/wake_watch.h"
 #include "core/health/coredump.h"
 #include "core/health/health.h"
 #include "core/image/choose.h"
@@ -57,6 +58,7 @@
 #include "platform/sleeper.h"
 #include "platform/uart.h"
 #include "platform/usb_console.h"
+#include "platform/wake_watch_task.h"
 #include "platform/entropy.h"
 #include "platform/heap.h"
 #if WALTER_AGENT
@@ -103,6 +105,9 @@ platform::EspModemResetLine g_modem_reset;
 platform::EspClock g_clock;
 platform::RtcRetained g_retained;
 platform::EspRestart g_restart;
+// The second task's own way to restart the board (task p24-02, platform/wake_watch_task.h):
+// `esp_restart()` and nothing before it. It holds no state.
+platform::EspRestartAtOnce g_restart_at_once;
 platform::UsbConsole g_usb;
 // The modem library's own TX/RX trace, off until somebody types `trace modem on` (task p10-06).
 // It carries no state of its own - the hook esp_log_set_vprintf installs is the image's - and it
@@ -274,6 +279,19 @@ extern "C" void app_main() {
   static core::health::Health health(g_retained, g_clock);
   health.begin(platform::resetReason(), platform::wakeCause());
 
+  // **The second place that asks whether this wake has to be ended** (task p24-02,
+  // core/cycle/wake_watch.h; the task is platform/wake_watch_task.cpp). On 27 December 2026 the
+  // main task - this one - was inside a call into the modem's library that never returned, and
+  // the bound on a wake is asked by this task as its loop turns. So a second task asks, once a
+  // second: has the modem call in hand outlasted its ceiling, has the wake outlasted its bound.
+  // It is started here, before anything of the wake exists: until the guard and the door have
+  // told it something it has no wake and no call to ask about, and it asks the port about a USB
+  // host itself. Its stack and its control block are static; what it knows of the main task comes
+  // through words that cannot be read torn (core/told.h); it writes retained memory and restarts
+  // the board, and it has no way to anything else.
+  static core::cycle::WakeWatch wake_watch(g_clock, g_restart_at_once, health, g_sleeper);
+  const bool wake_watch_up = platform::startWakeWatch(wake_watch);
+
   const bool console_up = g_usb.begin();
 
   // The banner: product and version, one line, first (host_test/core/test_version.cpp).
@@ -293,10 +311,20 @@ extern "C" void app_main() {
   // line's own numbers came from.
   {
     const core::console::HeapReport::Figures h = g_heap_report.read();
+    // ... and the second task's stack in the same line (task p24-02): static storage, so it is in
+    // neither figure before it, and what of it has never been used. This early that is nearly all
+    // of it - the task has at most asked once - and `heap` prints the mark as it is later.
     std::printf("heap: %lu bytes free, largest free block %lu (internal, 8-bit), the main task's "
-                "%lu-byte stack already taken ('heap')\n", static_cast<unsigned long>(h.free_bytes),
+                "%lu-byte stack already taken; the second task's %lu-byte stack is static, %lu of "
+                "it never used ('heap')\n", static_cast<unsigned long>(h.free_bytes),
                 static_cast<unsigned long>(h.largest_block),
-                static_cast<unsigned long>(h.stack_bytes));
+                static_cast<unsigned long>(h.stack_bytes),
+                static_cast<unsigned long>(platform::kWakeWatchStackBytes),
+                static_cast<unsigned long>(h.watch_stack_unused));
+    if (!wake_watch_up) {
+      std::printf("WARNING: the second task would not start: nothing but this task's own loop "
+                  "ends a wake in this boot\n");
+    }
   }
 
   const esp_partition_t* running = esp_ota_get_running_partition();
@@ -374,6 +402,10 @@ extern "C" void app_main() {
   // reset with the chip.
   static core::uplink::ModemCalls modem_calls(
       g_modem_reset, g_clock, g_sleeper.wokeBy() != interfaces::WokeBy::kNotFromSleep);
+  // The rule tells the second task which call is out and since when, before the library is
+  // entered (task p24-02, core/uplink/call_in_hand.h): a call past its ceiling ends the wake from
+  // outside this task, whatever holds the bound off.
+  modem_calls.tellOutside(&wake_watch.call());
   static modem::WalterDoor modem_door(modem_calls, g_clock);
   static modem::WalterUplink modem_driver(modem_door, g_clock);
   static core::uplink::UplinkPolicy uplink(modem_driver, g_clock, g_retained);
@@ -599,6 +631,10 @@ extern "C" void app_main() {
   // listens for up to §8's whole repeat window (about eleven seconds), which is why it is here -
   // after the link's port is open - and not at the top of this function.
   duty.begin();
+  // The guard tells the second task what decides the bound - when the wake was armed, its bound
+  // as it is raised and put back, `stay` - so that the same question is asked by a task this one
+  // cannot block (task p24-02, core/cycle/wake_watch.h). Before the arming, so the arming is told.
+  duty.guard().tellOutside(&wake_watch.bound());
   // The bound on a wake, armed: this is the one line task p3-05 adds
   // (tasks/phase-3/reports/04.md). From here a wake that has not reached sleep in five minutes -
   // or in the longer bound a climb or an update may raise it to - is ended by a reset, and the

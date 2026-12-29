@@ -1,6 +1,7 @@
 #include "core/cycle/wake_cycle.h"
 
 #include "core/cycle/agent_attention.h"
+#include "core/cycle/call_never_returned.h"
 #include "core/cycle/wake_room.h"
 
 #include <cstdarg>
@@ -581,6 +582,8 @@ void WakeCycle::stepWhy() {
   // **And what the wake before this one was in the middle of**, when it did not reach sleep
   // (task p15-06): counted, journalled, and left for `wake`'s list of ten to print all boot.
   journalMidway();
+  // ... and, when what ended it was a modem call that did not return, which call (task p24-02).
+  journalNeverReturned();
   finish(Step::kWhy, Outcome::kDone, cycle::describe(w.wake));
   if (out_ != nullptr) sayf("cycle: wake %lu, %s\n", static_cast<unsigned long>(w.wakes),
                             cycle::describe(w.wake));
@@ -852,6 +855,17 @@ void WakeCycle::stepUplink() {
   if (!pass_.decision.modem_this_wake) {
     duty_.modemWasSkipped();
     finish(Step::kUplink, Outcome::kSkipped, "`saving` uses the modem every fourth wake");
+    sentNothing(interfaces::Reached::kNoUplink);
+    return;
+  }
+  if (modem_left_down_) {
+    // Two wakes in a row were ended in a modem call that did not return (task p24-02): a third
+    // try at once is how a unit on a mast spends its repeater's battery on a modem that hangs.
+    // This boot leaves it down - the sleep puts it down by its reset line, because this boot is
+    // not a wake from deep sleep and never starts the library (core/uplink/modem_calls.h) - and
+    // sleeps what the policy gives. The wake after it is a timer's and tries again.
+    duty_.modemWasSkipped();
+    finish(Step::kUplink, Outcome::kSkipped, "two wakes in a row ended in a modem call");
     sentNothing(interfaces::Reached::kNoUplink);
     return;
   }
@@ -1611,6 +1625,46 @@ void WakeCycle::journalMidway() {
   std::uint8_t bytes[kMidwayPayloadBytes];
   encode(static_cast<std::uint8_t>(pass_.reason), before, bytes);
   (void)journal_->append(update::kind::kWakeMidway, bytes, kMidwayPayloadBytes);
+}
+
+// **The wake before this boot was ended in a modem call that did not return** (task p24-02,
+// core/cycle/wake_watch.h). The task that ended it wrote one byte of retained memory - which call
+// - and restarted the board; everything else is this boot's to do, here, once:
+//
+//   * the journal's line, with the call's name and the seconds it was allowed;
+//   * one failure of the uplink (core/uplink/policy.h, `noteCallNeverReturned`);
+//   * and when the boot before this one began the same way, the modem is left down for this boot
+//     (step 6).
+//
+// `wakesMidway` is counted by the line above this one's call: a wake ended inside a modem call
+// was in a step, and did not reach sleep.
+void WakeCycle::journalNeverReturned() {
+  if (never_returned_said_) return;
+  never_returned_said_ = true;
+  const health::Health& health = duty_.health();
+  const health::BootRecord& boot = health.thisBoot();
+  if (boot.reason != health::ResetReason::kSoftware ||
+      boot.requested != health::Restart::kModemCallStuck) {
+    return;
+  }
+  // The boot before this one is entry 1, and how *it* began is whether the wake before that was
+  // ended the same way.
+  const health::BootRecord& before = health.at(1);
+  const bool again = health.count() > 1 && before.reason == health::ResetReason::kSoftware &&
+                     before.requested == health::Restart::kModemCallStuck;
+  modem_left_down_ = again;
+  uplink_.noteCallNeverReturned();
+  if (out_ != nullptr) {
+    char what[80];
+    (void)describeNeverReturned(boot.detail, what, sizeof what);
+    sayf("cycle: the wake before this one was ended in a modem call: %s\n", what);
+    if (again) sayf("cycle: that is the second in a row: the modem stays down in this boot\n");
+  }
+  if (journal_ == nullptr) return;
+  interfaces::WallTime now{};
+  std::uint8_t bytes[kNeverReturnedPayloadBytes];
+  encodeNeverReturned(boot.detail, again, pass_.wakes, wall_.now(&now) ? now.epoch : 0, bytes);
+  (void)journal_->append(update::kind::kCallNeverReturned, bytes, kNeverReturnedPayloadBytes);
 }
 
 // -- what crosses the seam -----------------------------------------------------------------------

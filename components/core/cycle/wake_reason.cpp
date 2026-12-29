@@ -158,8 +158,13 @@ void WakeReason::begin(const health::BootRecord& boot, interfaces::WokeBy woke, 
       break;
     case health::ResetReason::kSoftware:
       // This firmware's own bound on a wake ends it by reset and records who asked, so that the
-      // next wake can tell it from a person's `reboot` (core/cycle/wake_guard.h).
-      wake = boot.requested == health::Restart::kWakeOverrun ? Wake::kWatchdog : Wake::kReset;
+      // next wake can tell it from a person's `reboot` (core/cycle/wake_guard.h). And so does the
+      // second task that ends a wake its own task cannot (task p24-02, core/cycle/wake_watch.h),
+      // for the bound and for a modem call that did not return: a watchdog both, this firmware's.
+      wake = boot.requested == health::Restart::kWakeOverrun ||
+                     boot.requested == health::Restart::kModemCallStuck
+                 ? Wake::kWatchdog
+                 : Wake::kReset;
       break;
     case health::ResetReason::kPanic:
     case health::ResetReason::kBrownout:

@@ -38,12 +38,15 @@ bool ModemCalls::begin(const char* name) {
   in_hand_ = name != nullptr ? name : "";
   began_ms_ = clock_.nowMs();
   if (asked_ < 0xFFFFFFFFu) ++asked_;
+  // Told before the library is entered, because this may be the call that never comes back.
+  if (told_ != nullptr) told_->went(callNumber(in_hand_), began_ms_);
   return true;
 }
 
 CallEnd ModemCalls::end(bool ok, bool not_answered) {
   const char* name = in_hand_ != nullptr ? in_hand_ : "";
   in_hand_ = nullptr;
+  if (told_ != nullptr) told_->cameBack();
   if (ok) return CallEnd::kAnswered;
   if (!not_answered) return CallEnd::kRefused;
   if (unanswered_.happened) return CallEnd::kNotAnswered;  // one a boot; this cannot be a second

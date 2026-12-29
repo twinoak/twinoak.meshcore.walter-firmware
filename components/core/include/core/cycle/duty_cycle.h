@@ -123,6 +123,10 @@ class DutyCycle {
   void modemWasUsed() { reason_.modemWasUsed(); }
   void modemWasSkipped() { reason_.modemWasSkipped(); }
 
+  // Why this boot happened and the four before it, for the wake cycle's first step (task p24-02:
+  // a wake ended in a modem call is said, and counted, by the boot after).
+  const health::Health& health() const { return health_; }
+
   // As the loop turns: the sleeper is asked whether a host is there and the bound is checked.
   // True when the bound ended the wake (the restart was asked for).
   bool tick();

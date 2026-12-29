@@ -557,6 +557,19 @@ void UplinkPolicy::pinChanged(const char* pin, std::uint32_t pin_epoch) {
   refreshBackoff();
 }
 
+void UplinkPolicy::noteCallNeverReturned() {
+  if (!begun_) begin();
+  if (static_cast<Failure>(record_.last_failure) == Failure::kModemSilent) {
+    if (record_.failures < 0xFFFFFFFFu) record_.failures += 1;
+  } else {
+    record_.failures = 1;
+  }
+  record_.last_failure = static_cast<std::uint8_t>(Failure::kModemSilent);
+  status_.last_failure = Failure::kModemSilent;
+  save();
+  refreshBackoff();
+}
+
 void UplinkPolicy::forgetBackoff() {
   record_.last_failure = static_cast<std::uint8_t>(Failure::kNone);
   record_.failures = 0;
