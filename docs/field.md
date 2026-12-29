@@ -204,7 +204,7 @@ goes to sleep:
 
 | What the modem said | What the unit does |
 |---|---|
-| `modem-silent` — the module answered nothing | one reset of the modem inside the wake, then try again next wake |
+| `modem-silent` — the module answered nothing | one reset of the modem inside the wake, then try again next wake. Where a command was never answered at all, the reset is by the modem's reset line and nothing more is asked in that wake (below) |
 | `no-sim` — no card, or it does not answer | nothing automatic: a person has to act |
 | `sim-locked` — the card wants a PIN | **nothing is sent to the card.** Never automatically: three wrong PINs block a card for good |
 | `not-registered` — no network found | try again, with a **growing backoff counted in wakes**: next wake, then every second, then every fourth, up to a cap |
