@@ -1,5 +1,10 @@
 #include "platform/chip_watchdog.h"
 
+// ESP-IDF's own low-level headers are C written for C's warnings: `hal/mwdt_ll.h` (which
+// `hal/wdt_hal.h` includes) has a function that names two parameters and uses neither, and this
+// component is built with that as an error. The warning is put aside for their lines only.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
 #include "esp_private/esp_clk.h"
 #include "hal/efuse_ll.h"
 #include "hal/wdt_hal.h"
@@ -7,6 +12,7 @@
 #include "soc/clk_tree_defs.h"
 #include "soc/rtc.h"
 #include "soc/rtc_cntl_struct.h"
+#pragma GCC diagnostic pop
 
 #include "core/cycle/chip_watchdog.h"
 #include "core/cycle/wake_guard.h"

@@ -28,7 +28,7 @@ a provisioned unit, line by line, and it is replayed by a host test so that it c
 ```
 twinoak-walter 0.0.0-dev
 heap: 39864 bytes free, largest free block 18432 (internal, 8-bit), the main task's 16384-byte stack already taken; the second task's 3072-byte stack is static, 2292 of it never used ('heap')
-the chip's watchdog: there; 4260 s (the longest bound and a minute) fits it at 136000 Hz (slow clock measured 131072 Hz, nominal 136000)
+the chip's watchdog: there; 4260 s (the longest bound and a minute) fits it at <n> Hz (slow clock measured <m> Hz, nominal 136000)
 running from ota_0 at 0x010000 (3072 KB), ota state valid
 image descriptor at 0x3c03ac70: role manager, board walter, band lte-m, version 0.0.0-dev, link 1.3
 settings: nvs namespace 'walter', 11 keys; 'get' prints them, 'set <key> <value>' changes one
