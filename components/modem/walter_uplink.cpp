@@ -6,6 +6,11 @@
 #include "core/uplink/clock_window.h"
 #include "core/uplink/psm.h"
 
+// The door reads a time-out by its number (modem/walter_door.h says why); this is the number.
+static_assert(static_cast<int>(WALTER_MODEM_STATE_TIMEOUT) == modem::kLibraryStateTimeout,
+              "the library's WALTER_MODEM_STATE_TIMEOUT is no longer what the door reads as a "
+              "call that was not answered: move kLibraryStateTimeout with it");
+
 namespace modem {
 
 namespace {

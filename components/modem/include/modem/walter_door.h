@@ -32,7 +32,6 @@
 
 #include <cstdint>
 
-#include "WalterModem.h"
 #include "sdkconfig.h"
 
 #include "core/uplink/modem_calls.h"
@@ -49,6 +48,13 @@ constexpr std::uint32_t kLibraryCommandTimeoutMs = CONFIG_WALTER_MODEM_CMD_TIMEO
 #else
 constexpr std::uint32_t kLibraryCommandTimeoutMs = 180000;
 #endif
+
+// The library's word for *I gave up on this command* in a response's `result`:
+// WALTER_MODEM_STATE_TIMEOUT. By its number, because this header is included by main/ - which
+// builds the door - and main/ may not see the library's own header (the library is a private
+// requirement of this component, so that nothing outside it can name a WalterModem symbol).
+// components/modem/walter_uplink.cpp holds the number to the library's enumerator.
+constexpr int kLibraryStateTimeout = 2;
 
 // The library counts its time-out in ticks from the moment its own task takes the command, so a
 // call that timed out can read a little under the figure on this firmware's clock. A second of
@@ -69,13 +75,14 @@ class WalterDoor {
 
   // One call into the library. `call` is given the response structure and returns what the
   // library returned. `rsp` is the caller's, so that it can read the answer afterwards; it is
-  // cleared first, and left cleared when the call was not made.
-  template <typename Call>
-  core::uplink::CallEnd ask(const char* name, WalterModemRsp* rsp, Call&& call) {
+  // cleared first, and left cleared when the call was not made. `Rsp` is the library's
+  // WalterModemRsp and nothing else; it is a parameter only so that this header need not name it.
+  template <typename Rsp, typename Call>
+  core::uplink::CallEnd ask(const char* name, Rsp* rsp, Call&& call) {
     *rsp = {};
     if (!calls_.begin(name)) return core::uplink::CallEnd::kNotAsked;
     const bool ok = call(rsp);
-    return calls_.end(ok, !ok && rsp->result == WALTER_MODEM_STATE_TIMEOUT);
+    return calls_.end(ok, !ok && static_cast<int>(rsp->result) == kLibraryStateTimeout);
   }
 
   // The same for a call that takes no response structure (the header says which and why).

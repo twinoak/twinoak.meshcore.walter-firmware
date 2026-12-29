@@ -1549,8 +1549,9 @@ def rail_one_door_to_the_modem(r):
                 "else in components/ or main/" % through)
 
     # The door itself: it hands the response, reads the library's time-out, and asks the rule.
-    r.problems(must_contain(MODEM_DOOR, "WALTER_MODEM_STATE_TIMEOUT", "calls_.begin(",
-                            "calls_.end("),
+    r.problems(must_contain(MODEM_DOOR, "kLibraryStateTimeout", "calls_.begin(", "calls_.end(") +
+               must_contain("components/modem/walter_uplink.cpp",
+                            "WALTER_MODEM_STATE_TIMEOUT) == modem::kLibraryStateTimeout"),
                "the door no longer reads how a call ended:")
     r.problems(must_contain("components/core/uplink/modem_calls.cpp", "pulseOnce()"),
                "the rule no longer resets the modem by its line:")

@@ -3133,6 +3133,57 @@ with.
       the figure QEMU prints (54 816 bytes at the main task's creation, an upper bound) tracks a
       real board at all.
 
+## 31. A modem call that is not answered
+
+From task p24-01, which exists because of 27 December 2026: wake 2114 of the unit on the roof
+dialled a host that answered nothing, the modem's library gave up at its own 30 seconds, and
+every call into it afterwards waited for ever - so the unit never slept. Since that task one
+unanswered call ends the asking for that boot, the modem is reset by its line, and the wake goes
+to sleep. **Everything about it was tested against a simulated modem and a simulated library
+only.** No board has run it, and the three things no simulator settles are below: whether the
+modem really answers a swallowed dial at its own 20 seconds, what a real modem draws after the
+bare reset pulse with nobody speaking to it, and whether the pulse this firmware gives is the one
+the library gives.
+
+- [ ] ★ **A server that swallows the connection.** Point the unit at a host that accepts nothing
+      and refuses nothing - a firewall rule that drops the SYN is the plainest (`http get
+      https://<that host>/` after `lte up`, or `server.url` set to it and a wake). Expected: the
+      dial comes back **refused after about 20 seconds**, not 30, the call fails as *the modem
+      refused the connection*, **the next call is made**, and the wake ends in its sleep.
+      `journal` has **no** `the modem did not answer` line: the modem answered. If the dial takes
+      30 s and `lte` says ``the modem did not answer `socketDial` ``, the modem is not honouring
+      the 20 s it was given (`kSocketConnectTimeoutS`, `components/modem/include/modem/walter_tls.h`)
+      and that is a finding - the rule below will still have put the unit to sleep.
+
+- [ ] ★ **The load after the modem is reset by its line.** This needs a call that really goes
+      unanswered, which a healthy modem will not give for the asking. The way that needs no
+      special build: a board whose boot is **not** a wake from deep sleep and whose wake never
+      starts the modem - press reset on a unit in `critical` (or with the uplink's backoff
+      holding it), and let it go to sleep. The line is pulsed on the way into that sleep.
+      Measure the load **before the reset, and a minute into the sleep**: it must be back at what
+      a sleeping unit draws (§15's figure), not the tens of milliamps of a modem that is up.
+      **This is the number the task could not have**: what state a GM02SP is in after a reset
+      pulse with nobody speaking to it is read from the library and the module's documents in
+      `tasks/phase-24/reports/01.md`, and measured nowhere.
+
+- [ ] **The same, with the modem left up.** `lte up`, wait for it to register, then press the
+      board's reset button (not `reboot`: a reset in the middle of a wake is the case) with the
+      battery low enough, or the backoff long enough, that the wake after it leaves the modem
+      alone. Before this task that unit slept with its modem registered until the next wake that
+      used it. Expected now: the load falls to the sleeping figure within the minute.
+
+- [ ] **A scope on the reset line**, once: GPIO 45 goes low for about 10 ms and comes back, once
+      per boot at the most. It is the library's own pulse (`WalterModem::reset()`), given from
+      `components/platform/pins.cpp` - and the pad is **held** afterwards, as the library holds
+      it, so it must still be high through the deep sleep.
+
+- [ ] **If it ever happens on a mast,** this is what to read: `journal` has `wake N: the modem
+      did not answer <call>` with *the modem was reset by its line; not asked again that boot*
+      under it; the wake's own line ends `nothing sent: a modem call was not answered`; `agent
+      calls` shows the call it happened in with the same words; and **the next wake is an
+      ordinary one**. A unit that says it at most wakes, and always for the same call, is the
+      thing to bring back - with which call.
+
 ## What to bring back
 
 Every named constant this firmware carries that **no measurement has settled** - the ones the
