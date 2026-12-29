@@ -324,6 +324,7 @@ TEST(AWakeOutlastsWhatItTookOn, AWakeThatClaimsNothingKeepsItsFiveMinutes) {
 TEST(AWakeOutlastsWhatItTookOn, ACallTheBoundHasNoRoomToFinishIsNotBegun) {
   MeshBench bench;
   theNight(bench);
+  bench.agent.alreadyHeard();  // in service, and not just switched on (task p24-03)
   bench.agent.server().queue(leasedStatus(840, leaseIn(bench, 240)).json());
   // **The config call does not come back inside the wake at all.** The modem's blocking call
   // overruns whatever deadline it was given - which is what the library's 30 s command timeout
