@@ -1,11 +1,17 @@
 #include "core/uplink/call_in_hand.h"
 
-#include <cstring>
-
 namespace core {
 namespace uplink {
 
 namespace {
+
+bool same(const char* a, const char* b) {
+  while (*a != 0 && *a == *b) {
+    ++a;
+    ++b;
+  }
+  return *a == *b;
+}
 
 // Every name the door is handed (components/modem/walter_uplink.cpp, walter_tls.cpp), with the
 // commands that call can send - read in the library at 1.5.0; the header says where and how.
@@ -68,7 +74,7 @@ const CallRow* callTable(std::size_t* count) {
 std::uint8_t callNumber(const char* name) {
   if (name == nullptr) return kCallUnnamed;
   for (std::size_t i = 0; i < kCallCount; ++i) {
-    if (std::strcmp(kCalls[i].name, name) == 0) return static_cast<std::uint8_t>(i + 1);
+    if (same(kCalls[i].name, name)) return static_cast<std::uint8_t>(i + 1);
   }
   return kCallUnnamed;
 }

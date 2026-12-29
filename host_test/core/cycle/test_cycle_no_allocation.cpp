@@ -44,6 +44,9 @@ const char* const kCycleIncludes[] = {
     "cstdarg",
     "cstdio",
     "cstring",
+    // What the main task tells the second one is read through 32-bit atomics (task p24-02,
+    // core/told.h and core/cycle/wake_watch.h): a load or a store each, no lock and no heap.
+    "atomic",
     // Its own, and the adapter.
     "core/cycle/attention_source.h",
     "core/cycle/duty_cycle.h",

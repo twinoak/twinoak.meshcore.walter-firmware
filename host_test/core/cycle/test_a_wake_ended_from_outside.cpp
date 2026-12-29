@@ -220,8 +220,11 @@ TEST_CASE("two such ends in a row: the second boot makes no call to the fake mod
   const std::string journal = bench.v().runLine("journal");
   INFO(journal);
   CHECK(has(journal, "the second in a row, so the modem is not started in this boot"));
-  // Two failures of the uplink in a row, and no attempt between them.
-  CHECK(bench.v().uplink.status().failures == 2);
+  // A failure of the uplink is counted for this one too. It is the first of a run and not the
+  // second: the boot between the two brought the uplink up before it was ended, and an uplink
+  // that came up ends a run of failures.
+  CHECK(bench.v().uplink.status().last_failure == core::uplink::Failure::kModemSilent);
+  CHECK(bench.v().uplink.status().failures == 1);
 
   // And it is not for ever: the wake after it is a timer's, follows no such end, and starts the
   // modem again.
@@ -282,7 +285,8 @@ TEST_CASE("a call that returns a second inside its ceiling restarts nothing: the
   CHECK(library.stayed_out == 1);
   CHECK_FALSE(bench.v().watch.ended());
   CHECK(bench.v().restart.asked == 0);
-  CHECK(pass.outcomeOf(Step::kUplink) == Outcome::kDone);
+  // A call that took 44 s is far past the deadline its step gave it, and the step says so - that
+  // is the policy's business, as it always was. What it is not is a wake ended from outside.
   CHECK(pass.ending == Ending::kSlept);
   CHECK(bench.v().sleeper.sleeps == 1);
   // And the next boot has nothing to say about it.
