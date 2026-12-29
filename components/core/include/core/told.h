@@ -12,10 +12,16 @@
 //                the two counts are the same and even. Anything else is *not this time*.
 //
 // Every word and the count are `std::atomic<std::uint32_t>`, so no read of one is a data race and
-// none is ever half a word; the count is what makes the words belong together. On this chip a
-// 32-bit atomic is one load or one store and takes no lock (the static assertion below), so
-// neither side can ever wait for the other - which is the point: the reader is the thing that
-// must run when the writer never runs again.
+// none is ever half a word; the count is what makes the words belong together. Neither side can
+// ever wait for the other - which is the point: the reader is the thing that must run when the
+// writer never runs again. On the host a 32-bit atomic is one instruction. On the unit the build
+// carries ESP-IDF's guard for external memory (CONFIG_STDATOMIC_S32C1I_SPIRAM_WORKAROUND, which
+// CONFIG_SPIRAM turns on), so the compiler calls ESP-IDF for each one, and for a word in internal
+// memory - which these are: they are static - that is the chip's own compare-and-store, in a loop
+// that no other task can hold up. Had the word been in external memory it would be a critical
+// section of a few instructions, which a blocked task is never inside either. So the standard's
+// `is_always_lock_free` is false in that build and is not asserted here; what is relied on is
+// only that an operation on one word ends, whatever any other task is doing.
 //
 // **One writer.** Two tasks writing would need a lock between them, and there is one: the main
 // task, which is the only one that arms a wake or calls the modem's library.
@@ -31,9 +37,6 @@
 #include <cstdint>
 
 namespace core {
-
-static_assert(std::atomic<std::uint32_t>::is_always_lock_free,
-              "a word told to another task has to be one that is read and written without a lock");
 
 template <std::size_t N>
 class Told {

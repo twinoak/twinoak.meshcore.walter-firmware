@@ -86,6 +86,12 @@ TEST_CASE("the library's validation levels: only URL_AND_CA is named, in one fil
     // lines, and what is counted is the line that makes the call.
     for (const Hit& h : codeLinesWith(source, repoRelative(p), "WalterModem::tlsConfigProfile")) configure.push_back(h);
     for (const Hit& h : codeLinesWith(source, repoRelative(p), "tlsConfigProfile")) {
+      // One more place has the word since task p24-02, and it is not a call: the table that gives
+      // every library call a number and a ceiling (core/uplink/call_in_hand.cpp) has a row for
+      // it, a string and a count. Exactly that row is let through, in exactly that file.
+      const bool the_table = h.file == "components/core/uplink/call_in_hand.cpp";
+      const bool its_row = h.text.find("{\"tlsConfigProfile\", 1},") != std::string::npos;
+      if (the_table && its_row) continue;
       CHECK_MESSAGE(h.file == "components/modem/walter_tls.cpp",
                     h.file << ":" << h.line << ": tlsConfigProfile named outside walter_tls.cpp");
     }
