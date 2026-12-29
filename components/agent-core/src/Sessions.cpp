@@ -136,7 +136,8 @@ const RepeaterSession* SessionStore::get(const char* key, CredentialClass wanted
 }
 
 const RepeaterSession* SessionStore::put(const char* key, CredentialClass credentialClass, uint8_t permissions,
-                                         uint32_t nowMs, const uint8_t* pathBytes, uint8_t pathLen, bool hasPath) {
+                                         uint32_t nowMs, const uint8_t* pathBytes, uint8_t pathLen, bool hasPath,
+                                         bool hasFirmwareLevel, uint8_t firmwareLevel) {
   if (key == nullptr || key[0] == '\0') return nullptr;
   int i = indexOf(key);
   if (i < 0) {
@@ -166,6 +167,10 @@ const RepeaterSession* SessionStore::put(const char* key, CredentialClass creden
     if (width > sizeof s.path) width = sizeof s.path;
     std::memcpy(s.path, pathBytes, width);
   }
+  // What this login's reply said of the firmware (task p1.38-105), and nothing of the session it
+  // replaces: a legacy reply that names no level leaves none.
+  s.hasFirmwareLevel = hasFirmwareLevel;
+  s.firmwareLevel = hasFirmwareLevel ? firmwareLevel : 0;
   used_[i] = true;
   return &s;
 }

@@ -172,10 +172,9 @@ std::vector<uint8_t> versionOneImage(long long jobId, const std::string& body, c
 
 // **This board says `accessList` at every heartbeat** (task p1.33-97): its runner can run a job
 // the server marks `login: none`, so `fillHeartbeat` sets the member and every heartbeat below
-// carries it **last of all**, after the observer, the update, the settings and the console. No
-// fixture of the copied tree has that member yet - `AgentHeartbeatAccessList.json` waits in
-// `tests/fixtures/contracts-ahead/` and is `AgentHeartbeat.json` with the member appended, which
-// `test_contract_fixtures` holds to the byte. `followsShapeOf` reads member **names**, so the
+// carries it **last of all**, after the observer, the update, the settings and the console. The
+// member is on a sample of its own, `AgentHeartbeatAccessList.json`, which is `AgentHeartbeat.json`
+// with it appended, and `test_contract_fixtures` holds that to the byte. `followsShapeOf` reads member **names**, so the
 // shape to hold one of this board's heartbeats against is the fixture's with that name at the end.
 std::string withTheAccessList(std::string fixture) {
   const std::size_t end = fixture.find_last_of('}');

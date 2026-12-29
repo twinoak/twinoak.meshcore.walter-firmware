@@ -427,6 +427,12 @@ bool parseClaimResponse(char* json, size_t len, ClaimedJob* jobs, int max, int& 
         }
         job.hasConfigKeys = job.configKeyCount > 0;
       }
+      // **`facts`** (task p1.39-107): only a `false` is read. Whatever else the member holds, and
+      // no member at all, is the read that asks `ver` and `board` after its keys - which is what
+      // an agent that has never heard of the member does with it too, so the two cannot disagree
+      // about anything but two exchanges.
+      const JsonVariantConst facts = payload["facts"];
+      job.configFacts = !(facts.is<bool>() && !facts.as<bool>());
     }
     if (!payload.isNull() && std::strcmp(job.type, "acl.set") == 0) {
       const char* key = payload["publicKey"].as<const char*>();

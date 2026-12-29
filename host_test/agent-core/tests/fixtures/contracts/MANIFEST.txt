@@ -1,5 +1,5 @@
 # The contract fixtures of the .NET agent, copied - never edited here.
-# source: twinoak/meshmaster.dk/tests/fixtures/contracts at commit d1fe99bb24232148435bbee49cef97f5a8e143e1
+# source: twinoak/meshmaster.dk/tests/fixtures/contracts at commit 9282960ec1a38595f2be0a16abcffaa221c1be10
 # written by tools/sync-fixtures.ps1; see README.md in this directory
 #
 # sha256                                                           bytes  name
@@ -11,6 +11,8 @@
 26c224b258135d329aecd0df24994acc0a238466b0ede9d5365100e48eb0edc3     186  AgentConfig.json
 d2fbe1ade4e5076051135b53cf71bcb2468df285d167096822e10583a066b07b      92  AgentFlood.json
 7536f7d030b008d05c6b3c253bd0d6581d22f9d2309933842b90edf5c036a68f     544  AgentHeartbeat.json
+d69d034353748619f394faf3a98deceaf9f4ef5f72fcac1f086a059b940b1c12     562  AgentHeartbeatAccessList.json
+8dd0ea1997e17186f4056816f63cb60ff2774054ae98af4dd4ab3a2e8abde065     680  AgentHeartbeatConsole.json
 2c8443fa07a2b147d501f1299422fe7a650de2958074fc02b50851d284cc3313     644  AgentHeartbeatFlood.json
 a7389b66dbacf0b120fef712c51b073f6c0d6942b291e09d50d32005de2425ca     260  AgentHeartbeatNoKey.json
 2991fa2724df8d42187922d9cd8a56a768cfe1fcd9d999009366c52ad02657c5     495  AgentHeartbeatNoWake.json
@@ -21,12 +23,17 @@ f0362154dfac93d78c4274a0b00afc007700eca22c304545620bfa66e8b96931     381  AgentO
 c678c7403596ceb9d46ed4257f5c1979d2ae60f39a8de6147787a285cad2f6e9     204  AgentObserverSlot.json
 90c99cdfc099939b0782803cc17ecd758fb35b82de38c984c1320c70f7d8e6e6      51  AgentTransportList.json
 9e5f209fcc1c3cb2aa1d7218cba2d2665a69b72d9129a90a2efe643938db42ac     423  ClaimedJob.json
+65d7fbd61fafa51a464f5169aa0f39cd23b6bcf1736faa5fdf59b49cc502f55a     446  ClaimedJobCloseRegionLoad.json
+cfaa59d92a5763b531e1935314da87378cdc5fb03b895ef03d092e184045f47a     428  ClaimedJobFirmwareLevel.json
+ecee0b23044d30f70a07ba505918830fe7065f16bd5bfbcdde7f2d1ed49b749d     410  ClaimedJobLoginNone.json
+4d43bc8ea0aee1960dc993c2f71053632ff6cb401fc77330ffb123d445404977     442  ClaimedJobPathHome.json
 c4014a3c623935dc4451d33152df277780772059953fca9bf5ada01723797db5      10  ClaimRequest.json
 e91bad5d4a1fdea1b40969fd9fcaf686e1e2d36e1fd9fc6a0702639689a6b901      28  ClaimRequestHolding.json
 128efa468f516e595fda8e83d528f5fd7fc0bdbc1d1d04b1827bc1e6e223fd11      23  ClaimRequestHoldingNothing.json
 41cf4f0b5c229fc5bddb4edb0254e3180c08c2e9e77001ce0f668aa7677b0014      32  ClaimRequestLeft.json
 27efa8a4cac2d53923ae78462f67307419e1d2e3639a7b3069ac09f6a119fd2b     470  ClaimResponse.json
 eca3b6d765c6e2c265dadd65640df25b8781a37fff3559b2f3389064312ae450      49  CliPayload.json
+fe47175e401da1c65b665110502e93a37eeac4022b58ccf96fb4ab89232cbcf9      75  CliPayloadCloseRegionLoad.json
 44685f101c0b49962165fe3d31c5d44bc8efe62b08381e0541e15ba510943186      81  CliResult.json
 ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356       3  ClockSyncPayload.json
 b9c76747fb826f8ae03d22517cc489f97d564f4b0ac4bbc36ebfd205d397fcfa     110  ClockSyncResult.json
@@ -34,8 +41,14 @@ b9c76747fb826f8ae03d22517cc489f97d564f4b0ac4bbc36ebfd205d397fcfa     110  ClockS
 90b2f4a9190809300912b2f67aaa14251ac6066efd33545e54b0ef742acff26c     513  ConfigApplyResult.json
 6c945415c21aaab1e736be14d617eb5fe16f668f333ac4c8467fdb81e1782eb2      48  ConfigReadPayload.json
 4a6693c1ded4ef8d142cf62ed8e0986357e6feb6319958d2af9c7e8401e0c910     156  ConfigReadResult.json
+86fdf56621f8e63b73616a14ca06fabeec152f194fa7c6e64c8b472303da3731      29  ConsoleAsk.json
+eda00518c7ba68365f6f5540ea866e1b0c3322a68dba914c7c6eebb1f184f5b8     144  ConsoleLog.json
+80d194714a6e0a8ccb2aa6fedf0083f9ac9fa31f135d71d70045bfa8fa38d863      37  ConsoleReply.json
+bc9b1bd5010454cd168952a99097f41e5e56e246b48c7489316f8457da0886aa      16  ConsoleReplyFollow.json
+971eaae56a02dd175c68120d5033dca9116b63ab74a94b2fbc5ebd301f4de915      97  ConsoleResult.json
 ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356       3  DiscoverPayload.json
 75f1964f28c0d18db7a99330703a85274af9463ca0bea44c3c16428cd7f0379c     103  DiscoverResult.json
+03cfaea1e9744604e8d7c41bf2d470b9fbe94b17cf2c2f3046e39e6a214e2bff     130  DiscoverResultHome.json
 f3fcee1023093881ad66669f4a6c27f2523456176f44850dc492c80e83b5a906      52  ExtendReply.json
 ddf7b377e511fa2097ceb4e8e0f9f6b0d9f2b37dabeba5307768c8d06a2d95d7      16  ExtendRequest.json
 4fc6e2d98984493e5e338be9214982f33f0901dc487167ea0d7a37361c98f106     167  FirmwareApplyPayload.json
@@ -48,27 +61,43 @@ ab6a0f383a7bae63355624298fb74628bc70622af7d6d03e12bb8d875ef497d9     104  Firmwa
 40b427cb939d2dcc745e403283e3ec38541af694c45a34c1e829b78ccb0bbef9     100  FirmwareJournalEntry.json
 20c84db332365ee5e2e31676bd9b25507f7c5687fa4c477b659e604f811b6e5d      80  FirmwareLastUpdate.json
 ff5780907c71741273e1815d72e6108b43b1f790622b31e742dd086c8bef2c8c     215  FirmwareOfferPayload.json
+db3d40315267fd0d47fbfa50d41ac99f0d32d492463b04e7235c9ad79e6426e3     229  FirmwareOfferPayloadBase.json
 2299fb133d59632a8c9395bccd3c690eecb0ed7d680b64e5c27bc7a2ce07e66a     232  FirmwareOfferPayloadScanner.json
 3b5340d024329627b91862657e3c724330b369c07bb747ecc0d02efaf4f92395      30  FirmwareOfferProgress.json
 43dbd7fd1166573695da3b896281438a60c6d696537efb77eb0b5da2d3cf2117     230  FirmwareOfferResult.json
+f16facc31ec82a148f492bba97f5ca6679e1d503175103ae53e6f062ba70e243     118  FirmwareProvisionPayload.json
+a6aec76e1fdddbcaf48b248089f2ae32949a01261ad0e0b376006e5996e2316a      91  FirmwareProvisionPayloadCheck.json
+f37a0c41715d8b282f85b361db6545144f87dea7e65c972aafc0131e702c758a     332  FirmwareProvisionResult.json
 84105329de795c561bf9bfa9a2479f7b078121b7b46a2376b9f2fda06e2e7b63      94  FirmwareRunningImage.json
 91fbf78cc4d0f055a79e856d8221d13cbf573374ddf8c88110252a12364b2dff     607  FirmwareSlotState.json
+bbc019b81f202b2ff5d7b17efe4f0f5776561ffd1823bac6609f998c1d34981b     147  FirmwareSlotStateEmpty.json
 ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356       3  FirmwareStatePayload.json
 982db1b7d8f741d5807e799737382bb5cded338d9b08a1214af473d93723557b     804  FirmwareStateResult.json
 b9cc3aeedd7fdd50136313ede885f3c09d7e18f6fb352226b4bb3989bb03865d      56  FirmwareSupervisorState.json
 0dd4d818548bf5bb067dcfba73e7bb4f82f40900a11ffc6a945e8a1ae890fd5e      28  FirmwareWalterSlot.json
 be45b910f4b0557c96dc4f532e00b23606bc938d7f82c4ee455de357e270c46e     107  FirmwareWalterState.json
+19298d937063d3547ae3bc34f8f13039a161eb640c5e0191ca94c8d40d21b397     126  HeartbeatConsole.json
+2c795720c3537184dae1e16dbe941832a77a7a416d3f76d563367dda8c32e240     137  HeartbeatConsoleLog.json
 dc7ff0a2038bb700cea361ce1766f3dda059896ecf25e77518ce6efae5fc81f0     135  HeartbeatReply.json
+46148fe41ba557d0dfb0ea71a522cb32fa8d4e9e48cc307a2539fc6dd12f282b     182  HeartbeatReplyConsole.json
 03934e1ff77481a8bca2163d61837fd0c187da3b9859b2d8c32d5a5efe748f9b     297  HeartbeatReplySettings.json
 72eba4f1e0f185b6cd2d9ab0da8c5cdddec0a5c69b0a1d347884026cec1e1161     354  HeartbeatReplyUpdate.json
 fa7a61c8b2cc84c0af4d0696e2a00151d09691406ff547249251ef3239fb8b83      25  HeartbeatSettings.json
 c17145bf61a3712674057d1a5a8d2ac9ad16566c801d3329fbd74dfd6f1b6970      41  HeartbeatUpdate.json
+e21a6313809cf16a4570eb08504294ade340981b029fcafc7f3298fc6d578ab8      51  JobAir.json
 6ee498fbe9c18e1db7baec435f5d0e72fc13b0ce8681327666dd45de1c286a0d     126  JobCredential.json
 f39804cbd8b263563ddf42a595076e1102ed76a4dcbcc0baeeb70b009ea35865      65  JobResultReply.json
 64f9ffb81a1467c371d2f8d9e7cd2b1d4c897245b89d1568203e77bda2ab8ecf      84  JobResultReplyWaiting.json
 1988b7bd8aeb5a4bcce7311fb33d82ca5e0207dd418364702bd4e948f5ec1683     598  JobResultReport.json
 b3d315b1ab6cf52d922d0b9df34ccbca7e63e7a9b286961b8d6862062c332eac     383  JobResultReportAtGuest.json
 0aef12f18aa353b60a291a93aaae9514e3a8b0ac06daf2e8b86699d7d965970b     247  JobResultReportFailed.json
+89cf9da7bdcc91668cb6436c06370140f093a3c7388075c371b49c355ffda866     616  JobResultReportFirmwareLevel.json
+d51fee8cc3b146df9dea325985a2a222e22c75eb94f32023d9c3175a5bf06b31     740  JobResultReportLoginAfterSilence.json
+d96a7dbb86b5309f61f931dd682b58a1485314dc4a57421e104c286b24242b28     618  JobResultReportLoginNone.json
+c2b094dc18beb42205613f4a38f9c8ff9398e02ff9fa2d10a121e528ff7dc39b     764  JobResultReportPaths.json
+f7847d033cfa308be83aca1d9c12cf969d620130076ef093e59870325bfccdb2     706  JobResultReportRegionClosed.json
+1fabdc404a66df498b499f14b414a4b999ddbcedd3eb095aed16a7ce1bae585c     674  JobResultReportRegionNone.json
+6e3beb6c6105ebc85f35ebd30da5fcf9b96291c268dc130f81ed7e00009ec84d     348  JobResultReportRegionUnanswered.json
 3fccb829a6ecaa6439ce530c9a937f3848829bb3a21136dfcb31356a4e9111eb     693  JobResultReportWithClock.json
 1cf114904be010e71f73480bc32a02c81afc8158f3eab7e2fa8f6ca8a3104bab      34  JobTimeouts.json
 196a5c5249aad26ce839d5a5a525b18989a89f6273da54edad373d0a473643df     147  JsonEscaping.json
@@ -94,7 +123,10 @@ e5cc9f7f5b7979d2db01acd3264961096012e9040b2f0bf2b223fde6064ce370      17  PowerC
 1c1afb3657f79985ab0ac8dae75972a706e1d4b8a17d98f1894f127c73000377      47  RadioParameters.json
 ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356       3  RebootPayload.json
 7b731d186f9ad59a58b90c94d1288177716b09356971bf482dccc0fe6ff084df      34  RebootResult.json
+c106574336dfb2dbdd802c396d35ef16a93523b4c8796fbd882f86e174e7c66b      41  RegionLoadReport.json
 22507394421e31d00a74fc1e79a4a5fc7118b583c429698a85f2c33a9308e99d      57  RepeaterRef.json
+d08440ad74130bf7e1b29c598d4b5cc503909459173235b0dec0247166f204b6      23  RouteFloodPayload.json
+ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356       3  RouteFloodPayloadOwnScope.json
 6bf99152ceeea8704931920ffa5a617883dc55032e341ea92e12704a4987462d     243  SettingDescription.json
 c6870592e69664711988a7bfd51e5fe4cb602c0a587e0d0519a2adb891cf60be     129  SettingsAsk.json
 d35e3662feee7e76f8248c8c82a8e33f16ebf5a14ac94b3343d1f9762bcd44a6     151  SettingsReply.json

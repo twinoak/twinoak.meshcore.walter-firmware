@@ -168,10 +168,28 @@ bool cliSilenceIsTheAnswer(const char* command, const char* ownKeyHex);
 // own `memcmp`: a line this table does not recognise goes once, which is where it was.
 bool cliLineMayBeRepeated(const char* command, const char* ownKeyHex);
 
-// How many times a packet of a job that logs in to nobody goes out before the job gives up on it
-// (task p1.36-102): a request, and a console line the table above lets be repeated. A job that
-// logs in keeps the bounded retry of EXIT-NODES §5, which is two.
-constexpr int kNoLoginMaxTries = 3;
+// **Whether a line the table above lets be repeated writes something on the repeater**: `set …`,
+// `time …` and `setperm …`, and nothing else (task p1.38-105). The table's rule is *running it
+// twice leaves the repeater as running it once does*, which is true of all three - and a job that
+// logs in to nobody sends them again on it. **A job that logs in does not**: there the line that
+// changes something goes once, as it did before that task, and what goes three times is what only
+// asks and the two adverts. So this is the part of the table a job that logs in leaves out, and
+// `JobRunner::mayBeSentAgain` is where the two are put together.
+//
+// Matched as the table matches: after the indent `handleCommand` skips, the word exactly and an
+// argument after one space. False for nullptr and for every line that is not one of the three.
+bool cliLineWritesAValue(const char* command);
+
+// **How many times a packet of a job goes out before the job gives up on it**: a login, a request,
+// and a console line that may be repeated. One number in every job since task p1.38-105. Until
+// then it was three in a job that logs in to nobody (task p1.36-102) and two in one that logs in -
+// and while a pair has not risen to admin every command is a job that logs in: on 20 December
+// 2026, on a path that answers one exchange in three, jobs 89130 to 89132 were each a login twice
+// and, where the login was answered, the line `advert` once.
+constexpr int kMaxTries = 3;
+// The same number under the name it had while only a job with no login had it (task p1.36-102),
+// kept for a consumer that reads it.
+constexpr int kNoLoginMaxTries = kMaxTries;
 
 // The reply with this line's prefix taken off, or **nullptr when it is not this line's reply**:
 // another prefix, or none. `prefix` is what `cliPrefixFor` wrote; an empty prefix passes every
