@@ -1741,7 +1741,7 @@ the firmware's own HTTP, and the one thing a session cannot script is the modem'
   is in that one command and nowhere else, and the trace build's item 1 is the only thing left to
   read. Note that the good block is gone at the next sleep: it is RAM and nothing else, so it is
   read in the same report as the failed one or not at all.
-- [ ] ★ **A read asks for what the modem announced** (task p25-01). **What changed.** Until
+- [ ] **A read asks for what the modem announced** (task p25-01). **What changed.** Until
   v0.1.18 this firmware asked the modem `AT+SQNSRECV=<id>,1500` whatever it held, and asked every
   50 ms from the moment a request was out. Every record of the lost `observations` answer has one
   shape - 815 bytes and 5 more reaching the modem some 20 ms apart, one read for 1500 out in that
@@ -1773,9 +1773,13 @@ the firmware's own HTTP, and the one thing a session cannot script is the modem'
     too, and the cure is not in the size of a read (`tasks/phase-25/FOLLOWUPS.md`, *No
     `Connection: close`*). `N` 1500 with `M` 0, asked a whole second or more after the request: it
     is the one blind read this task left, a second into a silent connection, and it met an answer
-    that took over a second - `kUnannouncedAskMs` is then the figure to move. *held a receive's
-    answer counting K bytes* with K more than the rings announced is the count that moved, in
-    numbers; *held nothing* says the library never got as far as a `+SQNSRECV` line at all.
+    that took over a second - `kUnannouncedAskMs` is then the figure to move. **What the
+    last clause can and cannot say** (read from `WalterModem.cpp` at 1.5.0, `_parseRxData`): the
+    library fills its response in only once a `+SQNSRECV: <id>,<n>` line **and all `n` bytes
+    behind it** are in. So *held nothing* is both *the modem sent nothing* and *the modem's count
+    was never filled* - which is what the reading predicts, and the first two figures are what
+    tell those apart - while *held a receive's answer counting K bytes* means the answer came
+    whole and the `OK` behind it did not, which would be a different fault from the one read.
   - **the rings against the answer's length**, in any block with an answer longer than one ring:
     the task takes the lengths of a connection's rings to **add up to what arrived** (815 and 5
     for an answer of 820). If the reads' sizes add up to less than `the answer: ... N bytes of
