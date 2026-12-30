@@ -1,1 +1,0 @@
-A unit whose modem stops answering in the middle of a wake no longer stays awake with the modem on until someone pulls the plug: it resets the modem, goes to sleep as usual and tries again at the next wake, and `lte` and the journal say what happened. Tested against a simulated modem only; not yet on a board.
