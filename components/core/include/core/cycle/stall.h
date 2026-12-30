@@ -23,6 +23,18 @@
 //                   is left that answers, and the chip's watchdog ends the wake a minute after
 //                   the bound.
 //
+// And since task p25-03 a fourth, which is no stall of the wake at all and is kept here because
+// everything else about it is the same - one, for one wake, by a person at a cable:
+//
+//   `stall unanswered`  the next call through the door is **not answered**: the library is not
+//                   entered, thirty seconds pass - its own time-out for a command - and the door
+//                   ends the call as one the library gave up on. The modem is reset by its line,
+//                   nothing more is asked in that boot, the wake goes on to its end, restarts
+//                   once, and the boot after puts the modem down by a call and sleeps
+//                   (core/cycle/modem_put_down.h). It is the one way a desk has to see that boot
+//                   and to measure the sleep after it: a healthy modem leaves no call unanswered
+//                   for the asking. Nothing ends the wake from outside; it ends itself.
+//
 // -- the rules of a fault on purpose ------------------------------------------------------------
 //
 // **One, for one wake.** A stall is armed by a person at the console, one at a time, and it is
@@ -38,7 +50,7 @@
 // `all` wait for a wake that reaches step 5; `modem` waits for a wake that calls the modem - a
 // wake the uplink's backoff keeps from it leaves the stall armed for the next.
 //
-// **Kept where a power cut takes it.** Two bits of the retained record of where a wake is
+// **Kept where a power cut takes it.** Three bits of the retained record of where a wake is
 // (core/cycle/wake_progress.h says why there). A reset and a deep sleep leave them; switching
 // the unit off and on is the other way to take a stall off.
 //
@@ -66,15 +78,20 @@
 namespace core {
 namespace cycle {
 
-// Which stall. The numbers are the two bits of the retained record.
+// Which stall. The numbers are the bits of the retained record.
 enum class StallKind : std::uint8_t {
   kNone = 0,
   kModem = 1,
   kMain = 2,
   kAll = 3,
+  kUnanswered = 4,  // task p25-03
 };
 
-// The word a person types after `stall`: `modem`, `main`, `all`; `off` for none.
+// How long a call that `stall unanswered` leaves unanswered is out: the library's own time-out
+// for one command, which is what the shortest real one costs.
+constexpr std::uint32_t kStallUnansweredMs = uplink::kLibraryCommandMs;
+
+// The word a person types after `stall`: `modem`, `main`, `all`, `unanswered`; `off` for none.
 const char* name(StallKind kind);
 // The whole line, which is what the wake's record carries: `stall modem`. Empty for none.
 const char* line(StallKind kind);
@@ -108,7 +125,9 @@ class Stall final : public uplink::CallStall {
 
   // The door, after it has said which call is out and before the library is entered
   // (uplink::CallStall). **Does not return** where `modem` is armed and the wake is nobody's.
-  void aCallBegins() override;
+  // True where `unanswered` is, thirty seconds later: the door ends the call as not answered.
+  // False for every call of every wake nobody armed anything for.
+  bool aCallBegins() override;
 
  private:
   // For ever, a second at a time.

@@ -3225,33 +3225,52 @@ the library gives.
       the 20 s it was given (`kSocketConnectTimeoutS`, `components/modem/include/modem/walter_tls.h`)
       and that is a finding - the rule below will still have put the unit to sleep.
 
-- [ ] ★ **The load after the modem is reset by its line.** This needs a call that really goes
-      unanswered, which a healthy modem will not give for the asking. The way that needs no
-      special build: a board whose boot is **not** a wake from deep sleep and whose wake never
-      starts the modem - press reset on a unit in `critical` (or with the uplink's backoff
-      holding it), and let it go to sleep. The line is pulsed on the way into that sleep.
-      Measure the load **before the reset, and a minute into the sleep**: it must be back at what
-      a sleeping unit draws (§15's figure), not the tens of milliamps of a modem that is up.
-      **This is the number the task could not have**: what state a GM02SP is in after a reset
-      pulse with nobody speaking to it is read from the library and the module's documents in
-      `tasks/phase-24/reports/01.md`, and measured nowhere.
+- [ ] ★ **The load of the sleep after a call that was not answered.** *(This item was "the load
+      after the modem is reset by its line" until task p25-03. The unit in service answered that
+      one on 30 December 2026: **25.3 mA** over an hour with one ordinary wake in it, against
+      15.4 and 16.8 mA the same morning on the firmware before. The pulse restarts the modem and
+      leaves it awake.)* Since p25-03 a wake in which a call was not answered ends in **a
+      restart**, and the boot after it starts the library, asks the take-down, and sleeps what
+      was left of the wake's sleep (`docs/cycle.md`, *A call that was not answered*). **Tested on
+      the host only: no board has run that boot.** A healthy modem leaves no call unanswered for
+      the asking, so the desk makes one: §35's `stall unanswered`, with the cable out.
+
+      **The figure to bring back** is the radio's own total of the unit's load over the hour
+      that follows that boot: what an ordinary hour reads, **15 to 17 mA** on the unit in
+      service, and **not 25**. And the three times of it, from the load: how long the wake was up
+      (the thirty seconds of the call are in it), how long the one boot more was (seconds: the
+      modem's start and one command), and that the wake after came **on the beat** - an interval
+      after the stalled wake began, not an interval after the extra boot. `journal` has the
+      lines of §35's block, and the last of them ends `then asleep for the N s left of M`.
+
+      If the hour reads about 25 mA, the take-down that was asked did not put the modem to sleep
+      after a reset by the line, and that is the finding: bring back the journal's line (it says
+      the take-down was `asked`, or which call `was not answered`) and `lte` typed in the wake
+      after.
 
 - [ ] **The same, with the modem left up.** `lte up`, wait for it to register, then press the
       board's reset button (not `reboot`: a reset in the middle of a wake is the case) with the
       battery low enough, or the backoff long enough, that the wake after it leaves the modem
-      alone. Before this task that unit slept with its modem registered until the next wake that
-      used it. Expected now: the load falls to the sleeping figure within the minute.
+      alone. Before task p24-01 that unit slept with its modem registered until the next wake
+      that used it; p24-01 reset it by its line, which left it awake (the item above). Since
+      p25-03 that boot **starts the library and asks** - no call of it went unanswered, so it
+      may - in the same boot, with no restart. Expected: the load falls to the sleeping figure
+      within the minute, **and the hour after reads 15 to 17 mA**, not 25.
 
 - [ ] **A scope on the reset line**, once: GPIO 45 goes low for about 10 ms and comes back, once
-      per boot at the most. It is the library's own pulse (`WalterModem::reset()`), given from
+      per boot at the most from this firmware - and once more in the boot that puts the modem
+      down, from the library's own start (`WalterModem::begin()` in a boot that is not a wake
+      from deep sleep). It is the library's own pulse (`WalterModem::reset()`), given from
       `components/platform/pins.cpp` - and the pad is **held** afterwards, as the library holds
       it, so it must still be high through the deep sleep.
 
 - [ ] **If it ever happens on a mast,** this is what to read: `journal` has `wake N: the modem
       did not answer <call>` with *the modem was reset by its line; not asked again that boot*
       under it; the wake's own line ends `nothing sent: a modem call was not answered`; `agent
-      calls` shows the call it happened in with the same words; and **the next wake is an
-      ordinary one**. A unit that says it at most wakes, and always for the same call, is the
+      calls` shows the call it happened in with the same words; the line after it in `journal`
+      is `wake N: its modem had been reset by its line; one boot more to put it down by a call`
+      (task p25-03), with how that boot ended under it; and **the next wake is an ordinary
+      one**, on the beat. A unit that says it at most wakes, and always for the same call, is the
       thing to bring back - with which call.
 
 ## 32. A wake ended from outside its own task
@@ -3302,9 +3321,12 @@ console.
 
 - [ ] **The load, across the restart.** A scope or a meter on the supply while the second task
       ends a wake inside a modem call: the modem is still up after the restart (nothing took it
-      down - the restart is all the second task does) and comes down in the sleep of the boot
-      after, by its reset line. Bring back how long that is and what the modem draws in it. It is
-      the cost of one such wake, and nothing has measured it.
+      down - the restart is all the second task does). The boot after is a wake that starts the
+      library and brings the uplink up, so the modem comes down **by a call**, at that wake's
+      sleep. *(This item said "by its reset line" until task p25-03; that is the second such
+      boot in a row and no other, `core/uplink/modem_calls.h`, row 6.)* Bring back how long the
+      modem was up across the two and what it draws. It is the cost of one such wake, and
+      nothing has measured it.
 
 - [ ] **If it ever happens on a mast,** read `journal` and `reboots`: which call, and how often.
       One such line in a month is a modem that hiccuped. The same call at most wakes, or `the
@@ -3391,10 +3413,12 @@ host on the port**, taken off by the stall itself before it stalls. **Tested on 
 the wake bench with a simulated clock, modem and watchdog. No board has run a stall, and none of
 the times below has been measured.** This section is the last thing between phase 24 and a mast:
 a unit goes up after the three stalls and the swallowed connection have each been walked on a
-unit at the desk and read back.
+unit at the desk and read back. Task p25-03 added a fourth, `stall unanswered`, which stalls
+nothing: it leaves one modem call unanswered, so that the boot which then puts the modem down by
+a call can be seen and the sleep after it measured (§31's second item).
 
 **Never on a unit in service.** A stalled wake is a wake that sends nothing and costs the pack
-between two and six minutes awake; `stall all` leaves the unit to one layer on purpose.
+between one and six minutes awake; `stall all` leaves the unit to one layer on purpose.
 
 How each stall is walked, the same every time:
 
@@ -3415,7 +3439,7 @@ How each stall is walked, the same every time:
 A stall is kept in memory a reset and a sleep leave and a power cut takes. `stall off` takes it
 off, and so does switching the unit off and on.
 
-The lines in the three blocks below are **the firmware's own**: `host_test/core/cycle/test_stall.cpp`
+The lines in the four blocks below are **the firmware's own**: `host_test/core/cycle/test_stall.cpp`
 runs each stall on the wake bench, reads this section, and fails on a line the firmware did not
 print for that command. Left of the bar is what was typed; right of it, words that must be in the
 answer. The numbers in front of them - the entry, the sequence, the wake - are the unit's own.
@@ -3426,6 +3450,10 @@ answer. The numbers in front of them - the entry, the sequence, the wake - are t
       three commands of thirty seconds and fifteen, `core/uplink/call_in_hand.h` - which is under
       two minutes after the wake began, and well before the five-minute bound; then a short wake
       that brings the uplink up, checks in and sleeps. Write the seconds down: ______.
+      **No boot more than that one** (task p25-03): a call that does not return is not a call
+      that was not answered - nothing pulsed the modem's line, and the wake after starts the
+      library itself and takes the modem down by asking. The boot that only puts the modem down
+      is the next item's.
 
       ```stall modem
       stall modem | stall modem: armed, for one wake: the next that runs with no USB host on the port
@@ -3448,6 +3476,46 @@ answer. The numbers in front of them - the entry, the sequence, the wake - are t
       the wake simply sleeps and nothing stalled, the band or the uplink's backoff kept that wake
       from the modem (`wake` shows no `M`): the stall is still armed (`stall`) and the next wake
       that starts the modem is the one.
+
+- [ ] ★ **`stall unanswered`: a modem call that is not answered, and the one boot more.** From
+      task p25-03, and the desk's only way to it. Steps 1 to 5 with `stall unanswered`. The wake
+      runs its first five steps, starts the modem, and its first call (`begin`) is left
+      unanswered: the library is not entered, **thirty seconds** pass - the library's own
+      time-out for a command - and the door ends the call as one the library gave up on. The
+      modem is reset by its line and nothing more is asked of it in that boot. Expected: the
+      wake writes its record and its journal and tells the radio, and then **restarts instead of
+      sleeping**; the boot after it lasts **a few seconds** - the library's start and the
+      take-down, no server, no radio - and sleeps **what was left** of the wake's sleep. On the
+      load: up for under a minute, and down. Nothing ends this wake from outside. Write down the
+      seconds the load was up: ______.
+
+      ```stall unanswered
+      stall unanswered | stall unanswered: armed, for one wake: the next that runs with no USB host on the port
+      stall unanswered | that wake: its first modem call is not answered, and the modem is reset by its line
+      stall unanswered | ended by: nothing from outside: one restart of its own, then a boot that puts the modem down by a call and sleeps
+      stall            | stall: `unanswered` is armed, for the next wake that runs with no USB host on the port
+      journal          | the modem did not answer `begin` - on purpose, by `stall unanswered`
+      journal          | the modem was reset by its line; not asked again that boot
+      journal          | its modem had been reset by its line; one boot more to put it down by a call
+      journal          | the library started and the take-down asked, in
+      journal          | then asleep for the
+      reboots          | to put the modem down by a call, before the sleep
+      ```
+
+      `journal` has **no** `it was in:` line and no `did not reach sleep`: the wake reached its
+      end, and the boot between is no wake - `wake` counts on by one for the stalled wake and by
+      one for the wake that reads it back, and `wakesMidway` is not one more. **The wake after
+      comes on the beat**: an interval after the stalled wake began.
+
+      **Then the hour**, which is what this item is for (§31's second item): leave the unit
+      alone through one whole interval and read the radio's total of its load. **15 to 17 mA,
+      and not 25.** I read the totals.
+
+      If the second journal line reads `` `setOpState` was not answered: the line once more, and
+      no second restart `` (or `begin`), the modem did not answer in the boot that was to put it
+      down: the unit slept all the same, with its modem awake, and that is the thing to bring
+      back - with `lte` from the wake after. If the unit **restarts more than once**, that is a
+      fault in this firmware and the unit does not go on a mast: `reboots` has every one.
 
 - [ ] ★ **`stall main`: a main task that blocks outside the modem.** Steps 1 to 5 with
       `stall main`. The wake blocks at the start of step 5, before the modem is touched.
@@ -3498,12 +3566,12 @@ answer. The numbers in front of them - the entry, the sequence, the wake - are t
       go on a mast. `the chip's watchdog: not there` at the boot (§34's first item) would have
       said so beforehand.
 
-- [ ] **It sleeps again after each.** After every one of the three: the radio's reading of the
+- [ ] **It sleeps again after each.** After every one of the four: the radio's reading of the
       unit's load is back at the sleeping figure, about 8 mA, within a minute of the restart, and
       stays there until the next wake. A unit that sits at about 41 mA after a stall was not put
       to sleep by the wake after it - the journal's last line says how that wake ended.
 
-- [ ] **One wake, and no more.** After every one of the three, `stall` in the boot after says
+- [ ] **One wake, and no more.** After every one of the four, `stall` in the boot after says
       `stall: none armed`, and the wake after the short one is an ordinary timer's wake with no
       `it was in:` line and `wakesMidway` not one more again.
 

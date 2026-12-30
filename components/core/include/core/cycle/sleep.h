@@ -22,6 +22,13 @@
 //      never across a sleep.
 //   6. **sleep.** On the board this does not return.
 //
+// **Unless a call into the modem's library was not answered in this boot** (task p25-03,
+// core/cycle/modem_put_down.h). The modem was reset by its line then and cannot be asked again
+// before a boot, and the pulse leaves it awake. So that wake does steps 1 to 3 and writes its
+// record exactly as above, and then **restarts** instead of holding the pads and sleeping; the
+// boot after it is `putDown()` below - the library started, the take-down asked, and what was
+// left of this sleep slept. Once for one wake: `WakeReason::mayRestartToPutDown()`.
+//
 // -- when it refuses ----------------------------------------------------------------------------
 //
 // "If an update of either MCU is mid-step, the step is finished or left at a journalled point
@@ -106,6 +113,13 @@ struct SleepResult {
   bool journalled = false;
   std::uint32_t awake_s = 0;          // how long this wake lasted
   std::uint32_t epoch = 0;            // when it is expected back, when there is a time of day
+  // **This wake did not sleep: it restarted, to put its modem down by a call** (task p25-03).
+  // `seconds` is what its sleep would have asked the timer for, and what the boot after sleeps
+  // the rest of. On a board the call that says this does not return either.
+  bool put_down_restart = false;
+
+  // The call that sleeps was made and taken: on a board, the one answer nobody reads.
+  bool slept() const { return refusal == SleepRefusal::kNone && !put_down_restart; }
 };
 
 // **A wake keeps its beat** (task p22-01). A wake is due one interval after the wake before it
@@ -238,6 +252,15 @@ class Sleep {
   SleepResult goSwitchedOn(std::uint32_t seconds, const power::Decision& decision,
                            bool arm_radio_line);
 
+  // **The boot that only puts the modem down** (task p25-03, core/cycle/modem_put_down.h): the
+  // library started and the take-down asked - `UplinkPolicy::takeDown()`, whose way in such a
+  // boot is exactly that - one line in the journal, the pads held, and the sleep the wake before
+  // had decided, less what this boot took. It tells the radio nothing, writes no wake's record
+  // and never restarts. **On the board this does not return.**
+  SleepResult putDown();
+  // ... and the line for one that did not reach its sleep, written by the wake after it.
+  void journalPutDownLost();
+
   // Whether a sleep this decision chose is counted from the wake's start. Two are not, and are
   // the whole interval from the wake's end: a **fault's doubled** interval, which is time given to
   // something that keeps going wrong, and the **five minutes of a unit being built**, which are
@@ -262,6 +285,13 @@ class Sleep {
   // A modem call of this boot that was not answered, into the journal, once (task p24-01,
   // core/cycle/modem_unanswered.h).
   void journalUnanswered();
+  // Whether this sleep is put off by the restart above: a call of this boot was not answered,
+  // and the record allows one.
+  // The last step of every way into a sleep, and the one line of this firmware that calls the
+  // sleeper: the chip's watchdog off, the sleep, and - where that call came back - the watchdog
+  // on again and the pads released. True where the unit slept.
+  bool lastStep(std::uint32_t seconds, bool arm_radio_line, SleepResult* r);
+  bool restartsToPutDown() const;
   bool worthALine(const power::Decision& d, const SleepResult& r, bool by_hand) const;
 
   interfaces::Sleeper& sleeper_;

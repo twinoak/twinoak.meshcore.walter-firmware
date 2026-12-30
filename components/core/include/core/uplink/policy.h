@@ -383,8 +383,14 @@ class UplinkPolicy {
   // core/uplink/modem_calls.h): this class reads it - a call that was not answered ends the
   // sequence as `modem-silent` - and so do the sleep, which journals it, and `lte`. nullptr - the
   // default - is a build or a test without one, and then nothing here changes.
-  void watchCalls(const ModemCalls* calls) { calls_ = calls; }
+  void watchCalls(ModemCalls* calls) { calls_ = calls; }
   const ModemCalls* calls() const { return calls_; }
+  // **The library must not be asked in this boot** (task p25-03, core/uplink/modem_calls.h, row
+  // 6): the wake cycle's word for the boot after two that were ended inside a call that never
+  // returned. It reaches the take-down, which would otherwise start the library to ask.
+  void modemMustNotBeAsked() {
+    if (calls_ != nullptr) calls_->mustNotAsk();
+  }
   // The one call of this boot that was not answered, or nullptr when every call was.
   const Unanswered* unanswered() const {
     return calls_ != nullptr && calls_->unanswered().happened ? &calls_->unanswered() : nullptr;
@@ -450,7 +456,7 @@ class UplinkPolicy {
   interfaces::Uplink& link_;
   interfaces::Clock& clock_;
   interfaces::Retained& retained_;
-  const ModemCalls* calls_ = nullptr;
+  ModemCalls* calls_ = nullptr;
   Settings settings_;
   Record record_{};
   Status status_{};

@@ -28,6 +28,19 @@ void DutyCycle::begin() {
   // The USB host is read before anything else: it is what turns every wake into "a person is
   // here", and the bound on a wake is held off by it.
   const bool host = sleeper_.usbHost();
+  // **The boot that only puts the modem down** (task p25-03, core/cycle/modem_put_down.h): the
+  // wake before ended in a restart because its modem could not be asked, and this boot is owed.
+  // It is no wake - nothing below runs, so the wake's number, the list of wakes, the time away
+  // and the record of where a wake was stay what that wake left - and main/ calls `putDown()`.
+  if (reason_.beginPutDown(health_.thisBoot(), host)) {
+    guard_.usbHostIs(host);
+    return;
+  }
+  // ... and where such a boot was taken and this boot is not a wake from the sleep it ends in,
+  // it did not reach that sleep. Read before the wake's own begin(), which moves the word on.
+  const bool put_down_lost =
+      reason_.putDown() == PutDown::kRunning &&
+      health_.thisBoot().reason != health::ResetReason::kDeepSleepWake;
   // Where the wake before this one was, out of the record, and this wake's own begun - **before**
   // the wake reason, because reading why we woke can block for the whole of §8's repeat window
   // and a wake that is reset inside that window should still leave word (task p15-06).
@@ -36,6 +49,18 @@ void DutyCycle::begin() {
                 attentions_.there() ? &attentions_ : nullptr);
   guard_.usbHostIs(host);
   measureTimeAway();
+  if (put_down_lost) sleep_.journalPutDownLost();
+}
+
+SleepResult DutyCycle::putDown() {
+  // Bounded and watched like any boot, by a bound of its own: the guard tells the second task
+  // and the chip's watchdog as it does for a wake (core/cycle/wake_guard.h).
+  guard_.arm(kPutDownBoundMs);
+  const SleepResult r = sleep_.putDown();
+  // On the board that did not return. On the host the fake sleeper does; a sleep the chip
+  // refused leaves the bound armed, and the bound is what ends this boot.
+  if (r.refusal == SleepRefusal::kNone) guard_.disarm();
+  return r;
 }
 
 // **How long this board was away, for a wake that is not the timer's** (task p14-06). The radio

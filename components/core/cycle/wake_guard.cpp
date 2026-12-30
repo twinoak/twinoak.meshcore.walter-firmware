@@ -81,6 +81,11 @@ void WakeGuard::disarm() {
   refresh();
 }
 
+void WakeGuard::restartToPutDown() {
+  health_.noteRestart(health::Restart::kModemPutDown);
+  restart_.restart();
+}
+
 void WakeGuard::aboutToSleep() {
   sleeping_ = true;
   refresh();

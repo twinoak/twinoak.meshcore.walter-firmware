@@ -25,7 +25,8 @@ void encodeUnanswered(const uplink::Unanswered& what, bool woke_from_sleep, std:
                       std::uint32_t at_epoch, std::uint8_t out[kUnansweredPayloadBytes]) {
   for (std::size_t i = 0; i < kUnansweredPayloadBytes; ++i) out[i] = 0;
   out[0] = static_cast<std::uint8_t>((what.line_pulsed ? kUnansweredLinePulsed : 0) |
-                                     (woke_from_sleep ? kUnansweredWokeFromSleep : 0));
+                                     (woke_from_sleep ? kUnansweredWokeFromSleep : 0) |
+                                     (what.on_purpose ? kUnansweredOnPurpose : 0));
   const std::uint32_t at_s = what.at_ms / 1000u;
   const std::uint16_t capped = at_s > 0xFFFFu ? static_cast<std::uint16_t>(0xFFFFu)
                                               : static_cast<std::uint16_t>(at_s);
@@ -47,6 +48,7 @@ bool decodeUnanswered(const update::Entry& entry, UnansweredPayload* out) {
   *out = UnansweredPayload{};
   out->line_pulsed = (p[0] & kUnansweredLinePulsed) != 0;
   out->woke_from_sleep = (p[0] & kUnansweredWokeFromSleep) != 0;
+  out->on_purpose = (p[0] & kUnansweredOnPurpose) != 0;
   out->at_s = static_cast<std::uint16_t>(p[2] | (p[3] << 8));
   out->took_ms = get32(p + 4);
   out->wakes = get32(p + 8);
@@ -76,8 +78,11 @@ std::size_t describeNow(const uplink::Unanswered& what, char* out, std::size_t c
 void describeUnanswered(const UnansweredPayload& p, char* first, std::size_t first_cap,
                         char* second, std::size_t second_cap) {
   if (first != nullptr && first_cap != 0) {
-    std::snprintf(first, first_cap, "wake %lu: the modem did not answer `%s`",
-                  static_cast<unsigned long>(p.wakes), p.call[0] != 0 ? p.call : "?");
+    // A call the bench left unanswered says so, in the same sentence: it is how such a wake is
+    // told from a real one for ever after.
+    std::snprintf(first, first_cap, "wake %lu: the modem did not answer `%s`%s",
+                  static_cast<unsigned long>(p.wakes), p.call[0] != 0 ? p.call : "?",
+                  p.on_purpose ? " - on purpose, by `stall unanswered`" : "");
   }
   if (second != nullptr && second_cap != 0) {
     std::snprintf(second, second_cap,

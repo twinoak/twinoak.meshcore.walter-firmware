@@ -31,6 +31,7 @@
 #include "core/console/report_source.h"
 #include "core/cycle/agent_attention.h"
 #include "core/cycle/duty_cycle.h"
+#include "core/cycle/modem_put_down.h"
 #include "core/cycle/modem_unanswered.h"
 #include "core/cycle/wake_cycle.h"
 #include "core/settings/settings.h"
@@ -462,6 +463,7 @@ class Console final : public ReportSource {
   void stay(bool on);
   void stall(bool word, std::uint8_t which);
   void printSleepResult(const cycle::SleepResult& r);
+  void sayPutDownFirst();
   void printSleepEntry(std::size_t number, const update::Entry& entry, const cycle::Payload& p);
 
   // The settings (task p3-03).

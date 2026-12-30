@@ -956,14 +956,14 @@ Parsed parseLine(const char* line) {
   if (std::strcmp(verb, "stall") == 0) {
     Parsed p = accept(Verb::kStall);
     if (!hasRest) return p;  // alone: what is armed
-    static const char* const kWords[] = {"off", "modem", "main", "all"};
+    static const char* const kWords[] = {"off", "modem", "main", "all", "unanswered"};
     for (std::uint8_t i = 0; i < sizeof kWords / sizeof kWords[0]; ++i) {
       if (std::strcmp(rest, kWords[i]) != 0) continue;
       p.command.on = true;
       p.command.which = i;
       return p;
     }
-    return refuse2("stall takes 'modem', 'main', 'all' or 'off', or nothing: ", rest);
+    return refuse2("stall takes 'modem', 'main', 'all', 'unanswered' or 'off', or nothing: ", rest);
   }
   if (std::strcmp(verb, "rak") == 0) {
     if (!hasRest) return refuse("rak needs a subcommand (try 'help')");

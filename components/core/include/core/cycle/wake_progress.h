@@ -80,14 +80,16 @@ constexpr std::uint8_t kProgressInJob = 0x02;         // a claimed job was being
 constexpr std::uint8_t kProgressOnModem = 0x04;       // the modem is being waited on
 constexpr std::uint8_t kProgressOnLink = 0x08;        // the link is being waited on
 // **A stall the bench armed for the next wake that runs with no USB host** (task p24-05,
-// core/cycle/stall.h): two bits, a `StallKind` as a number, 0 for none. They are here because
+// core/cycle/stall.h): a few bits, a `StallKind` as a number, 0 for none. They are here because
 // there is nowhere else - RTC memory has twelve bytes left and a slot of its own costs twelve
 // before it holds anything (interfaces/retained.h) - and because this record is exactly as
 // lasting as a stall has to be: a reset and a deep sleep leave it, a power cut takes it. Unlike
 // every other bit of the record they are **carried from the wake before into this wake's own**
 // (`begin()`), and they are taken off by the stall itself, before it stalls. A firmware older
 // than that task writes them as 0 and never reads them.
-constexpr std::uint8_t kProgressStallMask = 0x30;
+// **Three bits since task p25-03**, for a fourth kind (`stall unanswered`): bit 6 was never
+// written as anything but 0, so a record of the firmware before reads as it did.
+constexpr std::uint8_t kProgressStallMask = 0x70;
 constexpr std::uint8_t kProgressStallShift = 4;
 
 // The record's layout, which is what the size-keyed retained slot is keyed on
@@ -119,7 +121,7 @@ struct WakeWhere {
   std::uint8_t step = 0;      // 0 for none, else 1 to 10
   Doing doing = Doing::kNothing;
   std::uint8_t requests = 0;
-  std::uint8_t stall = 0;     // a stall armed for the next wake with no host: 0 none, else 1 to 3
+  std::uint8_t stall = 0;     // a stall armed for the next wake with no host: 0 none, else 1 to 4
   std::uint16_t since_s = 0;
   std::uint16_t seen_s = 0;
   char what[kProgressWhatBytes + 1] = {};  // terminated here, whatever the record held

@@ -314,6 +314,9 @@ enum class Ending : std::uint8_t {
                       // trial rejected itself (core/update/self_update.h)
   kOverran = 4,       // the bound on the wake ended it (core/cycle/wake_guard.h)
   kDry = 5,           // `cycle dry`: nothing was done
+  kPutDown = 6,       // step 10 ended in a restart and not in the sleep: a modem call was not
+                      // answered, and the boot after this wake only puts the modem down and
+                      // sleeps what was left (task p25-03, core/cycle/modem_put_down.h)
 };
 
 const char* describe(Ending ending);

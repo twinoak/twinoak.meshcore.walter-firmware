@@ -10,7 +10,8 @@
 //
 // kind::kModemUnanswered, 40 bytes:
 //
-//    0  flags     u8   bit 0: the line took the pulse; bit 1: this boot was a wake from deep sleep
+//    0  flags     u8   bit 0: the line took the pulse; bit 1: this boot was a wake from deep sleep;
+//                      bit 2 (task p25-03): the bench made it so, with `stall unanswered`
 //    1  spare     u8   0
 //    2  at_s      u16  seconds into the boot when the call came back, capped
 //    4  took_ms   u32  how long the call had been out
@@ -36,10 +37,12 @@ static_assert(kUnansweredPayloadBytes <= update::kPayloadMax,
 
 constexpr std::uint8_t kUnansweredLinePulsed = 0x01;
 constexpr std::uint8_t kUnansweredWokeFromSleep = 0x02;
+constexpr std::uint8_t kUnansweredOnPurpose = 0x04;
 
 struct UnansweredPayload {
   bool line_pulsed = false;
   bool woke_from_sleep = false;
+  bool on_purpose = false;
   std::uint16_t at_s = 0;
   std::uint32_t took_ms = 0;
   std::uint32_t wakes = 0;

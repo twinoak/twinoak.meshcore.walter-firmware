@@ -19,6 +19,7 @@
 
 #include "core/board/radio_pins.h"
 #include "core/cycle/attention_source.h"
+#include "core/cycle/modem_put_down.h"
 #include "core/cycle/sleep.h"
 #include "core/cycle/stall.h"
 #include "core/cycle/wake_guard.h"
@@ -113,6 +114,15 @@ class DutyCycle {
   // `sleep <seconds>`: a person's number, the band's allowance unchanged. `by_hand` false is the
   // wake cycle's shortened interval (task p3-05, step 10), which is nobody's hand.
   SleepResult sleepFor(std::uint32_t seconds, bool by_hand = true);
+
+  // **Is this the boot that only puts the modem down?** (task p25-03,
+  // core/cycle/modem_put_down.h): `begin()` found one owed by the wake before and took it. Such a
+  // boot runs no wake: main/ calls `putDown()` and nothing else of this object.
+  bool putDownBoot() const { return reason_.putDownBoot(); }
+  // That boot, whole: its own bound armed - the two calls' ceilings and half a minute,
+  // `kPutDownBoundMs` - and then the library started, the take-down asked, the journal's line,
+  // and the sleep that was left. **On the board this does not return.**
+  SleepResult putDown();
 
   // The interval the server accepted, longer than the decision's: on the beat, as the decision's
   // own is (task p22-01).

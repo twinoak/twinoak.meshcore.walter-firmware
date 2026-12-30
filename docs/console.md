@@ -181,7 +181,7 @@ supervisor's stop is printed at every level.
 | `sleep now` | go to sleep for the interval the battery chose, the whole of it from now: the journal, `SLEEP_NOTICE` to the radio, the modem down, the pins safe and held, deep sleep. **It does not come back** — the next boot is the next wake |
 | `sleep <seconds>` | the same, for a number a person picks (1 to 604800). What the band allows is unchanged; only the timer is |
 | `stay [off]` | keep the Walter awake without a cable, for the bench, bounded by twelve hours; `stay off` ends it. Without it, and without a USB host, a wake that has not reached sleep in five minutes is ended by a reset |
-| `stall [modem\|main\|all\|off]` | (task p24-05) **the bench's fault on purpose, never for a unit in service**: arm one stall for the next wake that runs with no USB host on the port - `modem`, its first modem call does not return; `main`, its main task blocks at step 5; `all`, that and the second task stood down - so that what ends such a wake can be seen on a board. Alone it says what is armed; `stall off` takes it off, and so does a power cut. See *A fault on purpose: `stall`* |
+| `stall [modem\|main\|all\|unanswered\|off]` | (task p24-05) **the bench's fault on purpose, never for a unit in service**: arm one stall for the next wake that runs with no USB host on the port - `modem`, its first modem call does not return; `main`, its main task blocks at step 5; `all`, that and the second task stood down; `unanswered` (task p25-03), its first modem call is not answered and the modem is reset by its line - so that what ends such a wake can be seen on a board. Alone it says what is armed; `stall off` takes it off, and so does a power cut. See *A fault on purpose: `stall`* |
 | `cycle now` | (task p3-05) run **one whole wake** on request: the ten steps of `docs/cycle.md` in order, each printed with its outcome, its reason and what it spent, and then sleep. **It does not come back** unless the sleep was refused |
 | `cycle dry` | what a wake *would* do, doing none of it: every step with its bound, its preconditions as they stand now, the band and the interval, and what is behind the backend seam. Nothing is sent, nothing is written, no byte of the modem or the link is touched |
 
@@ -1211,6 +1211,12 @@ cannot be made to get stuck for the asking. `stall` makes it, so that each of th
 | `stall modem` | its first call into the modem's library does not return | the second task, at that call's ceiling | 105 s after the call (`begin`) |
 | `stall main` | its main task blocks at the start of step 5, outside any modem call | the second task, at the wake's bound | five minutes after the wake began |
 | `stall all` | as `main`, and the second task is stood down | the chip's watchdog | six minutes after the wake began |
+| `stall unanswered` | its first call into the modem's library is **not answered**: thirty seconds, then the modem is reset by its line and nothing more is asked in that boot | the wake itself: it goes on to its end, restarts once, and the boot after puts the modem down by a call and sleeps what was left | about a minute after the wake began |
+
+The fourth (task p25-03) is no stall of the wake: nothing ends it from outside. It is here because
+a healthy modem leaves no call unanswered for the asking, and what follows such a call - the one
+boot more of `docs/cycle.md`, *A call that was not answered* - has to be seen on a board, with
+the load of the sleep after it. Its journal line says `on purpose, by `stall unanswered``.
 
 ```
 > stall main
@@ -1228,9 +1234,9 @@ stall main: armed, for one wake: the next that runs with no USB host on the port
 - **It does nothing while a USB host is on the port**, in a boot that found one, or under `stay`:
   under those neither the bound nor the chip's watchdog applies, and a stalled wake would be ended
   by nobody. `lte up`, `agent wake` and `cycle now` at a cable run as they always did and leave
-  it armed. `stall modem` waits for a wake that calls the modem; a wake the band or the backoff
-  keeps from it leaves the stall for the next.
-- **It is kept in RTC memory**, in two bits of the record of where a wake is: a reset and a sleep
+  it armed. `stall modem` and `stall unanswered` wait for a wake that calls the modem; a wake the
+  band or the backoff keeps from it leaves the stall for the next.
+- **It is kept in RTC memory**, in three bits of the record of where a wake is: a reset and a sleep
   leave it, a power cut takes it. `stall` alone reads it; `stall off` takes it off.
 - **Nothing but a person at a cable reaches it.** No job type, no answer of the server's, no
   setting and no line over the radio's link arms a stall: the one call that arms is this

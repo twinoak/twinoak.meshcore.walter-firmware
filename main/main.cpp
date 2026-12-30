@@ -678,7 +678,34 @@ extern "C" void app_main() {
   // (tasks/phase-3/reports/04.md). From here a wake that has not reached sleep in five minutes -
   // or in the longer bound a climb or an update may raise it to - is ended by a reset, and the
   // next boot's record says who asked. A USB host holds it off, and so does `stay`.
-  duty.guard().arm();
+  //
+  // **Unless this is the boot that only puts the modem down** (task p25-03,
+  // core/cycle/modem_put_down.h). The wake before this boot had a call into the modem's library
+  // go unanswered: its modem was reset by its line, which leaves it awake, and could not be asked
+  // again before a boot. So that wake wrote its record, told the radio and restarted, and this
+  // boot is the rest of it: the library started, the take-down asked through the door, one line
+  // in the journal, and the sleep that was left. It is no wake - `duty.begin()` above counted
+  // none - and it runs here, before the agent, the wake cycle and the console's own begin are
+  // reached: no server is called, nothing is resumed, no step of the ten runs. It is bounded by
+  // the two calls' ceilings and half a minute, with the second task and the chip's watchdog
+  // under it as under any boot; a cable changes nothing of it, because the sleep it finishes was
+  // already decided. **On a board `putDown()` does not return.**
+  const bool put_down_boot = duty.putDownBoot();
+  if (put_down_boot) {
+    std::printf("the wake before this boot ended in a restart: its modem had been reset by its "
+                "line. This boot only puts the modem down by a call and sleeps what was left of "
+                "%lu s; it is no wake\n",
+                static_cast<unsigned long>(duty.reason().lastSleepAskedS()));
+    std::fflush(stdout);
+    const core::cycle::SleepResult put = duty.putDown();
+    // Still here: the chip would not take the sleep plan. The bound armed for this boot is what
+    // ends it, and the boot after is an ordinary wake that takes no restart for its modem.
+    std::printf("the boot that only puts the modem down did not end in sleep: %s\n",
+                core::cycle::describe(put.refusal));
+    std::fflush(stdout);
+  } else {
+    duty.guard().arm();
+  }
 
   // What woke this unit, counted and kept across a power cut (task p13-02,
   // core/cycle/wake_counters.h): the four totals a heartbeat carries beside the library's own
@@ -900,7 +927,10 @@ extern "C" void app_main() {
   // and **does not return**. If it does return - the sleep was refused, the Walter is restarting
   // into another slot, or the bound ended the wake - the loop below takes over and the bound is
   // what ends it.
-  if (!duty.wake().usb_host && !duty.guard().staying()) {
+  if (put_down_boot) {
+    // The boot that only puts the modem down, and its sleep was refused (above): no wake is run
+    // in it. The console answers a person and the bound ends it.
+  } else if (!duty.wake().usb_host && !duty.guard().staying()) {
     const core::cycle::Pass& pass = cycle.run();
     std::printf("the wake did not end in sleep: %s\n", core::cycle::describe(pass.ending));
     std::fflush(stdout);

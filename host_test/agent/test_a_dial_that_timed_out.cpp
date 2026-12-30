@@ -49,7 +49,7 @@ const char kSaid[] = "the modem did not answer a call and was reset by its line:
 
 }  // namespace
 
-TEST_CASE("a dial that is not answered: the open fails, nothing more reaches the library in that boot, the line is pulsed once and the wake sleeps") {
+TEST_CASE("a dial that is not answered: the open fails, nothing more reaches the library in that boot, the line is pulsed once and the wake ends in the restart that puts the modem down") {
   AgentBench bench(nullptr, false);
   bench.modemWorks();
   sim::ModemLibrary& library = bench.world.modem.library;
@@ -72,9 +72,12 @@ TEST_CASE("a dial that is not answered: the open fails, nothing more reaches the
   CHECK_FALSE(bench.world.modem.radioOn());
   CHECK(bench.world.modem.take_downs == 0);
 
-  // **The wake reached its sleep**, which is the whole of what 27 December did not do.
-  CHECK(pass.ending == Ending::kSlept);
-  CHECK(bench.v().sleeper.sleeps == 1);
+  // **The wake reached its end**, which is the whole of what 27 December did not do - and its
+  // end, since task p25-03, is the restart into the one boot that puts the modem down by a call
+  // and sleeps (core/cycle/modem_put_down.h).
+  CHECK(pass.ending == Ending::kPutDown);
+  CHECK(bench.v().sleeper.sleeps == 0);
+  CHECK(bench.v().restart.asked == 1);
 
   // What the unit says of it. The wake's record:
   CHECK(pass.reached == interfaces::Reached::kModemUnanswered);
@@ -101,12 +104,13 @@ TEST_CASE("a dial that is not answered: the open fails, nothing more reaches the
   CHECK(next.ending == Ending::kSlept);
   CHECK(library.reached_after_unanswered == 0);
   CHECK(bench.world.modem_line.pulses == 1);
-  CHECK(bench.world.modem.take_downs == 1);
+  CHECK(bench.put_down_boots == 1);
+  CHECK(bench.world.modem.take_downs == 2);  // the boot between the two, and this wake
   CHECK_FALSE(bench.world.http.server.requests.empty());
   CHECK(next.reached == interfaces::Reached::kAnswered);
 }
 
-TEST_CASE("the second dial of a wake is the one not answered: the first call stands, and the wake still sleeps") {
+TEST_CASE("the second dial of a wake is the one not answered: the first call stands, and the wake still ends") {
   AgentBench bench(nullptr, false);
   bench.modemWorks();
   sim::ModemLibrary& library = bench.world.modem.library;
@@ -119,7 +123,7 @@ TEST_CASE("the second dial of a wake is the one not answered: the first call sta
   CHECK(library.reached_after_unanswered == 0);
   CHECK(bench.world.http.server.requests.size() == 1);  // the call before it was a whole one
   CHECK(bench.world.modem_line.pulses == 1);
-  CHECK(pass.ending == Ending::kSlept);
+  CHECK(pass.ending == Ending::kPutDown);
 }
 
 TEST_CASE("a dial the modem refuses is not a dial it did not answer: the calls after it are made") {

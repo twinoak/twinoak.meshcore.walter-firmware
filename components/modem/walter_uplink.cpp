@@ -194,6 +194,11 @@ bool WalterUplink::present(std::uint64_t deadline_ms) {
     if (!answered(began)) return false;
     started_ = true;
     op_ = interfaces::OpState::kOff;
+  }
+  // Once, and not only beside the start above: the take-down of a boot that never used the modem
+  // starts the library too, and nothing else of it (takeDown(), task p25-03).
+  if (!handler_given_) {
+    handler_given_ = true;
     (void)door_.askWithout("setNetworkEventHandler", NoResponse::kNeverUnanswered, [] {
       WalterModem::setNetworkEventHandler(networkEvent, nullptr);
       return true;
@@ -556,14 +561,28 @@ bool WalterUplink::powerSaving(const interfaces::PowerSavingRequest& request,
 
 // The way into a sleep, and the call that did not come back on 27 December 2026 (walter_uplink.h,
 // *the deadlines, honestly*). Which way the modem goes down is core/uplink/modem_calls.h's
-// decision, where a host test holds every row of it; what is here is the one row that is a call.
+// decision, where a host test holds every row of it; what is here is the rows that are calls.
 void WalterUplink::takeDown() {
   const core::uplink::WayDown way = door_.calls().wayDown(started_);
   // By the line - now, or earlier in this boot - or nothing to put down at all. Whatever this
   // object believed of the modem is not counted on either way.
   op_ = interfaces::OpState::kOff;
   data_ = false;
-  if (way != core::uplink::WayDown::kAsk) return;
+  if (way == core::uplink::WayDown::kStartAndAsk) {
+    // Never started, in a boot that is not a wake from deep sleep (task p25-03): the pulse alone
+    // restarts the modem and leaves it awake, so it is **asked** - which needs the library. The
+    // start and nothing else of present(): no handler, no `AT`. In such a boot begin() pulses the
+    // reset line itself and waits for the modem's start (WalterModem.cpp, `begin()`). A false is
+    // *not answered* as at every start: the door has the line pulsed, and that is what is left.
+    const core::uplink::CallEnd began =
+        door_.askWithout("begin", NoResponse::kFalseIsNotAnswered, [] {
+          return WalterModem::begin(static_cast<uart_port_t>(kModemUartPort), 0);
+        });
+    if (!answered(began)) return;
+    started_ = true;
+  } else if (way != core::uplink::WayDown::kAsk) {
+    return;
+  }
   // The radio off. **Not WalterModem::sleep()**: that one calls esp_deep_sleep() and takes the
   // whole board down with it (WalterModem.cpp:4452), which is the duty cycle's decision to make
   // and not this one's (task p3-04; tasks/phase-3/reports/01.md). Not answered: the door has the

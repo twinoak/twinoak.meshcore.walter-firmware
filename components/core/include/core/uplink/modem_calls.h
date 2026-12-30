@@ -39,17 +39,56 @@
 // thing a test holds is the thing the board runs.
 //
 // It also decides **how the modem is put down on the way into a sleep** (core/cycle/sleep.cpp,
-// step 4), because that is the call that hung:
+// step 4), because that is the call that hung.
 //
-//   the library was started and may be asked   by the modem's own answer to the take-down - and
-//                                              by the line if that call is not answered either
-//   a call was not answered in this boot       by nothing more: the line was pulsed then, and it
-//                                              is pulsed once
-//   the library was never started, and this    by the line: the modem is not reset with the chip,
-//   boot is not a wake from deep sleep         and what it was left doing by the boot before - a
-//                                              crash, a watchdog, the bound - is not known
-//   the library was never started, and this    by nothing, as before: the sleep before this wake
-//   boot is a wake from deep sleep             left it down
+// -- the ways down (task p25-03) -----------------------------------------------------------------
+//
+// Task p24-01 put the modem down by its reset line wherever it could not be asked, and asked
+// nothing of it afterwards. Its report said of that: read, not measured. The unit in service
+// measured it on 30 December 2026: 25.3 mA over an hour with one ordinary wake in it, against
+// 15.4 and 16.8 mA the same morning on the firmware before (tasks/phase-24/FOLLOWUPS.md). **The
+// pulse restarts the modem and leaves it awake**, about 8 mA for as long as the unit sleeps. The
+// one take-down known to leave the modem asleep is the one every ordinary wake ends with: the
+// library asked for minimum functionality, and answered.
+//
+// So the line is a way to stop the modem talking and never a way to put it down, and **wherever
+// the modem can be asked, it is asked**. Every row, and why:
+//
+//   1  the library was started and may be     `kAsk`: by the modem's own answer to the take-down.
+//      asked                                  Every ordinary wake.
+//   2  the library was never started, and     `kNothing`: the sleep before this wake left the
+//      this boot is a wake from deep sleep    modem down, and nothing has touched it since.
+//   3  the library was never started, and     `kStartAndAsk`: the modem is not reset with the
+//      this boot is not a wake from deep      chip, and what the boot before left it doing - a
+//      sleep                                  crash, a watchdog, the bound, a person's reset - is
+//                                             not known. Until p25-03 this was the line. No call
+//                                             of this boot went unanswered, so the library can be
+//                                             asked: it is started - which pulses the line itself
+//                                             and waits for the modem's start, WalterModem.cpp,
+//                                             `begin()` - and then asked the take-down.
+//   4  a call of this boot was not answered   `kLineAlready`: nothing more in this boot. The line
+//                                             was pulsed at that call and is pulsed once; the
+//                                             library may not be asked again before a boot (the
+//                                             rule above). **In the next boot it can be**, so the
+//                                             sleep is put off by one restart: the wake writes its
+//                                             record and tells the radio as it always did, and the
+//                                             boot after it is row 3 and nothing else - the start,
+//                                             the take-down, and what was left of the sleep
+//                                             (core/cycle/modem_put_down.h). The take-down of rows
+//                                             1 and 3 going unanswered is this row too.
+//   5  row 4, in the boot that only puts the  `kLineAlready`, and the sleep: **asking was tried
+//      modem down - or in the boot after      in this boot and failed**, and one such boot for one
+//      one that did not reach its sleep       wake is all there is. The modem sleeps awake until
+//                                             the next wake starts it. Never a second restart.
+//   6  the library was never started, this    `kByLine`: **it must not be asked.** Two boots in a
+//      boot is not a wake from deep sleep,    row were ended from outside inside a call into the
+//      and the wake said it must not be       library that never returned (core/cycle/wake_watch.h,
+//      asked (`mustNotAsk()`)                 task p24-02), and this boot exists to reach a sleep
+//                                             without a third. A take-down is two calls into that
+//                                             same library. The line, and the wake from that sleep
+//                                             is an ordinary one that starts the modem again.
+//
+// The line alone is left in rows 5 and 6, and nowhere else.
 //
 // The boot is the unit of all of it: the library's state is RAM, a wake from deep sleep is a
 // boot, and an object of this class lives for one.
@@ -78,9 +117,11 @@ const char* describe(CallEnd end);
 // How the modem goes down on the way into a sleep.
 enum class WayDown : std::uint8_t {
   kAsk = 0,          // ask the library, through the door
-  kByLine = 1,       // the line was pulsed by this very question
+  kByLine = 1,       // the line was pulsed by this very question: it must not be asked
   kLineAlready = 2,  // the line was pulsed earlier in this boot: nothing more
   kNothing = 3,      // nothing to do: never started, and the sleep before left it down
+  kStartAndAsk = 4,  // never started in a boot that is not a wake from deep sleep: start the
+                     // library through the door, then ask (task p25-03)
 };
 
 const char* describe(WayDown way);
@@ -93,6 +134,8 @@ struct Unanswered {
   std::uint32_t at_ms = 0;    // when it came back, on this boot's clock
   std::uint32_t took_ms = 0;  // how long it had been out
   bool line_pulsed = false;   // the line took the pulse (false: the driver refused a step of it)
+  // The bench made it so (`stall unanswered`, core/cycle/stall.h): the library was never entered.
+  bool on_purpose = false;
 };
 
 // **A call that is made not to return, on purpose** (task p24-05, core/cycle/stall.h): the
@@ -100,9 +143,15 @@ struct Unanswered {
 // out and before the library is entered; the one implementation there is returns at once unless
 // a person armed it at the console, and then does not return at all. An interface because this
 // directory knows nothing of the duty cycle the stall is kept by.
+//
+// **And a call that is made not to be answered, on purpose** (task p25-03): the bench's
+// `stall unanswered`, which is the one way a desk has to see what follows such a call - a healthy
+// modem will not leave one unanswered for the asking. True from `aCallBegins()` is that: the
+// library is not entered, and the call ends as one the library gave up on does - the line pulsed,
+// nothing more asked in this boot - after the time the library would have taken to give up.
 class CallStall {
  public:
-  virtual void aCallBegins() = 0;
+  virtual bool aCallBegins() = 0;
 
  protected:
   ~CallStall() = default;
@@ -133,8 +182,15 @@ class ModemCalls {
 
   // The way into a sleep (the table above). `library_started`: whether the library is running in
   // this boot. Pulses the line itself where the answer is kByLine; where it is kAsk the caller
-  // makes the take-down's call through the door, and end() does the rest if that goes unanswered.
+  // makes the take-down's call through the door, and where it is kStartAndAsk the library's start
+  // before it - and end() does the rest if either goes unanswered.
   WayDown wayDown(bool library_started);
+
+  // **The library must not be asked in this boot, and has not been** (the table's row 6): said by
+  // the wake that follows two ended from outside inside a call that never returned
+  // (core/cycle/wake_cycle.cpp, step 6). It changes one answer of wayDown() and nothing else.
+  void mustNotAsk() { must_not_ask_ = true; }
+  bool mustNotBeAsked() const { return must_not_ask_; }
 
   const Unanswered& unanswered() const { return unanswered_; }
   bool wokeFromSleep() const { return woke_from_sleep_; }
@@ -170,6 +226,7 @@ class ModemCalls {
   std::uint32_t not_asked_ = 0;
   std::uint8_t line_pulses_ = 0;
   bool line_ok_ = false;
+  bool must_not_ask_ = false;
   bool woke_from_sleep_;
 };
 

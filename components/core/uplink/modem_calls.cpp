@@ -19,6 +19,7 @@ const char* describe(WayDown way) {
     case WayDown::kByLine: return "by its reset line";
     case WayDown::kLineAlready: return "by its reset line, earlier in this boot";
     case WayDown::kNothing: return "it was never started";
+    case WayDown::kStartAndAsk: return "by starting its library and asking it";
   }
   return "?";
 }
@@ -41,8 +42,14 @@ bool ModemCalls::begin(const char* name) {
   // Told before the library is entered, because this may be the call that never comes back.
   if (told_ != nullptr) told_->went(callNumber(in_hand_), began_ms_);
   // And this is where the bench's `stall modem` makes it one (task p24-05): told, and then
-  // nothing. Without a stall armed by a person at the console this returns at once.
-  if (stall_ != nullptr) stall_->aCallBegins();
+  // nothing. Without a stall armed by a person at the console this returns false at once. True
+  // is the bench's `stall unanswered` (task p25-03): the library is not entered, and the call
+  // ends here as one it gave up on.
+  if (stall_ != nullptr && stall_->aCallBegins()) {
+    (void)end(false, true);
+    unanswered_.on_purpose = true;
+    return false;
+  }
   return true;
 }
 
@@ -69,6 +76,10 @@ WayDown ModemCalls::wayDown(bool library_started) {
   if (unanswered_.happened) return WayDown::kLineAlready;
   if (library_started) return WayDown::kAsk;
   if (woke_from_sleep_) return WayDown::kNothing;
+  // Not a wake from deep sleep, and never started: the modem is not reset with the chip. It is
+  // asked - started first - unless the wake said that must not be tried, and then the line is all
+  // there is (the header's rows 3 and 6).
+  if (!must_not_ask_) return WayDown::kStartAndAsk;
   if (line_pulses_ != 0) return WayDown::kLineAlready;
   (void)pulseOnce();
   return WayDown::kByLine;
