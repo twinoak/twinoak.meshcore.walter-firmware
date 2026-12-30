@@ -20,6 +20,7 @@
 #include <string>
 #include <vector>
 
+#include "core/net/announced_reads.h"
 #include "core/net/call_record.h"
 #include "core/net/socket_rotation.h"
 #include "fakes/fake_clock.h"
@@ -122,6 +123,79 @@ class FakeTlsSocket final : public interfaces::TlsSocket {
   std::uint16_t ring_bytes = 0;         // 0 is no ring at all
   std::uint32_t close_after_ms = 0;     // 0 keeps the behaviour every other test has
 
+  // -- the modem's buffer, read by the board's own loop (task p25-01) -------------------------
+  // Everything above makes this class the *peer* of the board's receive loop: one receive() here
+  // stands for the whole loop of asks there. Since task p25-01 that loop is in core/
+  // (core/net/announced_reads.h) - what a read asks for and when - and with `modem_reads` this
+  // socket **runs it**, over a modem that is modelled and not merely quoted: the response reaches
+  // the modem in pieces at their own times, each piece is announced by a ring the library hands
+  // over a moment later, the server's close follows the last piece, and every ask is one
+  // `AT+SQNSRECV=<id>,<want>` answered out of what the modem held when the command arrived.
+  //
+  // With it on, `piece_ms`, `not_yet_*`, `receive_hangs_ms`, `ring_*`, `close_after_ms` and
+  // `close_event_lateness` are not read: they script the quotes, and this is the thing itself.
+  // `piece_bytes` is still the most one read returns, `stall` and the server's `no_response` are
+  // still a response that never arrives (no piece, no ring, no close), a drop still cuts the
+  // response short, and `close_event_lost` is still a close the library never hands over.
+  bool modem_reads = false;
+  // The pieces the response reaches the modem in: how long after the piece before it (the first:
+  // after the request was whole on the wire) and how many bytes. What they do not cover arrives
+  // behind them in pieces of `segment_bytes`, `segment_gap_ms` apart - so an empty list is a
+  // response in segments, the first of them `first_arrival_ms` after the request.
+  struct Arrival {
+    std::uint32_t after_ms = 0;
+    std::size_t bytes = 0;
+  };
+  std::vector<Arrival> arrivals;
+  std::uint32_t first_arrival_ms = 240;
+  std::size_t segment_bytes = 1500;
+  std::uint32_t segment_gap_ms = 20;
+  // The last this-many bytes of every response arrive as a piece of their own, `segment_gap_ms`
+  // behind the rest; 0 for no such piece. It is the unit's failing shape for any answer, whatever
+  // its length: 815 bytes and then 5.
+  std::size_t tail_bytes = 0;
+  // The server's close, this long after the last piece.
+  std::uint32_t close_gap_ms = 20;
+  // How long after the modem's own line the library hands an event over: its event task takes
+  // one event a loop, a `vTaskDelay(10)` and 10 ms more before the dispatch (`WalterModem.cpp`,
+  // `_eventProcessingTask`). The unit's records have the first ring about 14 ms behind the read
+  // that met it (30 December 2026: asked at +245 ms, rings at +259 and +279).
+  std::uint32_t handed_over_ms = 15;
+  // The ring the library drops, counted from 0 over the connection's rings; -1 for none. Its
+  // queue is sent to without waiting (core/net/socket_rotation.h, *A lost close...*).
+  int ring_never_handed = -1;
+  // What one answered command costs: a UART round trip.
+  std::uint32_t ask_ms = 10;
+  // **The reading of 30 December 2026, as a modem** (`tasks/phase-25/README.md`): a read that
+  // asks for more than the modem held when the read arrived is never answered - the count in the
+  // modem's answer and the bytes behind it disagree, the library takes the `OK` for payload, and
+  // the command runs out the library's whole time-out with the bytes gone. A read into a buffer
+  // that is empty and stays empty for the length of the command is the exception: that one is
+  // answered `+CME ERROR: 4`, as the unit's every blind poll was.
+  bool unanswered_beyond_announced = false;
+  // What the library's response is left holding when that happens, for the record: its type and
+  // the count in it (-1 for none). Not known from any board; a test of the record's words gives
+  // them.
+  std::uint8_t failed_held_type = 0;
+  int failed_held_count = -1;
+  // v0.1.18's rule and every release's before it, kept so that the test which shows the fault
+  // keeps showing it (as `as_v0_1_0` is, above): every read asks for 1500 or the caller's room
+  // whatever the modem announced, and the modem is asked every 50 ms before anything has arrived.
+  bool as_v0_1_18 = false;
+
+  // Every read asked of the modelled modem, over this socket's life: when (after the request went
+  // out), for how many bytes, how many the modem held at that moment and how many came back.
+  struct Read {
+    std::uint32_t connection = 0;  // which connection of this socket's life, from 1
+    std::uint32_t at_ms = 0;
+    std::size_t asked = 0;
+    std::size_t held = 0;
+    std::size_t got = 0;
+    bool before_a_ring = false;  // asked before the library had handed over any ring
+    bool unanswered = false;
+  };
+  std::vector<Read> reads;
+
   // Where this socket writes what the modem said, as the board's does (`recordInto` of
   // components/modem/walter_tls.h). sim/fake_http.h hands it the transport's own record.
   void recordInto(core::net::CallRecord* record) { record_ = record; }
@@ -176,6 +250,55 @@ class FakeTlsSocket final : public interfaces::TlsSocket {
   // The clock forward by `cost`, in steps, delivering those as they fall due - and **past the
   // deadline** if that is what the script says, which is what the library's blocking call does.
   void hang(std::uint32_t cost);
+
+  // -- the modelled modem (task p25-01) -------------------------------------------------------
+  // What the modem and the library do as time passes, in order: a piece arriving in the modem's
+  // buffer, a ring handed over by the library, the close handed over by the library.
+  enum class Happens : std::uint8_t { kArrives, kRingHanded, kCloseHanded };
+  struct Event {
+    std::uint64_t at_ms = 0;
+    Happens what = Happens::kArrives;
+    std::size_t bytes = 0;
+  };
+  // The response into pieces and their rings, and the close behind them.
+  void scheduleTheResponse();
+  // Every event whose moment has come.
+  void happenUntilNow();
+  // The clock forward by `ms`, each event at its own moment on the way.
+  void pass(std::uint32_t ms);
+  // One `AT+SQNSRECV=<id>,<want>`.
+  core::net::ReadAnswer askTheModem(std::uint8_t* out, std::size_t want);
+  // v0.1.18's loop over the same modem (`as_v0_1_18`).
+  interfaces::TlsRecv receiveAsV0118(std::uint8_t* out, std::size_t max, std::size_t* got,
+                                     std::uint64_t deadline_ms);
+  // The clock the board's loop is given: this world's, with the modem's events happening as it
+  // waits.
+  class ModemClock final : public interfaces::Clock {
+   public:
+    explicit ModemClock(FakeTlsSocket& socket) : socket_(socket) {}
+    std::uint64_t nowMs() override { return socket_.clock_.nowMs(); }
+    void delayMs(std::uint32_t ms) override { socket_.pass(ms); }
+    void delayUs(std::uint32_t us) override { socket_.clock_.delayUs(us); }
+
+   private:
+    FakeTlsSocket& socket_;
+  };
+  class ModemAsks final : public core::net::ModemReads {
+   public:
+    explicit ModemAsks(FakeTlsSocket& socket) : socket_(socket) {}
+    core::net::ReadAnswer ask(std::uint8_t* out, std::size_t want) override {
+      return socket_.askTheModem(out, want);
+    }
+
+   private:
+    FakeTlsSocket& socket_;
+  };
+  std::vector<Event> events_;
+  std::size_t next_event_ = 0;
+  std::size_t arrived_ = 0;       // bytes of the response in the modem's buffer, read or not
+  bool bytes_gone_ = false;       // an unanswered read took what the modem held with it
+  bool a_ring_handed_ = false;
+  bool close_pending_ = false;    // the close is scheduled and has not been handed over
 
   ScriptedServer& server_;
   fakes::FakeClock& clock_;

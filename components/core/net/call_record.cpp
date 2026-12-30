@@ -122,8 +122,9 @@ void CallRecord::gotData(std::uint64_t now_ms, std::size_t bytes, std::uint32_t 
 
 void CallRecord::notYet() {
   if (!recording()) return;
-  // Counted and not listed: a stalled call asks hundreds of times (every kReceivePollMs of
-  // components/modem/walter_tls.h) and each ask says the same thing.
+  // Counted and not listed: until task p25-01 a stalled call asked hundreds of times (every
+  // 50 ms) and each ask said the same thing. Since then it is one a second on a silent
+  // connection and one after the close (core/net/announced_reads.h), and still a count.
   std::uint16_t seen = not_yet_.load(std::memory_order_acquire);
   while (seen < kCallNotYetAtMost &&
          !not_yet_.compare_exchange_weak(seen, static_cast<std::uint16_t>(seen + 1),
@@ -135,6 +136,30 @@ void CallRecord::receiveFailed(std::uint64_t now_ms, std::uint32_t took_ms, std:
                                int cme) {
   if (!recording()) return;
   put(take(), CallMoment::kReceiveFailed, now_ms, cap16(took_ms), state, cme);
+}
+
+void CallRecord::receiveAsked(std::size_t asked, std::uint32_t unread, std::uint8_t held_type,
+                              int held_count) {
+  if (!recording()) return;
+  const std::size_t index = take();
+  if (index >= kCallMoments) return;
+  // Its own layout (call_record.h): three figures about the failure in front of it and no time.
+  const std::uint16_t narrow_asked =
+      asked > kCallAskedAtMost ? kCallAskedAtMost : static_cast<std::uint16_t>(asked);
+  const std::uint16_t type = held_type > kCallHeldTypeAtMost ? kCallHeldTypeAtMost : held_type;
+  const std::uint16_t count =
+      held_count < 0 ? static_cast<std::uint16_t>(0)
+                     : held_count > static_cast<int>(kCallHeldCountAtMost)
+                           ? kCallHeldCountAtMost
+                           : static_cast<std::uint16_t>(held_count);
+  std::uint8_t* at = bytes_ + kCallRecordHeadBytes + index * kCallMomentBytes;
+  put16(at, static_cast<std::uint16_t>(narrow_asked | static_cast<std::uint16_t>(type << 11) |
+                                       (held_count >= 0 ? 0x8000u : 0u)));
+  put16(at + 3, cap16(unread));
+  at[5] = static_cast<std::uint8_t>(count & 0xFFu);
+  // The kind last: steps() reads a moment as there from the instant this byte is not zero.
+  at[2] = static_cast<std::uint8_t>(static_cast<std::uint8_t>(CallMoment::kAsked) |
+                                    static_cast<std::uint8_t>((count >> 8) << 4));
 }
 
 void CallRecord::rang(std::uint64_t now_ms, std::uint32_t announced) {
@@ -228,6 +253,16 @@ CallStep CallRecord::step(std::size_t index) const {
   const std::uint8_t what = static_cast<std::uint8_t>(at[2] & 0x0Fu);
   if (what == 0 || what >= static_cast<std::uint8_t>(CallMoment::kCount)) return out;
   out.what = static_cast<CallMoment>(what);
+  if (out.what == CallMoment::kAsked) {
+    // Its own layout (call_record.h): no time, no state and no CME number in it.
+    const std::uint16_t head = get16(at);
+    out.asked = static_cast<std::uint16_t>(head & kCallAskedAtMost);
+    out.held_type = static_cast<std::uint8_t>((head >> 11) & 0x0Fu);
+    out.held_a_count = (head & 0x8000u) != 0;
+    out.held_count = static_cast<std::uint16_t>(at[5] | (static_cast<std::uint16_t>(at[2] >> 4) << 8));
+    out.value = get16(at + 3);
+    return out;
+  }
   out.at_ms = get16(at);
   out.value = get16(at + 3);
   out.state = static_cast<std::uint8_t>((at[2] >> 4) & 0x0Fu);
@@ -406,6 +441,29 @@ void CallRecord::describe(interfaces::TextOut& out, const char* what, const char
                             static_cast<unsigned>(s.at_ms), later));
         }
         break;
+      case CallMoment::kAsked: {
+        // What the failed receive above it asked for, and what the library's response held when
+        // it gave up (task p25-01). Numbers and these words only.
+        char held[72];
+        if (s.held_type == kCallHeldReceive && s.held_a_count) {
+          std::snprintf(held, sizeof held, "a receive's answer counting %u%s bytes",
+                        static_cast<unsigned>(s.held_count),
+                        orMore(s.held_count, kCallHeldCountAtMost));
+        } else if (s.held_type == kCallHeldNothing) {
+          std::snprintf(held, sizeof held, "nothing");
+        } else if (s.held_type == kCallHeldCmeError) {
+          std::snprintf(held, sizeof held, "a +CME ERROR");
+        } else {
+          std::snprintf(held, sizeof held, "type %u%s", static_cast<unsigned>(s.held_type),
+                        s.held_type >= kCallHeldTypeAtMost ? " or higher" : "");
+        }
+        say(std::snprintf(line, sizeof line,
+                          "      it asked for %u%s bytes, with %u%s announced and not yet read; the "
+                          "library's response held %s\n",
+                          static_cast<unsigned>(s.asked), orMore(s.asked, kCallAskedAtMost),
+                          static_cast<unsigned>(s.value), orMore(s.value, kCallBytesAtMost), held));
+        break;
+      }
       case CallMoment::kNothing:
       case CallMoment::kCount:
         break;

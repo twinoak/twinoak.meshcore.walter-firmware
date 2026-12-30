@@ -30,6 +30,7 @@ const char* const kNetIncludes[] = {
     "cstring",
     "cstdio",
     "core/image/crypto/sha256.h",
+    "core/net/announced_reads.h",
     "core/net/call_record.h",
     "core/net/client.h",
     "core/net/download.h",

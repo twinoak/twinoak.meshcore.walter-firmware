@@ -103,6 +103,9 @@ idf_component_register(
        "net/http1.cpp"
        "net/http_over_tls.cpp"
        "net/call_record.cpp"
+       # What a read asks the modem for, and when (task p25-01): the bytes its rings announced,
+       # nothing before one. The board's receive loop, with no modem in it.
+       "net/announced_reads.cpp"
        # Which socket a connection uses and whose events it believes (task p8-03): the rule the
        # second HTTPS request of a wake failed on, with no modem in it.
        "net/socket_rotation.cpp"

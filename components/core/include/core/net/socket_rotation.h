@@ -185,13 +185,27 @@ class SocketRotation {
 
   // -- from the task that delivers the modem's socket events ---------------------------------
   // `id` is whatever the event named; an id this rotation does not hold is counted and ignored.
-  void onRing(int id);
+  // A ring carries the length the modem announced (`+SQNSRING: <id>,<n>`), which is added to what
+  // this id has announced and not yet had read (task p25-01, *the bytes announced*, below).
+  void onRing(int id, std::uint32_t announced = 0);
   void onClose(int id);
 
   // -- what the connection in progress has been told -----------------------------------------
   bool closedSeen() const;
   bool ringSeen() const;
   void clearRing();
+
+  // -- the bytes announced (task p25-01) -----------------------------------------------------
+  // How many bytes the modem has announced on the connection in progress that no read has taken
+  // yet: the sum of its rings' lengths less what was read. **It is what a read may ask for, and
+  // a read never asks for more** (core/net/announced_reads.h has the rule and the reason). It
+  // moves up on the task that delivers the modem's events and down on the one making the
+  // request, so it is one atomic word and each move is one transition of it, exactly as the
+  // close accounting beside it is; begin() starts a connection at nothing.
+  std::uint32_t announced() const;
+  // A read took `bytes` of them - or the modem said it held none, and `bytes` is what was thought
+  // to be there. Never below nothing: a read can bring bytes whose ring the library dropped.
+  void wasRead(std::uint32_t bytes);
 
   // -- counters, for the console and the tests -----------------------------------------------
   std::uint32_t connections() const { return connections_; }
@@ -235,6 +249,8 @@ class SocketRotation {
   // A ring is a cue and nothing more - it says "ask the modem now" and losing one costs a poll
   // (components/modem/walter_tls.cpp, receive) - so it keeps a flag of its own.
   std::atomic<bool> ring_[kRotationIds] = {{false}, {false}};
+  // The bytes announced and not yet read, per id (task p25-01).
+  std::atomic<std::uint32_t> announced_[kRotationIds] = {{0}, {0}};
   std::uint32_t connections_ = 0;
   std::uint32_t owed_waits_ = 0;
   std::uint32_t owed_timeouts_ = 0;

@@ -55,6 +55,12 @@
 // "known bug: CME ERROR 4") and then reads until "\r\nOK\r\n", which a binary body can contain.
 // One more reason the download is over sockets.
 //
+// **A read asks for what the modem announced, and for nothing before it announced anything**
+// (task p25-01). `receive()` below is core/net/announced_reads.h's loop over one `socketReceive`:
+// the sizes and the moments are decided there, with no modem in it, and tested on the host. What
+// this file adds is the mapping of the library's answer - bytes, *nothing held* in its two
+// spellings, or a failure with what the library's response was left holding.
+//
 // **A receive that failed with the close seen is the other end hanging up, and costs one command
 // timeout.** Task p15-03 asked the modem once more at that moment, on the chance that it still
 // held the answer the failed command never brought back; the unit made that ask 35 times in a
@@ -119,9 +125,10 @@ static_assert(kSocketConnectTimeoutS * 1000u + kDialAnsweredBeforeLibraryMs <=
               "command time-out does: a dial that finds nothing has to be answered by the modem, "
               "not given up on by the library (27 December 2026, core/uplink/modem_calls.h)");
 
-// How often the modem is asked for received bytes when it has not rung. A `+SQNSRING` is the
-// cue; this is the net under it, so that a missed ring costs a poll and not the deadline.
-constexpr std::uint32_t kReceivePollMs = 50;
+// (There was a kReceivePollMs here, 50: how often the modem was asked for bytes it had not
+// announced. Task p25-01 took the poll out - a read now asks for what the modem's rings have
+// announced and for nothing before one, and what is left of asking blind is
+// core/net/announced_reads.h's kUnannouncedAskMs, a second.)
 
 // The most one socketReceive returns (WalterModem.h: "64-1500").
 constexpr std::size_t kSocketReceiveMax = 1500;

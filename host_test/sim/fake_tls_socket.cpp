@@ -120,6 +120,194 @@ void FakeTlsSocket::hang(std::uint32_t cost) {
   }
 }
 
+// -- the modelled modem (task p25-01) ----------------------------------------------------------
+// The response in the modem's buffer piece by piece, each piece announced by a ring the library
+// hands over `handed_over_ms` later, and the close behind the last of them. Times are counted
+// from the moment the request was whole on the wire, as the record's are.
+
+void FakeTlsSocket::scheduleTheResponse() {
+  events_.clear();
+  next_event_ = 0;
+  close_pending_ = false;
+  if (stall || server_.no_response) return;  // nothing ever arrives, and nothing closes
+  std::uint64_t at = went_out_ms_;
+  std::size_t placed = 0;
+  std::size_t piece = 0;
+  int ring = 0;
+  while (placed < cut_at_) {
+    std::size_t bytes = segment_bytes;
+    std::uint32_t after = piece == 0 ? first_arrival_ms : segment_gap_ms;
+    if (piece < arrivals.size()) {
+      bytes = arrivals[piece].bytes;
+      after = arrivals[piece].after_ms;
+    }
+    ++piece;
+    if (bytes == 0) continue;
+    const std::size_t left = cut_at_ - placed;
+    if (bytes > left) bytes = left;
+    // The tail on its own: nothing before it reaches into the last `tail_bytes`.
+    if (tail_bytes != 0 && left > tail_bytes && bytes > left - tail_bytes) bytes = left - tail_bytes;
+    at += after;
+    placed += bytes;
+    Event arrives;
+    arrives.at_ms = at;
+    arrives.what = Happens::kArrives;
+    arrives.bytes = bytes;
+    events_.push_back(arrives);
+    if (ring++ != ring_never_handed) {
+      Event handed = arrives;
+      handed.at_ms = at + handed_over_ms;
+      handed.what = Happens::kRingHanded;
+      events_.push_back(handed);
+    }
+  }
+  // The scripted server answers and closes; a drop in the middle of a body is a close too. The
+  // library can lose that event as it can lose a ring (`close_event_lost`), but never the close
+  // of a dropped connection - as everywhere else in this class.
+  if (!close_event_lost || dropped_) {
+    Event closes;
+    closes.at_ms = at + close_gap_ms + handed_over_ms;
+    closes.what = Happens::kCloseHanded;
+    events_.push_back(closes);
+    close_pending_ = true;
+  }
+  // In the order they happen: a ring is handed over after pieces that arrived before that moment.
+  for (std::size_t i = 1; i < events_.size(); ++i) {
+    for (std::size_t j = i; j > 0 && events_[j].at_ms < events_[j - 1].at_ms; --j) {
+      const Event moved = events_[j];
+      events_[j] = events_[j - 1];
+      events_[j - 1] = moved;
+    }
+  }
+}
+
+void FakeTlsSocket::happenUntilNow() {
+  while (next_event_ < events_.size() && events_[next_event_].at_ms <= clock_.nowMs()) {
+    const Event event = events_[next_event_++];
+    switch (event.what) {
+      case Happens::kArrives:
+        arrived_ += event.bytes;
+        break;
+      case Happens::kRingHanded:
+        // As the board does from the library's event task (components/modem/walter_tls.cpp,
+        // socketEvent): the length into the rotation's count, and the ring into the record.
+        a_ring_handed_ = true;
+        rotation_.onRing(socket_id_, static_cast<std::uint32_t>(event.bytes));
+        if (record_ != nullptr) record_->rang(clock_.nowMs(), static_cast<std::uint32_t>(event.bytes));
+        break;
+      case Happens::kCloseHanded:
+        close_pending_ = false;
+        deliverClose(socket_id_);
+        break;
+    }
+  }
+}
+
+void FakeTlsSocket::pass(std::uint32_t ms) {
+  happenUntilNow();
+  while (ms > 0) {
+    std::uint32_t step = ms;
+    if (next_event_ < events_.size()) {
+      const std::uint64_t until = events_[next_event_].at_ms - clock_.nowMs();
+      if (until < step) step = static_cast<std::uint32_t>(until);
+    }
+    if (step != 0) clock_.delayMs(step);
+    ms -= step;
+    happenUntilNow();
+  }
+}
+
+core::net::ReadAnswer FakeTlsSocket::askTheModem(std::uint8_t* out, std::size_t want) {
+  core::net::ReadAnswer answer;
+  // One call into the library, through the one door and under its rule (sim/modem_library.h):
+  // not asked after a call that was not answered, left unanswered or refused when the script
+  // names `socketReceive`.
+  ModemLibrary::Call call(library, "socketReceive");
+  if (call.end() == core::uplink::CallEnd::kNotAsked) return answer;
+  answer.end = core::net::AskEnd::kFailed;
+  answer.held_type = failed_held_type;
+  answer.held_count = failed_held_count;
+  if (!call.goesOn()) {
+    // WALTER_MODEM_STATE_TIMEOUT for the one the library gave up on, ..._ERROR for a refusal.
+    answer.state = call.unanswered() ? core::net::kCallStateNoAnswer : 1;
+    return answer;
+  }
+  happenUntilNow();
+  const std::size_t held = bytes_gone_ ? 0 : arrived_ - read_;
+  Read read;
+  read.connection = connections_;
+  read.at_ms = static_cast<std::uint32_t>(clock_.nowMs() - went_out_ms_);
+  read.asked = want;
+  read.held = held;
+  read.before_a_ring = !a_ring_handed_;
+  // The command's own length, with whatever arrives during it arriving.
+  pass(ask_ms);
+  const std::size_t held_after = bytes_gone_ ? 0 : arrived_ - read_;
+  if (unanswered_beyond_announced && want > held && held_after > 0) {
+    // The reading (fake_tls_socket.h): the count and the bytes disagree, the library takes the
+    // `OK` for payload, and the command runs out the library's whole time-out - past whatever
+    // deadline the caller had, as its blocking call does - with the bytes gone from the modem.
+    const std::uint32_t whole = library != nullptr ? library->command_timeout_ms
+                                                   : kLibraryCommandTimeoutMs;
+    pass(whole > ask_ms ? whole - ask_ms : 0);
+    bytes_gone_ = true;
+    call.wasLeftUnanswered();
+    read.unanswered = true;
+    reads.push_back(read);
+    answer.state = core::net::kCallStateNoAnswer;
+    return answer;
+  }
+  if (held == 0) {
+    // Nothing held when the command arrived: `+CME ERROR: 4`, which the board reads as *nothing
+    // buffered yet*.
+    reads.push_back(read);
+    answer.end = core::net::AskEnd::kNothing;
+    return answer;
+  }
+  std::size_t n = held < want ? held : want;
+  if (n > piece_bytes) n = piece_bytes;
+  std::memcpy(out, response_.data() + read_, n);
+  read_ += n;
+  bytes_out += n;
+  read.got = n;
+  reads.push_back(read);
+  answer.end = core::net::AskEnd::kBytes;
+  answer.bytes = n;
+  return answer;
+}
+
+// v0.1.18's receive loop, as components/modem/walter_tls.cpp had it before task p25-01, over the
+// same modelled modem: ask for 1500 or the caller's room whatever was announced, and every 50 ms
+// while nothing has arrived. Kept so that the fault can be shown and not only said.
+interfaces::TlsRecv FakeTlsSocket::receiveAsV0118(std::uint8_t* out, std::size_t max,
+                                                  std::size_t* got, std::uint64_t deadline_ms) {
+  constexpr std::uint32_t kReceivePollMs = 50;
+  const std::size_t want = max > core::net::kReadAtMost ? core::net::kReadAtMost : max;
+  for (;;) {
+    if (clock_.nowMs() >= deadline_ms) return interfaces::TlsRecv::kTimeout;
+    rotation_.clearRing();
+    const std::uint64_t asked_at = clock_.nowMs();
+    const core::net::ReadAnswer answer = askTheModem(out, want);
+    if (answer.end == core::net::AskEnd::kNotAsked) return interfaces::TlsRecv::kError;
+    const std::uint64_t came_back = clock_.nowMs();
+    const std::uint32_t took_ms = static_cast<std::uint32_t>(came_back - asked_at);
+    if (answer.end == core::net::AskEnd::kBytes) {
+      *got = answer.bytes;
+      if (record_ != nullptr) record_->gotData(came_back, answer.bytes, took_ms);
+      return interfaces::TlsRecv::kData;
+    }
+    if (answer.end == core::net::AskEnd::kFailed) {
+      if (record_ != nullptr) record_->receiveFailed(came_back, took_ms, answer.state, answer.cme);
+      return closedNow() ? interfaces::TlsRecv::kClosed : interfaces::TlsRecv::kError;
+    }
+    if (record_ != nullptr) record_->notYet();
+    if (closedNow()) return interfaces::TlsRecv::kClosed;
+    std::uint64_t until = clock_.nowMs() + kReceivePollMs;
+    if (until > deadline_ms) until = deadline_ms;
+    while (clock_.nowMs() < until && !rotation_.ringSeen() && !closedNow()) pass(5);
+  }
+}
+
 void FakeTlsSocket::endConnection() {
   if (as_v0_1_0) return;
   // The scripted server closes *after* it answers. A connection it never answered - a handshake
@@ -178,6 +366,13 @@ interfaces::TlsOpen FakeTlsSocket::open(const char* host, std::uint16_t, std::ui
   ring_done_ = ring_bytes == 0;
   close_scripted_ = false;
   close_done_ = false;
+  // ... and the modelled modem's (task p25-01): a new socket holds nothing and has rung nothing.
+  events_.clear();
+  next_event_ = 0;
+  arrived_ = 0;
+  bytes_gone_ = false;
+  a_ring_handed_ = false;
+  close_pending_ = false;
   // And now the events the library had not got round to: *after* the flags were cleared, which
   // is the board's race and the harshest moment for them to land.
   deliverDueCloses();
@@ -248,6 +443,12 @@ void FakeTlsSocket::answer() {
       }
     }
   }
+  // The modelled modem (task p25-01): the response reaches it in pieces, at their own times, and
+  // the close behind them - none of it is here yet.
+  if (modem_reads) {
+    scheduleTheResponse();
+    return;
+  }
   // The scripted server answers and closes (`Connection: close`), so its close is on its way the
   // moment the response is: delivered now, or at a later connection (close_event_lateness).
   theServerClosed();
@@ -257,6 +458,17 @@ interfaces::TlsRecv FakeTlsSocket::receive(std::uint8_t* out, std::size_t max, s
                                            std::uint64_t deadline_ms) {
   if (got != nullptr) *got = 0;
   if (!open_ || out == nullptr || got == nullptr) return interfaces::TlsRecv::kError;
+  // **The board's own loop over a modelled modem** (task p25-01, fake_tls_socket.h): what is
+  // asked and when is core/net/announced_reads.h's, as it is on the board, and each ask is one
+  // call of the library's.
+  if (modem_reads) {
+    happenUntilNow();
+    if (as_v0_1_18) return receiveAsV0118(out, max, got, deadline_ms);
+    ModemClock modem_clock(*this);
+    ModemAsks asks(*this);
+    return core::net::receiveAnnounced(asks, rotation_, modem_clock, record_, out, max, got,
+                                       deadline_ms);
+  }
   // One receive of this fake's is the board's whole loop of them, and so one call of the
   // library's here: not asked after a call that was not answered, and left unanswered when the
   // script says so - by name, or by the stall below, whose `receive_state` 2 **is** the library's
@@ -337,6 +549,14 @@ void FakeTlsSocket::close() {
   // AT+SQNSH, when the library may still be asked; the socket is gone either way.
   { ModemLibrary::Call call(library, "socketClose"); }
   endConnection();
+  // The modelled modem's close that had not been handed over when the call ended - a body framed
+  // by a length ends on its last byte, before the `+SQNSH` behind it - arrives now, before the
+  // next connection: owed by end() a line ago and paid here, which is the well-behaved case of
+  // core/net/socket_rotation.h. (The late and the lost close have knobs and tests of their own.)
+  if (modem_reads && close_pending_) {
+    close_pending_ = false;
+    deliverClose(socket_id_);
+  }
 }
 
 }  // namespace sim

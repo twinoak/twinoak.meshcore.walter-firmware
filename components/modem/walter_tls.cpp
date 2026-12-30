@@ -4,11 +4,24 @@
 
 #include "WalterModem.h"
 
+#include "core/net/announced_reads.h"
 #include "core/net/trust.h"
 
 namespace modem {
 
 namespace {
+
+// The record of a failed receive names three types of the library's response in words
+// (core/net/call_record.h, task p25-01), by the numbers they have at walter-modem 1.5.0. A library
+// that reorders `WalterModemRspDataType` is to fail here and not in a reading off a mast.
+static_assert(static_cast<int>(WALTER_MODEM_RSP_DATA_TYPE_NO_DATA) == core::net::kCallHeldNothing,
+              "core/net/call_record.h names the library's response types by number");
+static_assert(static_cast<int>(WALTER_MODEM_RSP_DATA_TYPE_CME_ERROR) == core::net::kCallHeldCmeError,
+              "core/net/call_record.h names the library's response types by number");
+static_assert(static_cast<int>(WALTER_MODEM_RSP_DATA_TYPE_SOCKET) == core::net::kCallHeldReceive,
+              "core/net/call_record.h names the library's response types by number");
+static_assert(core::net::kReadAtMost == kSocketReceiveMax,
+              "a read asks for no more than one socketReceive returns");
 
 // What the library's event task tells us about a socket: a ring (bytes arrived) and a close. It
 // is handed the socket object, so the flags live in that object's rotation
@@ -19,12 +32,14 @@ void socketEvent(WMSocketEventType event, const WMSocketEventData* data, void* a
   WalterTlsSocket* self = static_cast<WalterTlsSocket*>(args);
   if (self == nullptr || data == nullptr) return;
   if (event == WALTER_MODEM_SOCKET_EVENT_RING) {
-    self->rotation().onRing(data->conn_id);
-    // ... and into the record of this call, with the length the modem announced (task p15-02).
     // `data_len` is the `<n>` of `+SQNSRING: <id>,<n>`, which the ring mode this firmware asks
     // for always carries (WALTER_MODEM_SOCKET_RING_MODE_DATA_AMOUNT, open() below; the parser is
     // WalterModem.cpp's `+SQNSRING: ` case). This is the only place in this firmware that reads
-    // it, and the one figure the 8 November stall is to be read against (docs/bench.md §13).
+    // it. **It is what the next read asks for** (task p25-01, core/net/announced_reads.h): the
+    // rotation adds it to what this id has announced and nobody has read...
+    self->rotation().onRing(data->conn_id, data->data_len);
+    // ... and it goes into the record of this call (task p15-02), the one figure the 8 November
+    // stall is read against (docs/bench.md §13).
     self->noteRing(data->conn_id, data->data_len);
   }
   if (event == WALTER_MODEM_SOCKET_EVENT_DISCONNECTED) {
@@ -213,82 +228,64 @@ interfaces::TlsRecv WalterTlsSocket::receive(std::uint8_t* out, std::size_t max,
                                              std::uint64_t deadline_ms) {
   if (got != nullptr) *got = 0;
   if (!open_ || out == nullptr || got == nullptr || max == 0) return interfaces::TlsRecv::kError;
-  const int id = rotation_.currentId();
-  const std::size_t want = max > kSocketReceiveMax ? kSocketReceiveMax : max;
-  for (;;) {
-    if (!before(deadline_ms)) return interfaces::TlsRecv::kTimeout;
-    // Ask. The ring flag is only a cue. "Nothing buffered" comes back in one of two ways:
-    // `+SQNSRECV: 1,0`, or - what the GM02SP on the first board answered every time (23 October
-    // 2026, the library's own trace) - `+CME ERROR: 4`, *operation not supported*, to an
-    // `AT+SQNSRECV` sent before the server's first byte had arrived. Read as an error, it made this
-    // loop hang up 10 ms after every request, before any server could answer. So that one code is
-    // "not yet", like n = 0; any other error is an error, and a closed socket with nothing left to
-    // read is the end.
-    rotation_.clearRing();
-    WalterModemRsp rsp = {};
-    // How long the command took, for the record: the library blocks until the modem answers or
-    // its own command timeout ends it, and on this board one of these takes 30 seconds and that
-    // is the whole fault (task p15-02, core/net/call_record.h).
-    const std::uint64_t asked_at = clock_.nowMs();
-    const core::uplink::CallEnd end =
-        door().ask("socketReceive", &rsp, [id, out, want](WalterModemRsp* r) {
-          return WalterModem::socketReceive(id, out, want, r);
-        });
-    // An earlier call of this boot was not answered: this one was not made, and there is nothing
-    // the modem said about it to write down.
-    if (end == core::uplink::CallEnd::kNotAsked) return interfaces::TlsRecv::kError;
-    const bool got_answer = end == core::uplink::CallEnd::kAnswered;
-    const std::uint64_t came_back = clock_.nowMs();
-    const std::uint32_t took_ms = static_cast<std::uint32_t>(came_back - asked_at);
-    if (!got_answer) {
-      const bool not_yet = rsp.type == WALTER_MODEM_RSP_DATA_TYPE_CME_ERROR &&
-                           rsp.data.cmeError == WALTER_MODEM_CME_OPERATION_NOT_SUPPORTED;
-      if (!not_yet && record_ != nullptr) {
-        // What the modem said, and what the library made of it: its own state for the command
-        // (WALTER_MODEM_STATE_TIMEOUT when nothing came back at all) and the `+CME ERROR` number
-        // when there was one. This is the line `agent calls` prints for the 8 November stall.
-        record_->receiveFailed(came_back, took_ms, static_cast<std::uint8_t>(rsp.result),
-                               rsp.type == WALTER_MODEM_RSP_DATA_TYPE_CME_ERROR
-                                   ? static_cast<int>(rsp.data.cmeError)
-                                   : -1);
+  // **What is asked, and when, is core/net/announced_reads.h's** (task p25-01): a read for the
+  // bytes the modem has announced and nobody has read, none before a ring, and the two asks that
+  // remain for a ring the library dropped. This is the one thing that rule needs of the library:
+  // one `AT+SQNSRECV=<id>,<want>` through the door, and what came of it.
+  class Reads final : public core::net::ModemReads {
+   public:
+    Reads(WalterDoor& door, int id) : door_(door), id_(id) {}
+    core::net::ReadAnswer ask(std::uint8_t* into, std::size_t want) override {
+      core::net::ReadAnswer answer;
+      WalterModemRsp rsp = {};
+      const int id = id_;
+      const core::uplink::CallEnd end =
+          door_.ask("socketReceive", &rsp, [id, into, want](WalterModemRsp* r) {
+            return WalterModem::socketReceive(id, into, want, r);
+          });
+      if (end == core::uplink::CallEnd::kNotAsked) return answer;
+      if (end == core::uplink::CallEnd::kAnswered) {
+        // Bytes, or `+SQNSRECV: <id>,0`: one of the two ways the modem says *nothing held*.
+        const bool bytes = rsp.type == WALTER_MODEM_RSP_DATA_TYPE_SOCKET &&
+                           rsp.data.socketResponse.bytesReceived > 0;
+        answer.end = bytes ? core::net::AskEnd::kBytes : core::net::AskEnd::kNothing;
+        answer.bytes = bytes ? rsp.data.socketResponse.bytesReceived : 0;
+        return answer;
       }
-      if (not_yet && record_ != nullptr) record_->notYet();
-      // The close seen: the other end hung up, whether this command failed or only said *not
-      // yet* - and a failing call costs **one** command timeout, which is what it cost before
-      // task p15-03 and costs again since task p15-05. That task asked the modem once more here
-      // when a failed receive met the close; the unit made that ask 35 times in a night and was
-      // answered `+CME ERROR: 4` every time - the bytes are gone when the first command gives up
-      // - so it was taken out, and with it the second 30 seconds a call could spend.
-      if (rotation_.closedSeen()) return interfaces::TlsRecv::kClosed;
-      // No close, and the command failed: this socket failing, which is told apart from a close
-      // on purpose (interfaces/http.h, kSocketFailed).
-      if (!not_yet) return interfaces::TlsRecv::kError;
-    } else if (rsp.type == WALTER_MODEM_RSP_DATA_TYPE_SOCKET &&
-               rsp.data.socketResponse.bytesReceived > 0) {
-      std::size_t n = rsp.data.socketResponse.bytesReceived;
-      if (n > want) n = want;  // the library copies what the modem said; never more than asked
-      *got = n;
-      received_ = true;
-      // With how long the command took, as a failed one has always carried it (task p15-07): a
-      // receive that returned bytes says when it was asked as well as when it came back, which is
-      // the only way the read of a call that worked can be placed against that call's rings.
-      if (record_ != nullptr) record_->gotData(came_back, n, took_ms);
-      return interfaces::TlsRecv::kData;
-    } else if (record_ != nullptr) {
-      // `+SQNSRECV: <id>,0`: the other way the modem says *nothing buffered yet*, and counted
-      // with the first.
-      record_->notYet();
+      // The other way it says so - what the GM02SP on the first board answered every time
+      // (23 October 2026, the library's own trace) to an `AT+SQNSRECV` sent with nothing
+      // buffered: `+CME ERROR: 4`, *operation not supported*. Read as an error it made the loop
+      // hang up before any server could answer, so that one code is *nothing held*.
+      if (rsp.type == WALTER_MODEM_RSP_DATA_TYPE_CME_ERROR &&
+          rsp.data.cmeError == WALTER_MODEM_CME_OPERATION_NOT_SUPPORTED) {
+        answer.end = core::net::AskEnd::kNothing;
+        return answer;
+      }
+      // Anything else is a failure, the library giving up on the command included, and the
+      // record is given what the modem said and what the library made of it: its own state for
+      // the command (WALTER_MODEM_STATE_TIMEOUT when nothing came back at all), the `+CME ERROR`
+      // number when there was one, and **the response as the library left it** - its type, and
+      // the count of a `+SQNSRECV: <id>,<n>` it had parsed when it gave up (task p25-01).
+      answer.end = core::net::AskEnd::kFailed;
+      answer.state = static_cast<std::uint8_t>(rsp.result);
+      answer.cme = rsp.type == WALTER_MODEM_RSP_DATA_TYPE_CME_ERROR
+                       ? static_cast<int>(rsp.data.cmeError)
+                       : -1;
+      answer.held_type = static_cast<std::uint8_t>(rsp.type);
+      answer.held_count = rsp.type == WALTER_MODEM_RSP_DATA_TYPE_SOCKET
+                              ? static_cast<int>(rsp.data.socketResponse.bytesReceived)
+                              : -1;
+      return answer;
     }
-    // Nothing buffered. The other end closed, and everything it sent has been read: the end.
-    if (rotation_.closedSeen()) return interfaces::TlsRecv::kClosed;
-    // Wait for a ring or the poll interval, whichever comes first, inside the deadline.
-    const std::uint64_t now = clock_.nowMs();
-    std::uint64_t until = now + kReceivePollMs;
-    if (until > deadline_ms) until = deadline_ms;
-    while (clock_.nowMs() < until && !rotation_.ringSeen() && !rotation_.closedSeen()) {
-      clock_.delayMs(5);
-    }
-  }
+
+   private:
+    WalterDoor& door_;
+    int id_;
+  } reads(door(), rotation_.currentId());
+  const interfaces::TlsRecv end = core::net::receiveAnnounced(reads, rotation_, clock_, record_,
+                                                              out, max, got, deadline_ms);
+  if (end == interfaces::TlsRecv::kData) received_ = true;
+  return end;
 }
 
 void WalterTlsSocket::close() {

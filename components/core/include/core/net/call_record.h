@@ -23,6 +23,11 @@
 //   a ring                            with the length the modem announced, as the library hands
 //                                     it over (`+SQNSRING: <id>,<n>`)
 //   the close                         `+SQNSH: <id>`, when the library hands it over
+//   what a failed receive asked       how many bytes it asked the modem for, how many the modem
+//                                     had announced and nobody had read at that moment, and what
+//                                     the library's response held when it gave up - its type, and
+//                                     the count when it had one (task p25-01). Written straight
+//                                     after the failure it is about
 //   the one more ask                  **read, never written, since task p15-05**: the firmware
 //                                     of task p15-03 asked the modem a second time after a
 //                                     receive that failed with the close seen and wrote down
@@ -106,6 +111,10 @@ enum class CallMoment : std::uint8_t {
   // how many. **Nothing writes this any more** (task p15-05 took the ask out), and it keeps its
   // number for the records that firmware left in the stores of the units that ran it.
   kReadAgain = 5,
+  // What the receive that failed just before this moment had asked, and what the library's
+  // response held when it gave up (task p25-01). Laid out in its own way, below: it is not a
+  // thing that happened at a time of its own, so it carries no `at_ms`.
+  kAsked = 6,
   kCount,
 };
 
@@ -141,7 +150,29 @@ constexpr std::size_t kCallMoments = 12;
 //                    milliseconds: `took + 1`, 255 meaning kCallTookAtMost or more - so that a
 //                    0 there reads as *not written down*, which is what a record kept by a
 //                    firmware before that task has in it, and not as *it came back at once*
+//
+// **A kAsked moment uses the same six bytes its own way** (task p25-01), because it says three
+// things about the failure in front of it and no time:
+//
+//   0-1  u16  bits 0-10: the bytes the receive asked for (1500 at most; capped at 2047)
+//             bits 11-14: the type of the library's response, capped at 15
+//             bit 15: that response held a count
+//   2    u8   low nibble: CallMoment::kAsked; high nibble: bits 8-11 of that count
+//   3-4  u16  the bytes the modem had announced and nobody had read, capped
+//   5    u8   bits 0-7 of the count (so the count is twelve bits, capped at 4095)
 constexpr std::size_t kCallMomentBytes = 6;
+
+// The types of the library's response this component has a word for: `WalterModemRspDataType` of
+// `WalterModem.h` at walter-modem 1.5.0, counted from `WALTER_MODEM_RSP_DATA_TYPE_NO_DATA` = 0.
+// components/modem/walter_tls.cpp asserts the three against the library's own names, so a
+// library that reorders them fails the build and not a reading. Any other type is printed as its
+// number.
+constexpr std::uint8_t kCallHeldNothing = 0;   // ..._NO_DATA: the response was never filled in
+constexpr std::uint8_t kCallHeldCmeError = 9;  // ..._CME_ERROR
+constexpr std::uint8_t kCallHeldReceive = 13;  // ..._SOCKET: a `+SQNSRECV: <id>,<n>` was parsed
+constexpr std::uint8_t kCallHeldTypeAtMost = 15;
+constexpr std::uint16_t kCallAskedAtMost = 0x07FFu;
+constexpr std::uint16_t kCallHeldCountAtMost = 0x0FFFu;
 
 // The once-per-call bytes in front of them:
 //
@@ -197,6 +228,12 @@ struct CallStep {
   std::uint16_t took_ms = 0;
   bool took_known = false;
   bool took_or_more = false;
+  // kAsked (task p25-01): what the failed receive in front of it asked for, what the modem had
+  // announced and nobody had read (`value`), and what the library's response held.
+  std::uint16_t asked = 0;
+  std::uint8_t held_type = 0;
+  bool held_a_count = false;
+  std::uint16_t held_count = 0;
 };
 
 class CallRecord {
@@ -228,6 +265,13 @@ class CallRecord {
   // `+CME ERROR` number the modem answered - `cme` below zero when it answered none, which is
   // what the library's command timeout looks like.
   void receiveFailed(std::uint64_t now_ms, std::uint32_t took_ms, std::uint8_t state, int cme);
+
+  // What the receive that has just failed asked, straight after receiveFailed() (task p25-01):
+  // the bytes it asked for, the bytes the modem had announced and nobody had read when it was
+  // asked, the type of the library's response when it gave up, and the count that response held -
+  // below zero when it held none.
+  void receiveAsked(std::size_t asked, std::uint32_t unread, std::uint8_t held_type,
+                    int held_count);
 
   // The library handed over a ring, announcing `announced` bytes.
   void rang(std::uint64_t now_ms, std::uint32_t announced);
