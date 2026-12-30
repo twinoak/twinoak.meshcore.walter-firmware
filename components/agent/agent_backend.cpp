@@ -435,6 +435,29 @@ void AgentBackend::layAsideBackoff() {
         static_cast<unsigned long>(laid / 1000u));
 }
 
+// **Whether this wake has a result to post before anything else is asked** (task p25-02): the
+// journal holds an owed entry, and either it is due - the trial has ended, or the session it was
+// written for is not running - or this boot is the trial itself, whose end the first heartbeat
+// brings. An image on trial with no owed entry was switched to at the console and owes nobody.
+bool AgentBackend::aResultGoesFirst() const {
+  if (p_.firmware == nullptr || !p_.firmware->resultOwed()) return false;
+  if (p_.firmware->owedResultDue()) return true;
+  return p_.self != nullptr && p_.self->onTrial();
+}
+
+// A trial that only waited for its heartbeat, stepped to its end: the confirmation is one step,
+// and a few more cover a HELLO the trial was still waiting on (kTrialStepsAfterHeartbeat). A
+// trial that does not end in them is step 9's, as before. Asks nothing of the server.
+void AgentBackend::stepTheTrialToItsEnd() {
+  if (p_.self == nullptr || !p_.self->onTrial()) return;
+  for (int i = 0; i < kTrialStepsAfterHeartbeat && p_.self->onTrial(); ++i) {
+    const core::update::SelfStep s = p_.self->step();
+    if (s.changed) break;
+    p_.platform->delayMs(core::update::kStepIdleMs);
+  }
+  if (!p_.self->onTrial()) counters_.trials_confirmed = saturate(counters_.trials_confirmed);
+}
+
 // -- the exchange ------------------------------------------------------------------------------------
 
 interfaces::Exchanged AgentBackend::exchange(const interfaces::BackendKnowledge& known, std::uint64_t deadline_ms,
@@ -536,7 +559,54 @@ interfaces::Exchanged AgentBackend::run(const interfaces::BackendKnowledge& know
   // one's.
   if (p_.server != nullptr) p_.server->forgetTheWakesRoom();
 
-  report_ = p_.loop->wake(intent, budget);
+  // **A result that is owed goes first** (task p25-02): a first pass of the library's wake with
+  // room for a heartbeat and nothing else, then the result, and only then the wake proper.
+  //
+  // The library's wake is one call whose order is its own - config, heartbeat, the results it
+  // kept, settings, the claim and its jobs, observations (docs/cycle.md, *The order of a wake's
+  // calls*) - and the result a Walter's own apply owes is not the library's: it is in the journal
+  // and this firmware posts it. Until this task that was done **after** the wake had returned,
+  // which is after `observations`, the one call of a wake that has failed on the unit in service
+  // since November 2026. On v0.1.18 a receive the library gives up on ends all asking for the boot
+  // (task p24-01), so the result was never posted: `owed the result of the Walter's own apply, job
+  // 110139, follows its trial`, wake after wake on 30 December 2026, and meshmaster.dk ended two
+  // applies *failed* on a unit that was running the image.
+  //
+  // The library is a copy and is not edited, so the way is the one `beat()` has: its wake again,
+  // with a budget below the price of a claim and of any body it counts. **It costs one heartbeat
+  // more in a wake that owes a result, and nothing in any other wake** - no first pass is made
+  // unless the journal holds an owed entry that is due or this boot is its trial.
+  //
+  // A first heartbeat that is not answered is the wake's own heartbeat failing: nothing follows
+  // it, exactly as nothing follows a failed heartbeat inside the library, and its report is this
+  // wake's. The result stays owed, and the next wake begins the same way.
+  bool posted_owed = false;
+  bool the_wake_proper = true;
+  if (aResultGoesFirst()) {
+    mm::WakeIntent alone = intent;
+    alone.maxTransactionsThisWake = kTrialBeatTransactions;
+    mm::Budget small = budget;
+    small.postBytes = kTrialBeatPostBytes;
+    LOG_I("wake: a result is owed, so a first heartbeat goes alone and the result straight after it");
+    report_ = p_.loop->wake(alone, small);
+    if (report_.why[0] == 0 && report_.heartbeat == mm::StepOutcome::Done) {
+      counters_.heartbeats_ok = saturate(counters_.heartbeats_ok);
+      // The heartbeat is the trial's third condition (S-6): a trial that only waited for it is
+      // stepped to its end here, so that its result is one this wake can post.
+      if (p_.trial != nullptr) p_.trial->heartbeatOk();
+      stepTheTrialToItsEnd();
+      posted_owed = p_.firmware->postOwedResult();
+      // What is left to the deadline is what the wake proper has.
+      const std::uint64_t after = clock_.nowMs();
+      const std::uint32_t still_s =
+          deadline_ms > after ? static_cast<std::uint32_t>((deadline_ms - after) / 1000u) : 0;
+      budget.wakeSeconds = still_s;
+      budget.uplinkSeconds = still_s;
+    } else {
+      the_wake_proper = false;
+    }
+  }
+  if (the_wake_proper) report_ = p_.loop->wake(intent, budget);
   const bool ran = report_.why[0] == 0;
   if (p_.duty != nullptr) {
     // **Any call of this boot that came back 2xx**, and not the heartbeat alone (task p24-03): the
@@ -563,26 +633,21 @@ interfaces::Exchanged AgentBackend::run(const interfaces::BackendKnowledge& know
   counters_.observations_posted += static_cast<std::uint32_t>(report_.observationsPosted);
   if (report_.keptImageWritten) counters_.kept_written = saturate(counters_.kept_written);
 
-  // After the wake: the heartbeat is the trial's third condition (S-6). A trial that only waited
-  // for it is stepped to its end here, so that the result the Walter's own apply owes can go in
-  // this same wake rather than the next; and whatever that result is, it is posted from the
-  // journal when the trial has ended.
-  bool posted_owed = false;
+  // After the wake: the heartbeat is the trial's third condition (S-6), and a trial that only
+  // waited for it is stepped to its end here rather than at step 9.
+  //
+  // **Nothing is asked of the server from here on** (task p25-02). The result the Walter's own
+  // apply owes was posted here until that task; it goes before the wake proper now (above), and a
+  // trial that ends in these steps without an owed entry in the journal - `self switch` at the
+  // console - owes the server nothing.
+  //
   // A heartbeat that went out and did not come back is news for the trial too (task p14-05):
   // *the server was not reached* is a finding, and the one `check()` must be able to tell from
   // *nothing was ever sent*.
   if (report_.heartbeat == mm::StepOutcome::Failed && p_.trial != nullptr) p_.trial->heartbeatFailed();
   if (report_.heartbeat == mm::StepOutcome::Done) {
     if (p_.trial != nullptr) p_.trial->heartbeatOk();
-    if (p_.self != nullptr && p_.self->onTrial()) {
-      for (int i = 0; i < kTrialStepsAfterHeartbeat && p_.self->onTrial(); ++i) {
-        const core::update::SelfStep s = p_.self->step();
-        if (s.changed) break;
-        p_.platform->delayMs(core::update::kStepIdleMs);
-      }
-      if (!p_.self->onTrial()) counters_.trials_confirmed = saturate(counters_.trials_confirmed);
-    }
-    if (p_.firmware != nullptr) posted_owed = p_.firmware->postOwedResult();
+    stepTheTrialToItsEnd();
   }
   (void)saveState();
   // ... the three counts of what flooded in this wake, added to the kept totals (task p14-02),

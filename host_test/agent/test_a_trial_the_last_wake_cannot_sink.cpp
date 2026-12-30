@@ -297,7 +297,7 @@ TEST_CASE("the owed result of a rollback is not held up either: the old image's 
   CHECK_FALSE(bench.v().self.onTrial());
   CHECK(bench.half().firmware.owedResultDue());
   CHECK(bench.half().backend.holdLaidAsideMs() > 0);
-  CHECK(std::string(bench.half().backend.holdLaidAsideWhy()) == "a rollback's result is owed");
+  CHECK(std::string(bench.half().backend.holdLaidAsideWhy()) == "a result is owed");
 
   (void)bench.v().run();
   const std::string result = bench.lastResult(22);

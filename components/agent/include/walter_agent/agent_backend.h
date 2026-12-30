@@ -17,11 +17,15 @@
 //                     `WakeIntent` from the band and the interval policy's own interval (task
 //                     p4-04's table), `Budget` from the deadline the wake cycle gave and the
 //                     bytes one wake may post;
-//   the wake          `loop.wake(intent, budget)`;
+//   the wake          `loop.wake(intent, budget)` - **after a first pass of it with room for a
+//                     heartbeat alone, when a result is owed** (task p25-02): the trial's third
+//                     condition told, a trial that only waited for that stepped to its end, and
+//                     the result a Walter apply owes posted from the journal, before the claim,
+//                     the jobs and `observations`;
 //   after it          the trial's third condition told when the heartbeat was answered
 //                     (walter_agent/agent_uplink_check.h), a trial that only waited for that
-//                     stepped to its end so the result a Walter apply owes can go in the same
-//                     wake, that result posted from the journal, and the loop's state saved;
+//                     stepped to its end, and the loop's state saved. **Nothing is asked of the
+//                     server after the library's wake has returned**;
 //   the answer        what the jobs carried out (`did`, `carried`, `outside_ms`, for S-7 and the
 //                     budget), and how long to sleep at least: the server's accepted interval
 //                     **only when it is longer than the policy's own** - the battery wins - and
@@ -198,7 +202,10 @@ class AgentBackend final : public interfaces::Backend, public core::console::Age
   enum class LaidAside : std::uint8_t {
     kNone = 0,        // the wait was put back, less the time away: every ordinary wake
     kOnTrial = 1,     // this image is proving itself and the heartbeat is the proof
-    kResultOwed = 2,  // the old image is back and the server is waiting for the apply's result
+    // The server is waiting for a result this boot can post: the old image is back after a
+    // rollback, or the trial was confirmed in a boot that could not post - a commit's result as
+    // much as a rollback's, which is why it reads *a result is owed* (task p25-02).
+    kResultOwed = 2,
     // **A person pressed *Wake it up*** (task p14-06; §8's attention, reason 4). The other two
     // are boots after a restart; this one is any wake at all, because §8's attention reaches
     // this board either on the line - which wakes it - or as a reason still pending in step 4's
@@ -320,7 +327,7 @@ class AgentBackend final : public interfaces::Backend, public core::console::Age
     switch (laid_aside_) {
       case LaidAside::kNone: return "";
       case LaidAside::kOnTrial: return "this image is on trial";
-      case LaidAside::kResultOwed: return "a rollback's result is owed";
+      case LaidAside::kResultOwed: return "a result is owed";
       case LaidAside::kPersonAsked: return "a person asked for this Walter";
       case LaidAside::kSwitchedOn: return "this Walter was switched on";
     }
@@ -345,6 +352,10 @@ class AgentBackend final : public interfaces::Backend, public core::console::Age
   // §8's reason 4, wherever it was read: the wait still owed is laid aside and nothing else of
   // the library's state moves (task p14-06).
   void layAsideForPerson();
+  // Whether an owed result is posted before the wake proper, and the trial's steps that may have
+  // to come before it (task p25-02; `run()` says why).
+  bool aResultGoesFirst() const;
+  void stepTheTrialToItsEnd();
   // The library's own backoff after a call of this wake that failed, where the unit was switched
   // on and tries again in a minute (task p24-03). Never a wait the server named.
   void layAsideBackoff();
