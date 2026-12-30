@@ -373,7 +373,17 @@ void FakeModem::takeDown() {
   // board's (components/modem/walter_uplink.cpp, takeDown): by asking, by the line, or not at all.
   if (library.calls != nullptr) {
     last_way_down = library.calls->wayDown(library_started_);
-    if (last_way_down != core::uplink::WayDown::kAsk) return;
+    if (last_way_down == core::uplink::WayDown::kStartAndAsk) {
+      // The start and nothing else, as the board's take-down makes it (task p25-03): in a boot
+      // that is not a wake from deep sleep the library resets the modem itself and waits for its
+      // start, which is what a reset costs here.
+      ModemLibrary::Call begin(&library, "begin");
+      if (!begin.goesOn()) return;
+      clock_.advance(reset_cost_ms);
+      library_started_ = true;
+    } else if (last_way_down != core::uplink::WayDown::kAsk) {
+      return;
+    }
   }
   ModemLibrary::Call call(&library, "setOpState", true);
   if (!call.goesOn()) return;

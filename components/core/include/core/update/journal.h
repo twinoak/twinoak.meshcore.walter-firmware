@@ -124,6 +124,11 @@ constexpr std::uint16_t kCallNeverReturned = 0x000D;
 // answered - not the wake's own task at the bound, not the second task. Written by the boot
 // after, at its first step.
 constexpr std::uint16_t kChipWatchdog = 0x000E;
+// **The boot that only puts the modem down** (task p25-03, core/cycle/modem_put_down.h): a wake
+// whose modem had been reset by its line ended in a restart, and the boot after it started the
+// library, asked the take-down and slept what was left. One entry for one such boot - written by
+// it on the way into its sleep, or by the boot after it where it did not reach one.
+constexpr std::uint16_t kModemPutDown = 0x000F;
 }  // namespace kind
 
 struct Entry {

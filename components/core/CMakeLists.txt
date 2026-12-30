@@ -128,6 +128,8 @@ idf_component_register(
        "cycle/sleep.cpp"
        # ... and the journal's entry for a modem call that was not answered (task p24-01).
        "cycle/modem_unanswered.cpp"
+       # ... and for the boot that only puts the modem down after one (task p25-03).
+       "cycle/modem_put_down.cpp"
        "cycle/duty_cycle.cpp"
        # Where a wake was when it was ended (task p15-06): one retained line, written as the wake
        # goes and read by the boot after.

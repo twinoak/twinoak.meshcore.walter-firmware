@@ -4891,6 +4891,7 @@ void Console::sleepNow() {
   decideIfNeeded();
   print("sleeping: the journal, SLEEP_NOTICE to the radio, the modem down, the pins safe and "
         "held, then deep sleep\n");
+  sayPutDownFirst();
   printSleepResult(duty_->sleepNow(true));
 }
 
@@ -4898,7 +4899,18 @@ void Console::sleepFor(std::uint32_t seconds) {
   if (!dutyOk()) return;
   decideIfNeeded();
   printf("sleeping for %lu s\n", static_cast<unsigned long>(seconds));
+  sayPutDownFirst();
   printSleepResult(duty_->sleepFor(seconds));
+}
+
+// **A sleep that restarts first** (task p25-03, core/cycle/modem_put_down.h), said before it is
+// begun because on a board nothing is printed after: a modem call of this boot was not answered,
+// so the sleep is put off by one boot that puts the modem down by a call.
+void Console::sayPutDownFirst() {
+  if (uplink_ == nullptr || uplink_->unanswered() == nullptr) return;
+  if (!duty_->reason().mayRestartToPutDown()) return;
+  print("a modem call was not answered in this boot: the board restarts first, puts the modem "
+        "down by a call in a boot of its own, and sleeps what is left\n");
 }
 
 // What a sleep did. **On a board nothing below is printed**: the sleep does not return. It is
@@ -4906,6 +4918,11 @@ void Console::sleepFor(std::uint32_t seconds) {
 void Console::printSleepResult(const cycle::SleepResult& r) {
   if (r.refusal != cycle::SleepRefusal::kNone) {
     printf("error: sleep refused: %s\n", cycle::describe(r.refusal));
+    return;
+  }
+  if (r.put_down_restart) {
+    printf("restarting, not asleep yet: the boot after this one puts the modem down by a call "
+           "and sleeps what is left of %lu s\n", static_cast<unsigned long>(r.seconds));
     return;
   }
   printf("asleep: %lu s, band %s, the radio's line %s; SLEEP_NOTICE %s; the pads %s\n",
@@ -4941,14 +4958,15 @@ void Console::stall(bool word, std::uint8_t which) {
   static_assert(static_cast<std::uint8_t>(cycle::StallKind::kNone) == 0 &&
                     static_cast<std::uint8_t>(cycle::StallKind::kModem) == 1 &&
                     static_cast<std::uint8_t>(cycle::StallKind::kMain) == 2 &&
-                    static_cast<std::uint8_t>(cycle::StallKind::kAll) == 3,
-                "the parser's four words are core::cycle::StallKind, in its order");
+                    static_cast<std::uint8_t>(cycle::StallKind::kAll) == 3 &&
+                    static_cast<std::uint8_t>(cycle::StallKind::kUnanswered) == 4,
+                "the parser's five words are core::cycle::StallKind, in its order");
   if (!dutyOk()) return;
   cycle::Stall& s = duty_->stall();
   if (!word) {
     const cycle::StallKind armed = s.armed();
     if (armed == cycle::StallKind::kNone) {
-      print("stall: none armed ('stall modem', 'stall main', 'stall all' arm one; the bench only)\n");
+      print("stall: none armed ('stall modem', 'stall main', 'stall all', 'stall unanswered' arm one; the bench only)\n");
       return;
     }
     printf("stall: `%s` is armed, for the next wake that runs with no USB host on the port\n",
@@ -4959,7 +4977,7 @@ void Console::stall(bool word, std::uint8_t which) {
     return;
   }
   const cycle::StallKind kind =
-      which <= static_cast<std::uint8_t>(cycle::StallKind::kAll)
+      which <= static_cast<std::uint8_t>(cycle::StallKind::kUnanswered)
           ? static_cast<cycle::StallKind>(which)
           : cycle::StallKind::kNone;
   if (!s.armAtTheConsole(kind)) {
@@ -5096,10 +5114,21 @@ void Console::printJournalEntry(std::size_t number, const update::Entry& entry) 
       printf("       %s\n", second);
       return;
     }
+    case update::kind::kModemPutDown: {
+      cycle::PutDownPayload p;
+      if (!cycle::decodePutDown(entry, &p)) break;
+      char first[120];
+      char second[150];
+      cycle::describePutDown(p, first, sizeof first, second, sizeof second);
+      printf("  %2lu. seq %lu: %s\n", static_cast<unsigned long>(number),
+             static_cast<unsigned long>(entry.seq), first);
+      printf("       %s\n", second);
+      return;
+    }
     case update::kind::kModemUnanswered: {
       cycle::UnansweredPayload p;
       if (!cycle::decodeUnanswered(entry, &p)) break;
-      char first[80];
+      char first[128];  // with `on purpose, by `stall unanswered`` behind the longest name
       char second[120];
       cycle::describeUnanswered(p, first, sizeof first, second, sizeof second);
       printf("  %2lu. seq %lu: %s\n", static_cast<unsigned long>(number),

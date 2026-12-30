@@ -116,9 +116,56 @@ Wake WakeReason::listenForAttention(AttentionSource* attentions, Attention* out)
   }
 }
 
+// The boot that only puts the modem down (task p25-03). Everything a wake's begin() does to the
+// record is left undone on purpose: this boot is no wake, and what `wake` and the heartbeat read
+// after it is what the wake before it left.
+bool WakeReason::beginPutDown(const health::BootRecord& boot, bool usb_host) {
+  load();
+  if (!survived_ || boot.reason == health::ResetReason::kDeepSleepWake ||
+      putDown() != PutDown::kOwed) {
+    return false;
+  }
+  // Taken, before anything else: whatever ends this boot, the next one is not another of these.
+  record_.put_down = static_cast<std::uint8_t>(PutDown::kRunning);
+  info_ = WakeInfo{};
+  info_.usb_host = usb_host;
+  info_.woke_by = interfaces::WokeBy::kNotFromSleep;
+  info_.reset = boot.reason;
+  // The wake this boot belongs to, as its own entry has it.
+  info_.wake = count_ != 0 ? record_.items[0].wake : Wake::kUnknown;
+  info_.line_disarmed = record_.disarmed != 0;
+  info_.spurious_in_window = record_.spurious_in_window;
+  info_.spurious_total = record_.spurious_total;
+  info_.faults_in_a_row = record_.faults_in_a_row;
+  info_.wakes = record_.wakes;
+  begun_ = true;
+  save();
+  return true;
+}
+
+void WakeReason::restartingToPutDown(bool arm_radio_line) {
+  record_.put_down = static_cast<std::uint8_t>(PutDown::kOwed);
+  record_.put_down_line = arm_radio_line ? 1 : 0;
+  save();
+}
+
+void WakeReason::putDownSleeping(std::uint32_t asked_s) {
+  record_.asked_s = asked_s;
+  save();
+}
+
 void WakeReason::begin(const health::BootRecord& boot, interfaces::WokeBy woke, bool usb_host,
                        AttentionSource* attentions) {
   load();
+  // **Never twice** (task p25-03, `PutDown`): a wake from deep sleep is the one thing that makes
+  // a restart to put the modem down possible again, and a boot that is not one and finds that
+  // boot taken - it did not reach its sleep - or still owed is a wake that takes none.
+  if (boot.reason == health::ResetReason::kDeepSleepWake) {
+    record_.put_down = static_cast<std::uint8_t>(PutDown::kNone);
+    record_.put_down_line = 0;
+  } else if (putDown() != PutDown::kNone) {
+    record_.put_down = static_cast<std::uint8_t>(PutDown::kLost);
+  }
   info_ = WakeInfo{};
   info_.usb_host = usb_host;
   info_.woke_by = woke;

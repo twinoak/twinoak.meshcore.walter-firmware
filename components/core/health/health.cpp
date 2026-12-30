@@ -38,6 +38,7 @@ const char* name(Restart request) {
     case Restart::kSelfUpdateRollback: return "the Walter's own update, the trial image rejected itself";
     case Restart::kWakeOverrun: return "the wake did not reach sleep inside its bound";
     case Restart::kModemCallStuck: return "a modem call did not return";
+    case Restart::kModemPutDown: return "to put the modem down by a call, before the sleep";
   }
   return "?";
 }

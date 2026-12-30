@@ -111,9 +111,20 @@ TEST_CASE("modem calls: the way down - by answer, by line, already, or nothing a
     CHECK(calls.wayDown(true) == WayDown::kLineAlready);
     CHECK(rig.line.pulses == 1);
   }
-  SUBCASE("a boot that is not a wake from deep sleep and never started the library: by the line") {
+  SUBCASE("a boot that is not a wake from deep sleep and never started the library: it is started and asked") {
     Rig rig;
     ModemCalls calls(rig.line, rig.clock, false);
+    CHECK(calls.wayDown(false) == WayDown::kStartAndAsk);
+    CHECK(rig.line.pulses == 0);
+    // The answer is the same however often it is asked for: nothing was done by asking.
+    CHECK(calls.wayDown(false) == WayDown::kStartAndAsk);
+    CHECK(rig.line.pulses == 0);
+  }
+  SUBCASE("the same boot, where the modem must not be asked: by the line, once") {
+    Rig rig;
+    ModemCalls calls(rig.line, rig.clock, false);
+    calls.mustNotAsk();
+    CHECK(calls.mustNotBeAsked());
     CHECK(calls.wayDown(false) == WayDown::kByLine);
     CHECK(rig.line.pulses == 1);
     // Asked again in the same boot (a sleep a person typed after a refused one): not twice.

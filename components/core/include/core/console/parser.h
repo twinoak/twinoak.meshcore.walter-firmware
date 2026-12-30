@@ -198,7 +198,7 @@
 //   sleep now             go to sleep for the interval the battery chose. It does not come back
 //   sleep <seconds>       the same, for a number a person picks (1 to kMaxSleepSeconds)
 //   stay [off]            keep the Walter awake without a cable, for the bench, bounded
-//   stall [modem|main|all|off]
+//   stall [modem|main|all|unanswered|off]
 //                         the bench's fault on purpose (task p24-05): arm one stall for the next
 //                         wake that runs with no USB host; alone, say what is armed
 //

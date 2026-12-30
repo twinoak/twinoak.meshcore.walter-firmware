@@ -178,6 +178,25 @@ constexpr std::uint32_t kSwitchedOnSleepS = 60;
 constexpr std::uint8_t kSwitchedOnSleeps = 3;
 static_assert(kSwitchedOnSleeps <= 3, "the count has two bits of the retained record");
 
+// **One boot that only puts the modem down, for one wake** (task p25-03,
+// core/cycle/modem_put_down.h), as two bits of the retained record below. The four values are
+// the whole of *never twice*:
+//
+//   kNone     nothing is owed. **The only value a restart may be taken from**, and a boot gets
+//             back to it in one way: by being a wake from deep sleep. So between two such
+//             restarts there is always a sleep, and a loop of them cannot be built.
+//   kOwed     a wake ended in the restart: the boot after it is that boot.
+//   kRunning  that boot took it, as the first thing it did. It stays this through the sleep the
+//             boot ends in.
+//   kLost     a boot that is not a wake from deep sleep found kRunning: that boot did not reach
+//             its sleep. It is an ordinary wake, and it may not take a restart of its own.
+enum class PutDown : std::uint8_t {
+  kNone = 0,
+  kOwed = 1,
+  kRunning = 2,
+  kLost = 3,
+};
+
 // §8's attention, as this object keeps it. The same three fields the event carries.
 struct Attention {
   std::uint8_t reason = link::attention::kNone;
@@ -383,6 +402,27 @@ class WakeReason {
   // this firmware wrote down: the first boot, a power cut, or a record of another shape.
   std::uint32_t lastSleepAskedS() const { return asked_s_; }
 
+  // -- the boot that only puts the modem down (task p25-03, `PutDown` above) ---------------------
+  //
+  // **In place of begin(), and before it**: true when this boot is that boot - the record says one
+  // is owed and the boot is not a wake from deep sleep. It is taken here, in the same write, so
+  // that nothing which ends this boot early can make it happen again. **It is no wake**: nothing
+  // is counted, no entry is pushed, and info() reads the wake it belongs to. False: nothing was
+  // changed, and begin() is what this boot calls.
+  bool beginPutDown(const health::BootRecord& boot, bool usb_host);
+  PutDown putDown() const { return static_cast<PutDown>(record_.put_down); }
+  bool putDownBoot() const { return begun_ && putDown() == PutDown::kRunning; }
+  // May this boot end in the restart: a wake whose record says nothing is owed or was.
+  bool mayRestartToPutDown() const { return begun_ && putDown() == PutDown::kNone; }
+  // The wake is ending in that restart. endingInSleep() has already written what its sleep would
+  // have asked the timer for; this adds that one is owed and whether the radio's line was to arm
+  // the sleep, which is the one thing of the sleep the boot after cannot work out again.
+  void restartingToPutDown(bool arm_radio_line);
+  bool putDownArmsLine() const { return record_.put_down_line != 0; }
+  // That boot is going to sleep, for `asked_s`: what the wake from it reads as the sleep it
+  // followed. Nothing else of the record moves - the wake's own entry least of all.
+  void putDownSleeping(std::uint32_t asked_s);
+
   // **The radio's clock, written down before a sleep** (task p14-06, deliverable 1). Called by
   // `core/cycle/sleep.h` after the agent's state has been saved and before SLEEP_NOTICE, with
   // the `boot_id` of the session the reading was taken in (§5.1) and the `uptime_s` PING
@@ -489,7 +529,12 @@ class WakeReason {
     // this full record had, and a record written before that task reads back as *no such sleep*.
     std::uint8_t disarmed : 1;
     std::uint8_t switched_on : 2;   // kSwitchedOnSleeps still to be slept, until the server answers
-    std::uint8_t spare : 5;
+    // The boot that only puts the modem down (task p25-03): a `PutDown`, and whether the sleep it
+    // owes arms the radio's line. Three more of the same byte's bits; a record written before
+    // that task reads back as *none owed*.
+    std::uint8_t put_down : 2;
+    std::uint8_t put_down_line : 1;
+    std::uint8_t spare : 2;
     std::uint8_t faults_in_a_row;
     std::uint8_t band;              // core::power::Band, for the next wake's hysteresis
     std::uint8_t wakes_in_saving;

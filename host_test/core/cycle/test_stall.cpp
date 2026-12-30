@@ -163,6 +163,7 @@ TEST_CASE("the grammar of stall: three stalls, off, and alone") {
       {"stall", true, false, 0},       {"stall off", true, true, 0},
       {"stall modem", true, true, 1},  {"stall main", true, true, 2},
       {"stall all", true, true, 3},    {"stall on", false, false, 0},
+      {"stall unanswered", true, true, 4},
       {"stall modem now", false, false, 0}, {"stall everything", false, false, 0},
   };
   for (const Row& row : rows) {
@@ -170,7 +171,7 @@ TEST_CASE("the grammar of stall: three stalls, off, and alone") {
     const std::string line = row.line;
     CHECK_MESSAGE(p.ok == row.ok, line << ": " << p.error);
     if (!row.ok) {
-      CHECK_MESSAGE(has(p.error, "stall takes 'modem', 'main', 'all' or 'off'"), line);
+      CHECK_MESSAGE(has(p.error, "stall takes 'modem', 'main', 'all', 'unanswered' or 'off'"), line);
       continue;
     }
     CHECK_MESSAGE(p.command.verb == Verb::kStall, line);
@@ -182,6 +183,7 @@ TEST_CASE("the grammar of stall: three stalls, off, and alone") {
   CHECK(std::string(core::cycle::name(StallKind::kMain)) == "main");
   CHECK(std::string(core::cycle::name(StallKind::kAll)) == "all");
   CHECK(std::string(core::cycle::name(StallKind::kNone)) == "off");
+  CHECK(std::string(core::cycle::name(StallKind::kUnanswered)) == "unanswered");
 }
 
 TEST_CASE("stall modem: the next wake with no host is ended in its first modem call, at that call's ceiling, by the second task - once") {
@@ -243,6 +245,100 @@ TEST_CASE("stall modem: the next wake with no host is ended in its first modem c
   CHECK(next.reason == Wake::kTimer);
   CHECK(bench.v().restart.asked == 0);
   CHECK(bench.v().wake_counters.totals().midway == midway_before + 1);
+}
+
+// `stall unanswered` (task p25-03): no stall of the wake, and the desk's one way to the boot that
+// only puts the modem down (core/cycle/modem_put_down.h, test_modem_put_down.cpp).
+TEST_CASE("stall unanswered: the next wake with no host has its first modem call left unanswered, ends in one restart, and the boot after puts the modem down by a call and sleeps - once") {
+  WakeBench bench;
+  atTheDesk(bench);
+  const core::cycle::WakeTotals totals_before = bench.v().wake_counters.totals();
+  Said said;
+  armAndLeave(bench, "stall unanswered", &said);
+  CHECK(has(said["stall unanswered"], "stall unanswered: armed, for one wake"));
+  CHECK(has(said["stall"], "stall: `unanswered` is armed"));
+  CHECK(bench.duty().stall().armed() == StallKind::kUnanswered);
+
+  sim::ModemLibrary& library = bench.world.modem.library;
+  const std::size_t reached_before = library.reached.size();
+  const int pulses_before = bench.world.modem_line.pulses;
+  const int take_downs_before = bench.world.modem.take_downs;
+
+  // -- the wake: nobody ends it. Its first call is out for thirty seconds and is not answered --
+  const Pass& pass = bench.oneWake();
+  CHECK(pass.outcomeOf(Step::kUplink) == Outcome::kFailed);
+  CHECK(pass.reached == interfaces::Reached::kModemUnanswered);
+  CHECK(library.reached.size() == reached_before);  // the library was never entered
+  const core::uplink::Unanswered* what = bench.v().uplink.unanswered();
+  REQUIRE(what != nullptr);
+  CHECK(std::string(what->call) == "begin");
+  CHECK(what->took_ms == core::cycle::kStallUnansweredMs);
+  CHECK(what->on_purpose);
+  CHECK(bench.world.modem_line.pulses == pulses_before + 1);
+  CHECK_FALSE(bench.v().watch.ended());
+  // Taken off before the call was left, and the wake ends in the one restart.
+  CHECK(bench.duty().stall().armed() == StallKind::kNone);
+  CHECK(pass.ending == Ending::kPutDown);
+  CHECK(bench.v().restart.asked == 1);
+  CHECK(bench.v().sleeper.sleeps == 0);
+  CHECK(pass.spent_ms - pass.outside_ms <= core::cycle::kWakeBudgetMs);
+
+  // -- the one boot more: the start, the take-down, the sleep ----------------------------------
+  const core::cycle::SleepResult slept = bench.putDownBoot();
+  const std::vector<std::string> both = {"begin", "setOpState"};
+  CHECK(std::vector<std::string>(library.reached.begin() + static_cast<std::ptrdiff_t>(reached_before),
+                                 library.reached.end()) == both);
+  CHECK(bench.world.modem.take_downs == take_downs_before + 1);
+  CHECK(bench.world.modem_line.pulses == pulses_before + 1);
+  CHECK_FALSE(bench.world.modem.radioOn());
+  CHECK(slept.slept());
+  CHECK(bench.v().restart.asked == 0);
+  CHECK(bench.duty().stall().armed() == StallKind::kNone);
+
+  // -- the wake after: an ordinary one, and what a person reads in it ---------------------------
+  const Pass& next = bench.oneWake();
+  CHECK(next.reason == Wake::kTimer);
+  CHECK(next.outcomeOf(Step::kUplink) == Outcome::kDone);
+  CHECK(next.ending == Ending::kSlept);
+  CHECK(bench.v().restart.asked == 0);
+  CHECK(bench.put_down_boots == 1);
+  // Two wakes were counted, both the timer's, and none as cut short: the boot between is no wake.
+  const core::cycle::WakeTotals totals = bench.v().wake_counters.totals();
+  CHECK(totals.timer == totals_before.timer + 2);
+  CHECK(totals.midway == totals_before.midway);
+  readBack(bench, &said);
+  INFO(said["journal"]);
+  INFO(said["wake"]);
+  INFO(said["reboots"]);
+  CHECK(has(said["journal"], "the modem did not answer `begin` - on purpose, by `stall unanswered`\n"));
+  CHECK(has(said["journal"], "its modem had been reset by its line; one boot more to put it down by a call"));
+  CHECK(has(said["journal"], "the library started and the take-down asked, in "));
+  CHECK_FALSE(has(said["journal"], "it was in:"));
+  CHECK_FALSE(has(said["journal"], "did not reach sleep"));
+  CHECK(has(said["reboots"], "to put the modem down by a call, before the sleep"));
+  CHECK(has(said["stall"], "stall: none armed"));
+  heldToTheDocument("stall unanswered", said, 6);
+}
+
+TEST_CASE("stall unanswered waits for a wake that calls the modem, and does nothing at a cable") {
+  WakeBench bench;
+  atTheDesk(bench);
+  cableIn(bench);
+  (void)bench.v().runLine("stall unanswered");
+  // At the cable: `lte up` is answered as it always was, and the stall stays armed.
+  const std::string up = bench.v().runLine("lte up");
+  INFO(up);
+  CHECK(bench.v().uplink.unanswered() == nullptr);
+  CHECK(bench.duty().stall().armed() == StallKind::kUnanswered);
+  (void)bench.v().runLine("sleep 60");
+  bench.world.usb = false;
+  // A wake the band keeps from the modem: nothing is left unanswered, and it is still armed.
+  bench.world.rak.battery_mv = 3300;
+  CHECK(bench.oneWake().ending == Ending::kSlept);
+  CHECK(bench.duty().stall().armed() == StallKind::kUnanswered);
+  bench.world.rak.battery_mv = 4100;
+  CHECK(bench.oneWake().ending == Ending::kPutDown);
+  CHECK(bench.duty().stall().armed() == StallKind::kNone);
 }
 
 TEST_CASE("stall main: the next wake with no host blocks at step 5 and is ended at the wake's bound by the second task - once") {
@@ -503,7 +599,7 @@ TEST_CASE("stall modem waits for a wake that calls the modem") {
   CHECK(bench.duty().stall().armed() == StallKind::kNone);
 }
 
-TEST_CASE("the retained record carries a stall in two bits and nothing else of it moves") {
+TEST_CASE("the retained record carries a stall in three bits and nothing else of it moves") {
   // The record's own shape: 24 bytes as before, the two bits in the flags byte, and a wake's
   // every other write leaves them alone.
   fakes::FakeClock clock;
@@ -514,7 +610,9 @@ TEST_CASE("the retained record carries a stall in two bits and nothing else of i
   progress.begin();
   CHECK(progress.stallArmed() == 0);
   CHECK(progress.armStall(3));
-  CHECK_FALSE(progress.armStall(4));  // two bits
+  CHECK(progress.armStall(4));        // the fourth kind (task p25-03)
+  CHECK_FALSE(progress.armStall(8));  // three bits
+  CHECK(progress.armStall(3));
   CHECK(progress.stallArmed() == 3);
   std::uint8_t bytes[core::cycle::kProgressBytes] = {};
   REQUIRE(retained.load(interfaces::RetainedSlot::kWakeProgress, bytes, sizeof bytes));

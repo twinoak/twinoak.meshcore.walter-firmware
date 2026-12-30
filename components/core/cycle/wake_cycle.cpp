@@ -129,6 +129,8 @@ const char* describe(Ending ending) {
     case Ending::kRestarting: return "restarting";
     case Ending::kOverran: return "the bound on the wake ended it";
     case Ending::kDry: return "a dry run: nothing was done";
+    case Ending::kPutDown:
+      return "a restart, to put the modem down by a call: the sleep follows that boot";
   }
   return "?";
 }
@@ -885,9 +887,12 @@ void WakeCycle::stepUplink() {
   if (modem_left_down_) {
     // Two wakes in a row were ended in a modem call that did not return (task p24-02): a third
     // try at once is how a unit on a mast spends its repeater's battery on a modem that hangs.
-    // This boot leaves it down - the sleep puts it down by its reset line, because this boot is
-    // not a wake from deep sleep and never starts the library (core/uplink/modem_calls.h) - and
-    // sleeps what the policy gives. The wake after it is a timer's and tries again.
+    // This boot leaves it down - and says so to the rule, because the sleep of a boot that is not
+    // a wake from deep sleep would otherwise start the library to ask the take-down (task
+    // p25-03): two calls into the very thing that hung. So the reset line, which leaves the modem
+    // awake through one sleep (core/uplink/modem_calls.h, row 6) - and sleeps what the policy
+    // gives. The wake after it is a timer's and tries again.
+    uplink_.modemMustNotBeAsked();
     duty_.modemWasSkipped();
     finish(Step::kUplink, Outcome::kSkipped, "two wakes in a row ended in a modem call");
     sentNothing(interfaces::Reached::kNoUplink);
@@ -1522,6 +1527,18 @@ void WakeCycle::stepSleep() {
     finish(Step::kSleep, Outcome::kFailed, describe(r.refusal));
     pass_.ending = Ending::kSleepRefused;
     if (out_ != nullptr) sayf("cycle: the sleep was refused: %s\n", describe(r.refusal));
+    return;
+  }
+  // **A restart, and not the sleep** (task p25-03): a modem call of this wake was not answered,
+  // so the boot after this one starts the library, asks the take-down and sleeps what was left.
+  // On the board that call did not return; the bound stays armed, as for every restart.
+  if (r.put_down_restart) {
+    finish(Step::kSleep, Outcome::kDone, "a restart first, to put the modem down by a call");
+    pass_.ending = Ending::kPutDown;
+    if (out_ != nullptr) {
+      sayf("cycle: a modem call was not answered: one boot more puts the modem down by a call, "
+           "then the %lu s of this sleep\n", static_cast<unsigned long>(r.seconds));
+    }
     return;
   }
   // On the board this is not reached. On the host the fake sleeper returns, which is how a test

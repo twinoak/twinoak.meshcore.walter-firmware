@@ -59,6 +59,11 @@ enum class Restart : std::uint8_t {
                             // and the wake was ended from outside its own task (task p24-02,
                             // core/cycle/wake_watch.h). Which call is `BootRecord::detail`. Read
                             // as a watchdog too.
+  kModemPutDown = 6,        // a wake whose modem had been reset by its line and could not be
+                            // asked again in that boot: one boot that only starts the library
+                            // and takes the modem down, and then sleeps what was left of the
+                            // wake's sleep (task p25-03, core/cycle/modem_put_down.h). Not a
+                            // watchdog and not a wake.
 };
 
 const char* name(ResetReason reason);

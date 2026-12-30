@@ -1,5 +1,6 @@
 #include "core/cycle/sleep.h"
 
+#include "core/cycle/modem_put_down.h"
 #include "core/cycle/modem_unanswered.h"
 #include "core/cycle/wake_progress.h"
 
@@ -189,6 +190,94 @@ void Sleep::journalUnanswered() {
   (void)journal_->append(update::kind::kModemUnanswered, bytes, kUnansweredPayloadBytes);
 }
 
+// -- the boot that only puts the modem down (task p25-03, core/cycle/modem_put_down.h) ----------
+
+bool Sleep::restartsToPutDown() const {
+  // The restart is the guard's to give; a sleep with no guard has none and sleeps as it did.
+  return guard_ != nullptr && uplink_.unanswered() != nullptr && wake_.mayRestartToPutDown();
+}
+
+void Sleep::journalPutDownLost() {
+  if (journal_ == nullptr) return;
+  PutDownPayload p{};
+  p.how = PutDownHow::kLost;
+  p.wakes = wake_.info().wakes;
+  std::uint8_t bytes[kPutDownPayloadBytes];
+  encodePutDown(p, bytes);
+  (void)journal_->append(update::kind::kModemPutDown, bytes, kPutDownPayloadBytes);
+}
+
+SleepResult Sleep::putDown() {
+  SleepResult r{};
+  const std::uint32_t owed_s = wake_.lastSleepAskedS();
+  const bool arm_radio_line = wake_.putDownArmsLine();
+  r.interval_s = owed_s;
+  r.radio_line_armed = arm_radio_line;
+
+  // 1. The modem, by a call. This boot is not a wake from deep sleep and has not started the
+  // library, so the way down is *start it and ask* (core/uplink/modem_calls.h, row 3): two calls
+  // through the door and nothing else. Where one of them is not answered the door has the line
+  // pulsed before it returns, and that is all that is left to do: this boot never restarts.
+  uplink_.takeDown();
+  const uplink::Unanswered* none = uplink_.unanswered();
+
+  // 2. What was left of the sleep the wake before had decided: its seconds less this boot's, to
+  // the nearest second as `dueIn()` counts a wake's. A wake's sleep that had no timer - the
+  // radio's line alone - has none here either; and where this boot outlasted the whole sleep,
+  // one second, so that the timer is what ends it.
+  const std::uint64_t took_s = (clock_.nowMs() + 500u) / 1000u;
+  std::uint32_t seconds = 0;
+  if (owed_s != 0) seconds = owed_s > took_s ? owed_s - static_cast<std::uint32_t>(took_s) : 1;
+  if (seconds == 0 && !arm_radio_line) seconds = kSleepAtLeastS;  // a record that owed nothing
+  r.seconds = seconds;
+  r.awake_s = static_cast<std::uint32_t>(clock_.nowMs() / 1000u);
+
+  // 3. The one line this boot leaves.
+  if (journal_ != nullptr) {
+    PutDownPayload p{};
+    p.how = none != nullptr ? PutDownHow::kNotAnswered : PutDownHow::kAsked;
+    p.call = none != nullptr ? uplink::callNumber(none->call) : uplink::kCallNone;
+    p.took_s = took_s > 0xFFFFu ? static_cast<std::uint16_t>(0xFFFFu)
+                                : static_cast<std::uint16_t>(took_s);
+    p.wakes = wake_.info().wakes;
+    p.owed_s = owed_s;
+    p.slept_s = seconds;
+    std::uint8_t bytes[kPutDownPayloadBytes];
+    encodePutDown(p, bytes);
+    (void)journal_->append(update::kind::kModemPutDown, bytes, kPutDownPayloadBytes);
+    r.journalled = true;
+  }
+
+  // 4. The pads, the seconds for the wake on the other side to read, the chip's watchdog off,
+  // and the sleep - a wake's own steps 5 to 7. The wake's entry and the record of where a wake
+  // was are not touched: they are the wake's.
+  r.pins_held = pins_.holdForSleep(arm_radio_line);
+  wake_.putDownSleeping(seconds);
+  (void)lastStep(seconds, arm_radio_line, &r);
+  last_ = r;
+  return r;
+}
+
+bool Sleep::lastStep(std::uint32_t seconds, bool arm_radio_line, SleepResult* r) {
+  interfaces::SleepPlan plan{};
+  plan.seconds = seconds;
+  plan.radio_line = arm_radio_line;
+  // **The chip's own watchdog off, as the last thing before the call that sleeps** (task
+  // p24-04, core/cycle/chip_watchdog.h). It was in force through everything before this - the
+  // radio's answers, the modem's way down, the pads - which is where 27 December's wake stopped;
+  // and it must never end a sleep. The boot on the other side arms it again.
+  if (guard_ != nullptr) guard_->aboutToSleep();
+  if (sleeper_.sleep(plan)) return true;
+  // Still awake after all: the chip's watchdog in force again, before anything else.
+  if (guard_ != nullptr) guard_->sleepRefused();
+  // The call that does not return, returned. The pads are still held, so put them back before
+  // anything else drives one.
+  (void)pins_.releaseHolds();
+  r->pins_held = false;
+  r->refusal = SleepRefusal::kSleeperRefused;
+  return false;
+}
+
 std::uint32_t Sleep::dueIn(std::uint32_t interval_s) const {
   // The clock starts at zero at every wake from deep sleep (interfaces/clock.h), so what it says
   // is how long ago this wake began. To the nearest second and not down to it, so that the half
@@ -295,6 +384,27 @@ SleepResult Sleep::sleepFor(std::uint32_t seconds, const power::Decision& decisi
   // which call, in which wake, that the modem was reset by its line. Once a boot.
   journalUnanswered();
 
+  // 4b. **And where a call was not answered, a restart instead of the sleep** (task p25-03,
+  // core/cycle/modem_put_down.h). The line leaves the modem awake - 8 mA for the whole sleep, on
+  // the unit in service - and the library cannot be asked again in this boot. In the next it
+  // can: so this wake's record is written as step 6 below writes it, with the seconds its sleep
+  // would have asked for, the record says a boot is owed, and the board restarts. That boot
+  // starts the library, asks the take-down and sleeps what is left of these seconds
+  // (`putDown()`). The pads are not held: this is a restart like any other this firmware asks
+  // for, and the boot after puts them safe as every boot does. The bound and the chip's watchdog
+  // stay in force across it.
+  if (restartsToPutDown()) {
+    if (beat) r.seconds = seconds = dueIn(interval_s);
+    wake_.endingInSleep(r.awake_s, seconds);
+    progress_.reachedSleep();
+    wake_.restartingToPutDown(arm_radio_line);
+    r.put_down_restart = true;
+    last_ = r;
+    guard_->restartToPutDown();
+    // On a board that did not return. On the host it does, and the wake is over all the same.
+    return r;
+  }
+
   // 5. The pins safe, and then held (§2 rules 1 and 5), with the radio's line given the chip's
   // pull-up when it is to wake us.
   r.pins_held = pins_.holdForSleep(arm_radio_line);
@@ -315,22 +425,8 @@ SleepResult Sleep::sleepFor(std::uint32_t seconds, const power::Decision& decisi
   // out what it was in the middle of.
   progress_.reachedSleep();
 
-  interfaces::SleepPlan plan{};
-  plan.seconds = seconds;
-  plan.radio_line = arm_radio_line;
-  // 7. **The chip's own watchdog off, as the last thing before the call that sleeps** (task
-  // p24-04, core/cycle/chip_watchdog.h). It was in force through everything above - the radio's
-  // answers, the modem's way down, the pads - which is where 27 December's wake stopped; and it
-  // must never end a sleep. The boot on the other side arms it again.
-  if (guard_ != nullptr) guard_->aboutToSleep();
-  if (!sleeper_.sleep(plan)) {
-    // Still awake after all: the chip's watchdog in force again, before anything else.
-    if (guard_ != nullptr) guard_->sleepRefused();
-    // The call that does not return, returned. The pads are still held, so put them back before
-    // anything else drives one.
-    (void)pins_.releaseHolds();
-    r.pins_held = false;
-    r.refusal = SleepRefusal::kSleeperRefused;
+  // 7. The watchdog off and the one call that sleeps: `lastStep()`.
+  if (!lastStep(seconds, arm_radio_line, &r)) {
     // It did not sleep after all, so the word above is taken back: the bound is what will end
     // this wake, and the boot after it should read where it got to.
     progress_.sleepRefused();

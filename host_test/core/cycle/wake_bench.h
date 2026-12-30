@@ -604,7 +604,9 @@ struct WakeWalter {
     duty->begin();
     interfaces::Backend* backend = &w.backend;
 #if WALTER_AGENT
-    if (w.agent) {
+    // **Not in the boot that only puts the modem down** (task p25-03): main/ runs that boot
+    // before the agent is built, so nothing of the agent's state is read or restored in it.
+    if (w.agent && !duty->putDownBoot()) {
       AgentHalfParts parts;
       parts.link = &link;
       parts.settings = &settings;
@@ -748,9 +750,54 @@ struct WakeBench {
     walter = std::make_unique<WakeWalter>(world);
   }
 
+  // **The boot that only puts the modem down** (task p25-03, core/cycle/modem_put_down.h): the
+  // life a wake's restart leaves where a modem call of that wake was not answered - a software
+  // reset, not a wake from deep sleep - and what main/ does in it: `putDown()` and nothing else.
+  // The fake sleeper returns, so the world's clock is then at the wake that follows.
+  //
+  // A test that is about that boot calls this and reads the life it leaves (`v()`). Every other
+  // test gets it **by itself**: `boot()` runs it first wherever the life before ended in that
+  // restart, because that is what a board does next, and a bench that went straight on to a wake
+  // from a sleep nobody slept would be walking a unit that does not exist.
+  cyc::SleepResult last_put_down{};
+  int put_down_boots = 0;
+  cyc::SleepResult putDownBoot() {
+    world.woke = interfaces::WokeBy::kNotFromSleep;
+    world.reset = core::health::ResetReason::kSoftware;
+    walter.reset();
+    walter = std::make_unique<WakeWalter>(world);
+    REQUIRE(walter->duty->putDownBoot());
+    ++put_down_boots;
+    last_put_down = walter->duty->putDown();
+    return last_put_down;
+  }
+  // The same boot, ended by a restart before its sleep (a take-down that never returns and the
+  // second task's ceiling, say): true when one ended it. The boot after is `bootAfterRestart()`.
+  bool putDownBootEndedByARestart() {
+    world.woke = interfaces::WokeBy::kNotFromSleep;
+    world.reset = core::health::ResetReason::kSoftware;
+    walter.reset();
+    walter = std::make_unique<WakeWalter>(world);
+    REQUIRE(walter->duty->putDownBoot());
+    ++put_down_boots;
+    walter->restart.does_not_return = true;
+    bool ended = false;
+    try {
+      last_put_down = walter->duty->putDown();
+    } catch (const fakes::FakeRestart::Restarted&) {
+      ended = true;
+    }
+    walter->restart.does_not_return = false;
+    return ended;
+  }
+  bool putDownOwed() const {
+    return walter && walter->duty->reason().putDown() == cyc::PutDown::kOwed;
+  }
+
   void boot(interfaces::WokeBy woke = interfaces::WokeBy::kTimer,
             core::health::ResetReason reset = core::health::ResetReason::kDeepSleepWake,
             core::health::Restart requested = core::health::Restart::kNotRequested) {
+    if (putDownOwed()) (void)putDownBoot();
     if (walter && requested != core::health::Restart::kNotRequested) {
       walter->health.noteRestart(requested);
     }
@@ -774,6 +821,7 @@ struct WakeBench {
   // The first wake of a unit that has just been powered up, which is a different thing: the
   // radio was reset by our own power-up and the supervisor knows it (Silence::kWalterPoweredUp).
   const cyc::Pass& firstWake() {
+    if (putDownOwed()) (void)putDownBoot();
     world.woke = interfaces::WokeBy::kNotFromSleep;
     world.reset = core::health::ResetReason::kPowerOn;
     walter.reset();

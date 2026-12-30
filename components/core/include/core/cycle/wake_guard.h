@@ -240,6 +240,14 @@ class WakeGuard {
 
   const GuardStatus& status() const { return status_; }
 
+  // **The restart a wake ends in where its modem could not be asked** (task p25-03,
+  // core/cycle/modem_put_down.h): who asked is written down, and then the restart. Here because
+  // this object is the one of the duty cycle that holds the way to restart the board; the sleep
+  // (core/cycle/sleep.cpp) is the one caller. **The bound and the chip's watchdog stay exactly
+  // as they are**: a restart that does not restart is one of the things they are there for. On a
+  // board this does not return.
+  void restartToPutDown();
+
   // **What decides the bound, told to the second task that asks it** (task p24-02,
   // core/cycle/wake_watch.h): when the wake was armed, its bound as it is now, `stay` and since
   // when, and whether this object has ended the wake itself. Told at once and then whenever one

@@ -59,7 +59,7 @@ std::vector<core::cycle::UnansweredPayload> unansweredEntries(WakeBench& bench) 
 
 }  // namespace
 
-TEST_CASE("a call of the uplink step is not answered: nothing more is asked, the line is pulsed once, and the wake sleeps") {
+TEST_CASE("a call of the uplink step is not answered: nothing more is asked, the line is pulsed once, and the wake ends in the restart that puts the modem down") {
   WakeBench bench;
   bench.modemWorks();
   sim::ModemLibrary& library = bench.world.modem.library;
@@ -78,10 +78,14 @@ TEST_CASE("a call of the uplink step is not answered: nothing more is asked, the
   CHECK(bench.world.modem.last_way_down == WayDown::kLineAlready);
   CHECK(bench.world.modem.take_downs == 0);  // not by asking: nothing was asked
 
-  // The wake went on to its sleep.
+  // The wake went on to its end, which since task p25-03 is a restart and not the sleep: a modem
+  // reset by its line draws 25 mA until it is asked, and a boot that may ask it is one restart
+  // away (core/cycle/modem_put_down.h, and test_modem_put_down.cpp for that boot).
   CHECK(pass.outcomeOf(Step::kUplink) == Outcome::kFailed);
-  CHECK(pass.ending == Ending::kSlept);
-  CHECK(bench.v().sleeper.sleeps == 1);
+  CHECK(pass.ending == Ending::kPutDown);
+  CHECK(bench.v().sleeper.sleeps == 0);
+  CHECK(bench.v().restart.asked == 1);
+  CHECK(bench.v().health.thisBoot().requested == core::health::Restart::kNotRequested);
   // Inside its budget: one time-out is what the budget's arithmetic allows a call.
   CHECK(pass.spent_ms - pass.outside_ms <= core::cycle::kWakeBudgetMs);
 
@@ -125,11 +129,14 @@ TEST_CASE("a call of the uplink step is not answered: nothing more is asked, the
   CHECK(next.outcomeOf(Step::kUplink) == Outcome::kDone);
   CHECK(next.ending == Ending::kSlept);
   CHECK(bench.world.modem_line.pulses == 1);
-  CHECK(bench.world.modem.take_downs == 1);  // by its answer this time
+  // By its answer this time - and once before it, in the boot between the two, which is what
+  // that boot is for.
+  CHECK(bench.put_down_boots == 1);
+  CHECK(bench.world.modem.take_downs == 2);
   CHECK(unansweredEntries(bench).size() == 1);
 }
 
-TEST_CASE("the take-down itself is not answered: the line is pulsed and the wake still sleeps") {
+TEST_CASE("the take-down itself is not answered: the line is pulsed, and the sleep follows the one boot more") {
   WakeBench bench;
   bench.modemWorks();
   sim::ModemLibrary& library = bench.world.modem.library;
@@ -145,17 +152,24 @@ TEST_CASE("the take-down itself is not answered: the line is pulsed and the wake
   CHECK(bench.world.modem_line.pulses == 1);
   CHECK(bench.world.modem.line_resets == 1);
   CHECK_FALSE(bench.world.modem.radioOn());
-  // And the unit is asleep - which on 27 December it never was.
-  CHECK(pass.ending == Ending::kSlept);
+  CHECK(pass.ending == Ending::kPutDown);
+  {
+    const std::vector<core::cycle::UnansweredPayload> entries = unansweredEntries(bench);
+    REQUIRE(entries.size() == 1);
+    CHECK(std::string(entries[0].call) == "setOpState");
+    CHECK(entries[0].line_pulsed);
+  }
+  // And the unit is asleep one boot later - which on 27 December it never was. The modem that
+  // would not answer the take-down does not answer it in that boot either: the line once more,
+  // no second restart, and the sleep.
+  const core::cycle::SleepResult slept = bench.putDownBoot();
+  CHECK(slept.slept());
   CHECK(bench.v().sleeper.sleeps == 1);
-
-  const std::vector<core::cycle::UnansweredPayload> entries = unansweredEntries(bench);
-  REQUIRE(entries.size() == 1);
-  CHECK(std::string(entries[0].call) == "setOpState");
-  CHECK(entries[0].line_pulsed);
+  CHECK(bench.v().restart.asked == 0);
+  CHECK(bench.world.modem_line.pulses == 2);
 }
 
-TEST_CASE("a boot that is not a wake from deep sleep and never ran the uplink step pulses the line before it sleeps; a wake from deep sleep does not") {
+TEST_CASE("a boot that is not a wake from deep sleep and never ran the uplink step starts the library and asks before it sleeps; a wake from deep sleep does not") {
   // `critical`: the band does not allow the modem, so step 6 is skipped and the library is never
   // started. After a reset the modem is in whatever state the life before left it in - a crash
   // in the middle of a wake leaves it registered and drawing - and nobody is going to ask it.
@@ -165,9 +179,12 @@ TEST_CASE("a boot that is not a wake from deep sleep and never ran the uplink st
     bench.world.rak.battery_mv = 3300;
     const Pass& pass = bench.firstWake();
     CHECK(pass.outcomeOf(Step::kUplink) == Outcome::kSkipped);
-    CHECK(bench.world.modem.library.reached.empty());
-    CHECK(bench.world.modem_line.pulses == 1);
-    CHECK(bench.world.modem.last_way_down == WayDown::kByLine);
+    // Since task p25-03 it is asked and not reset: a reset by the line leaves the modem awake
+    // and drawing 25 mA, and this boot has made no call that was not answered, so it may ask.
+    const std::vector<std::string> both = {"begin", "setOpState"};
+    CHECK(bench.world.modem.library.reached == both);
+    CHECK(bench.world.modem_line.pulses == 0);
+    CHECK(bench.world.modem.last_way_down == WayDown::kStartAndAsk);
     CHECK(pass.ending == Ending::kSlept);
     // Not a call that went unanswered: nothing is written about one.
     CHECK(unansweredEntries(bench).empty());
@@ -187,8 +204,9 @@ TEST_CASE("a boot that is not a wake from deep sleep and never ran the uplink st
     bench.v().begin();
     const Pass& pass = bench.v().run();
     CHECK(pass.outcomeOf(Step::kUplink) == Outcome::kSkipped);
-    CHECK(bench.world.modem_line.pulses == 1);
-    CHECK_FALSE(bench.world.modem.radioOn());  // the line did what no call was there to do
+    CHECK(bench.world.modem_line.pulses == 0);
+    CHECK(bench.world.modem.last_way_down == WayDown::kStartAndAsk);
+    CHECK_FALSE(bench.world.modem.radioOn());  // asked, by a library started for nothing else
     CHECK(pass.ending == Ending::kSlept);
   }
   SUBCASE("a wake from deep sleep in the same case: nothing") {
@@ -227,14 +245,14 @@ TEST_CASE("a call answered with an error is not a time-out: the next call is mad
   CHECK_FALSE(has(lte, "did not answer"));
 }
 
-TEST_CASE("a line that will not take the pulse: said as it is, and the wake still sleeps") {
+TEST_CASE("a line that will not take the pulse: said as it is, and the wake still ends") {
   WakeBench bench;
   bench.modemWorks();
   bench.world.modem_line.refuse = true;
   bench.world.modem.library.unanswered = "checkComm";
   const Pass& pass = bench.oneWake();
   CHECK(bench.world.modem.library.reached_after_unanswered == 0);
-  CHECK(pass.ending == Ending::kSlept);
+  CHECK(pass.ending == Ending::kPutDown);
   const std::vector<core::cycle::UnansweredPayload> entries = unansweredEntries(bench);
   REQUIRE(entries.size() == 1);
   CHECK_FALSE(entries[0].line_pulsed);
@@ -242,7 +260,7 @@ TEST_CASE("a line that will not take the pulse: said as it is, and the wake stil
   CHECK(has(journal, "its reset line would not take the pulse"));
 }
 
-TEST_CASE("every call of the uplink step, left unanswered in turn: the wake sleeps every time and nothing follows the call") {
+TEST_CASE("every call of the uplink step, left unanswered in turn: the wake ends every time, nothing follows the call, and the boot after sleeps") {
   const char* calls[] = {"begin",      "checkComm",        "getSIMState", "getRAT",
                          "setOpState", "definePDPContext", "getClock"};
   for (const char* name : calls) {
@@ -254,10 +272,15 @@ TEST_CASE("every call of the uplink step, left unanswered in turn: the wake slee
     CHECK(bench.world.modem.library.left_unanswered == 1);
     CHECK(bench.world.modem.library.reached_after_unanswered == 0);
     CHECK(bench.world.modem_line.pulses == 1);
-    CHECK(pass.ending == Ending::kSlept);
-    CHECK(bench.v().sleeper.sleeps == 1);
+    CHECK(pass.ending == Ending::kPutDown);
+    CHECK(bench.v().sleeper.sleeps == 0);
     const std::vector<core::cycle::UnansweredPayload> entries = unansweredEntries(bench);
     REQUIRE(entries.size() == 1);
     CHECK(std::string(entries[0].call) == name);
+    // The boot after is the one that sleeps, whatever the call was - `begin` and `setOpState`
+    // among them, which are the two it makes itself and which this modem still does not answer.
+    CHECK(bench.putDownBoot().slept());
+    CHECK(bench.v().sleeper.sleeps == 1);
+    CHECK(bench.v().restart.asked == 0);
   }
 }
