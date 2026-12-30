@@ -1,0 +1,1 @@
+The post of what the radio heard no longer ends in a read the modem never answers: the unit now asks the modem only for the bytes it has announced, and not before it has announced any. A wake should run to its end again, and the modem sleep after it. Tested on the host against a modelled modem; not yet on a board - the unit in service is the first.

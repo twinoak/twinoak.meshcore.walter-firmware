@@ -1208,6 +1208,40 @@ was taught to read for this (it is reported and acted on by nothing: one request
 here either way). Those four are outside the record's stored bytes, so a record read back out of
 the store - every one written by an earlier firmware among them - says what it always said.
 
+**A read asks for what the modem announced, and for nothing before it announced anything** (task
+p25-01). Until v0.1.18 the socket asked `AT+SQNSRECV=<id>,1500` whatever the modem held and asked
+every 50 ms before a byte had arrived, and the lost answer above has one shape in every record
+there is: 815 bytes and 5 more reaching the modem some 20 ms apart, one read for 1500 out in that
+window, and nothing for thirty seconds. The reading (30 December 2026, from the library's parser;
+not reproduced): the library takes the count out of the modem's `+SQNSRECV: <id>,<n>` line and
+then takes exactly `n` bytes as payload before it looks for the `OK`, so a count that moves while
+the answer is made loses the `OK` and the command is never finished. Whether or not that is the
+whole of it, sizing a read by what the modem has said it holds is right, and the rule is
+`core/net/announced_reads.h`, with no modem in it:
+
+- a read asks for **the bytes announced and not yet read** - the sum of this connection's rings
+  (`+SQNSRING: <id>,<n>`) less what was read, kept per socket id beside the close accounting in
+  `core/net/socket_rotation.h`, one atomic word moved up by the library's event task and down by
+  the task making the request - capped at the caller's room and at 1500;
+- **no read is asked before a ring**;
+- with nothing announced two asks remain, both for a ring the library dropped (its event queue is
+  sent to without waiting): **at once after the other end's close**, repeated until the modem says
+  it holds nothing - nothing can arrive under such a read - and **once a second** on a connection
+  that has announced nothing and not closed (`kUnannouncedAskMs`; the figure is argued where it is
+  defined);
+- a read that returns other than what was asked moves the count by what came, never below nothing.
+
+`components/modem/walter_tls.cpp` keeps the one thing that needs the library - one `socketReceive`
+through the door, and the mapping of its answer - and the host tests' socket runs the same loop
+over a modelled modem (`host_test/sim/fake_tls_socket.h`, `modem_reads`): pieces arriving at their
+own times, a ring handed over a moment after each, the close behind them, and v0.1.18's rule kept
+beside the new one so that the fault can still be shown. A receive that fails all the same now
+writes one more moment into its record: **how many bytes it asked for, how many were announced and
+unread at that moment, and what the library's response held when it gave up** - its type, and the
+count of a `+SQNSRECV` it had parsed - which is what says, at the next failure, whether the reading
+held. A download reads through the same loop; what it costs there is the ring's own way to this
+firmware, once a range (`tasks/phase-25/reports/01.md` has the figures).
+
 **The chain is verified, and nothing in this firmware can ask otherwise.** The roots
 (`keys/tls/*.pem`, ISRG Root X1 and USERTrust ECC; each with its subject, fingerprint, expiry,
 source and the chains observed, held to the certificate at build time) are written into the modem's

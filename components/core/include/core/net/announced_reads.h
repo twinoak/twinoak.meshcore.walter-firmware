@@ -84,7 +84,8 @@ constexpr std::size_t kReadAtMost = 1500;
 // a download can do and an answer of two pieces cannot; it then costs the wait once, and a second
 // is small against the fifteen a piece is given (`core/net/http_over_tls.h`, kDefaultPieceMs) and
 // the two minutes a range is (`core/net/download.h`). A shorter figure buys back part of a second
-// in a case nobody has seen and pays for it in the one everybody has.
+// in a case nobody has seen and pays for it in the one everybody has. TO BE SET ON THE BENCH
+// (docs/bench.md §13): the time of the first ring in the records of a unit's calls is the figure.
 constexpr std::uint32_t kUnannouncedAskMs = 1000;
 
 // The step of the wait for a ring or the close. The events come from another task, so every step

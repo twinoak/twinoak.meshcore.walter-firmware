@@ -122,8 +122,9 @@ void CallRecord::gotData(std::uint64_t now_ms, std::size_t bytes, std::uint32_t 
 
 void CallRecord::notYet() {
   if (!recording()) return;
-  // Counted and not listed: a stalled call asks hundreds of times (every kReceivePollMs of
-  // components/modem/walter_tls.h) and each ask says the same thing.
+  // Counted and not listed: until task p25-01 a stalled call asked hundreds of times (every
+  // 50 ms) and each ask said the same thing. Since then it is one a second on a silent
+  // connection and one after the close (core/net/announced_reads.h), and still a count.
   std::uint16_t seen = not_yet_.load(std::memory_order_acquire);
   while (seen < kCallNotYetAtMost &&
          !not_yet_.compare_exchange_weak(seen, static_cast<std::uint16_t>(seen + 1),

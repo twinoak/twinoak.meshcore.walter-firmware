@@ -1741,6 +1741,58 @@ the firmware's own HTTP, and the one thing a session cannot script is the modem'
   is in that one command and nowhere else, and the trace build's item 1 is the only thing left to
   read. Note that the good block is gone at the next sleep: it is RAM and nothing else, so it is
   read in the same report as the failed one or not at all.
+- [ ] ★ **A read asks for what the modem announced** (task p25-01). **What changed.** Until
+  v0.1.18 this firmware asked the modem `AT+SQNSRECV=<id>,1500` whatever it held, and asked every
+  50 ms from the moment a request was out. Every record of the lost `observations` answer has one
+  shape - 815 bytes and 5 more reaching the modem some 20 ms apart, one read for 1500 out in that
+  window, nothing for thirty seconds - and since v0.1.18 that read ends the wake's asking. Now a
+  read asks for **the bytes the modem's rings have announced and nobody has read**, never more,
+  and **no read is sent before a ring**; with nothing announced the modem is asked at once after
+  the other end's close, and once a second on a connection that stays silent
+  (`core/net/announced_reads.h`). It rests on a reading of the library's parser and not on a
+  measurement (`tasks/phase-25/README.md`), so **this item is the measurement**, and none of it
+  could be run in a session: the host tests run the board's own loop, over a modem that is
+  modelled.
+
+  **The unit in service, one wake after the update.** No cable: *Fetch now* on meshmaster.dk's
+  Diagnostics tab, and the report's `calls` section. Expected, for the `observations` post:
+  - **it is not in the list of failed calls**, and the wake's line no longer says *the modem did
+    not answer socketReceive ... the modem was reset by its line*;
+  - when the block *what the modem said in the latest call that was answered* is that post's (it
+    is the call a report sees last only if the report is claimed after it; a claim's block reads
+    the same way): **`0 receives answered "nothing buffered yet"`**, where every call collected
+    four or more, and **each `a receive returned N bytes` is a ring's own length** - `815` after
+    the ring for 815, `5` after the ring for 5 - **asked at or after the moment of its ring** and
+    never before it. **Write the block down**: the rings' lengths and times, each read's size and
+    its *asked at*. A read asked before its ring, or for more than the rings before it add up to,
+    is a finding against this task.
+  - **If it failed again**, the failed block has a line no record had before, under the failed
+    receive: `it asked for N bytes, with M announced and not yet read; the library's response held
+    ...`. **Write that line down first; it says which way the reading went.** `N` no more than `M`
+    and the receive still unanswered: the reading was wrong - a read sized by the rings is lost
+    too, and the cure is not in the size of a read (`tasks/phase-25/FOLLOWUPS.md`, *No
+    `Connection: close`*). `N` 1500 with `M` 0, asked a whole second or more after the request: it
+    is the one blind read this task left, a second into a silent connection, and it met an answer
+    that took over a second - `kUnannouncedAskMs` is then the figure to move. *held a receive's
+    answer counting K bytes* with K more than the rings announced is the count that moved, in
+    numbers; *held nothing* says the library never got as far as a `+SQNSRECV` line at all.
+  - **the rings against the answer's length**, in any block with an answer longer than one ring:
+    the task takes the lengths of a connection's rings to **add up to what arrived** (815 and 5
+    for an answer of 820). If the reads' sizes add up to less than `the answer: ... N bytes of
+    body read` plus its head, some bytes were read without a ring - look for a read made a second
+    after the one before it, which is this firmware asking blind for what no ring announced.
+
+  **A download, on a unit at the desk before any on a mast.** `fetch` of a release (the item
+  above, *`fetch` of the repeater's dry-run release*), and **write down the bytes and the seconds
+  beside November's**. A range's reads now wait for their rings, so the question the host cannot
+  answer is whether the modem rings for **every** piece of a long answer while earlier pieces are
+  being read. If it does, the time is what it was to within a few tens of milliseconds a range. If
+  a 64 KB range takes about a second for every 1500 bytes - some 45 seconds where it took two or
+  three - the modem does not ring for what a read left behind, the firmware is finding those
+  bytes by its ask a second apart, and that is a finding to stop a rollout on: nothing breaks
+  (the download resumes over wakes, `kRangeTotalMs` is two minutes), but an update would take
+  several wakes. `agent calls` after it shows which: reads a second apart, each with nothing
+  announced before it.
 - [ ] **A dial refused on an id the modem may still hold** (task p9-02, the third shape of
   7 November: a result's `POST` refused at the dial after 12 532 ms, on the third connection of the
   wake, with the next connection going through in 3.7 s). Watch for
@@ -1753,9 +1805,10 @@ the firmware's own HTTP, and the one thing a session cannot script is the modem'
   `kRetryPauseMs`, `kDefaultBudgetBytes`, `kDefaultBudgetS` (`core/net/download.h`),
   `kManifestRequestMs` (`core/update/fetch.h`), `kTrustWriteDeadlineMs` (`core/net/trust.h`),
   `kOwedCloseWaitMs` (`core/net/socket_rotation.h`),
-  `kHandshakeDeadlineMs` (`core/update/tls_check.h`), and the socket's `kSocketConnectTimeoutS`
-  and `kReceivePollMs` (`components/modem/walter_tls.h`). Each is a constant with a sentence;
-  change the number and the sentence together.
+  `kHandshakeDeadlineMs` (`core/update/tls_check.h`), the socket's `kSocketConnectTimeoutS`
+  (`components/modem/walter_tls.h`) and `kUnannouncedAskMs` (`core/net/announced_reads.h`, which
+  since task p25-01 is what is left of the 50 ms `kReceivePollMs`). Each is a constant with a
+  sentence; change the number and the sentence together.
 
 ## 14. Provisioning and the console
 
@@ -3617,6 +3670,14 @@ searching.
 | `kModemCallCeilingMs` | `30000` | |
 | `kPsmTauSeconds` | `3600` | |
 | `kPsmActiveSeconds` | `60` | |
+
+**`net/announced_reads.h`** (1) - **§13** measures how long an answer takes to begin arriving
+(the time of the first ring in a call's record) and whether a ring is ever missing, which is what
+a silent connection is asked blind for and how often (task p25-01).
+
+| Constant | Now | Measured |
+|---|---:|---|
+| `kUnannouncedAskMs` | `1000` | |
 
 **`net/download.h`** (9) - **§13** measures the bytes and the seconds of a real release fetched
 over LTE-M.
