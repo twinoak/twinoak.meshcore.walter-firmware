@@ -3668,8 +3668,8 @@ the section named in brackets.
       no line beginning `owed`. If the server answers the second heartbeat of that wake with
       anything but a 2xx, `agent calls` has it: bring it back.
 
-- [ ] **A rollback says so as fast** (p25-02). §18's bad candidate, for the Walter's own image. In
-      the first wake of the old image: `job N, the Walter's own update, ended: rolledBack; <version>
+- [ ] **A rollback says so as fast** (p25-02). A Walter image that fails its trial (§10), applied by
+      a job. In the first wake of the old image: `job N, the Walter's own update, ended: rolledBack; <version>
       runs after it` in `journal`, `N s of a wait was laid aside: a result is owed` in `agent
       state` [`agent`] where a wait was owed, and *rolled back* on the job's page.
 
