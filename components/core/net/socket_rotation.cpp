@@ -50,6 +50,7 @@ void SocketRotation::useIds(int first, int second) {
   for (int i = 0; i < kRotationIds; ++i) {
     state_[i].store(CloseState::kClear, std::memory_order_release);
     ring_[i].store(false, std::memory_order_relaxed);
+    announced_[i].store(0, std::memory_order_release);
   }
 }
 
@@ -121,6 +122,9 @@ int SocketRotation::begin(int id, std::uint64_t deadline_ms) {
   if (apply(slot, CloseStep::kBegin) == CloseState::kOwed) ++owed_timeouts_;
 
   ring_[slot].store(false, std::memory_order_relaxed);
+  // A connection begins with nothing announced: what the last one on this id left unread went
+  // with its socket.
+  announced_[slot].store(0, std::memory_order_release);
   recent_[connections_ % kRecentConnections] = static_cast<std::uint8_t>(id);
   slot_ = static_cast<std::int8_t>(slot);
   live_ = true;
@@ -144,13 +148,29 @@ void SocketRotation::cancel() {
   apply(slot_, CloseStep::kCancel);
 }
 
-void SocketRotation::onRing(int id) {
+void SocketRotation::onRing(int id, std::uint32_t announced) {
   const int slot = slotOf(id);
   if (slot < 0) {
     other_id_events_.fetch_add(1, std::memory_order_relaxed);
     return;
   }
+  // The count first and the cue after it: whoever the cue wakes finds the bytes already counted.
+  announced_[slot].fetch_add(announced, std::memory_order_acq_rel);
   ring_[slot].store(true, std::memory_order_relaxed);
+}
+
+std::uint32_t SocketRotation::announced() const {
+  return slot_ < 0 ? 0 : announced_[slot_].load(std::memory_order_acquire);
+}
+
+void SocketRotation::wasRead(std::uint32_t bytes) {
+  if (slot_ < 0) return;
+  std::uint32_t was = announced_[slot_].load(std::memory_order_acquire);
+  while (!announced_[slot_].compare_exchange_weak(was, was > bytes ? was - bytes : 0,
+                                                  std::memory_order_acq_rel,
+                                                  std::memory_order_acquire)) {
+    // `was` now holds what a ring made of it in the same moment: taken again from there.
+  }
 }
 
 void SocketRotation::onClose(int id) {
