@@ -178,6 +178,11 @@ TEST_CASE("a trial boot whose observations receive is not answered posts its app
   CHECK(owed < placeOf(calls, kObservations));
   // Nothing of this firmware's own after the call that failed: `observations` is the last.
   CHECK(calls.back() == kObservations);
+  // The claim still names the job, as it did when the result went after it: a server that held
+  // the lease without a result would otherwise hand the apply straight back.
+  REQUIRE_FALSE(bench.server().claim_bodies.empty());
+  CHECK(bench.server().claim_bodies.back().find("\"holding\":[22]") != std::string::npos);
+  CHECK(bench.server().claims_handed_back == 0);
   // What it cost: one heartbeat more than a wake that owes nothing.
   CHECK(countOf(calls, kHeartbeat) == 2);
   CHECK(countOf(calls, kResultOf22) == 1);

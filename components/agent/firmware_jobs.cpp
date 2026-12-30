@@ -1498,9 +1498,25 @@ bool FirmwareJobs::lastEnded(JobEntry* out, std::uint8_t product) const {
   return false;
 }
 
+// **The job stays named in this wake's claims once its entry is settled** (task p25-02). The
+// post used to come after the wake's last claim, so every claim of that wake found the entry owed
+// and named the job (`holdsOutsideTheBuffer`). It comes before the first claim now, and a claim
+// that did not name the job would be handed it straight back by a server that still holds its
+// lease without a result - which is exactly what it holds when the door has just turned the body
+// away with a 400 (task p18-06): the apply would be run a second time, or a second session begun
+// on a radio that has just been put back. meshmaster.dk hands back nothing it has a result for
+// (`Transport/HandedBack.cs`, *an attempt that reported is an attempt that happened*), so naming a
+// job whose result it took costs nothing. `beginWake()` forgets it, as it forgets a job left to
+// its lease; an entry that is still owed is named by the journal, as before.
 bool FirmwareJobs::postOwedResult() {
   JobEntry owed;
   if (!resultOwed(&owed) || parts_.journal == nullptr) return false;
+  const bool posted = postWhatIsOwed(owed);
+  if (!resultOwed() && owed.job_id != 0) left_leased_ = owed.job_id;
+  return posted;
+}
+
+bool FirmwareJobs::postWhatIsOwed(const JobEntry& owed) {
   // A session this board restarted in the middle of (task p16-04): another journal, another
   // shape, the same rule - the result is owed and the next answered heartbeat carries it.
   if (owed.product == kProductForSession) return postOwedSessionResult(owed);
