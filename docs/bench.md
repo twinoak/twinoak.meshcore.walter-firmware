@@ -2933,9 +2933,21 @@ list, which is S-6 doing its job.
 
 - [ ] **The owed result after a rollback.** From the same walk: the old image's **first** wake
       after the rollback posts the result (`agent state`: `N s of a wait was laid aside: a
-      rollback's result is owed`, on a line of its own since task p14-06), not the timer wake
+      result is owed`, on a line of its own since task p14-06; the words were `a rollback's
+      result is owed` until task p25-02), not the timer wake
       after it. Read the result's timestamp on meshmaster.dk against
       the unit's `journal`.
+
+- [ ] **An apply's result goes straight after the heartbeat** (task p25-02). The unit in service
+      first: the apply that puts this image on it reads *succeeded* on meshmaster.dk **within
+      minutes of the switch**, whatever its `observations` post then does. On the unit:
+      `agent jobs` has no line beginning `owed` for the Walter's own apply, and the trial
+      boot's log has `wake: a result is owed, so a first heartbeat goes alone and the result
+      straight after it` followed by `jobs: the Walter's own apply N: committed, posted after the
+      restart` **before** the line of the claim. At the desk, with a server log to read: the
+      trial wake's calls are `config`, `heartbeat`, `jobs/N/result`, `heartbeat`, and then the
+      rest ([`cycle.md`](cycle.md), *The order of a wake's calls*) - two heartbeats in that wake
+      and one in the wake after it.
 
 - [ ] **The heap, on the board.** `heap` at the console on the first boot of this release,
       against `tools/heap_at_start.py`: the model says the main task is created with 11 512 bytes
