@@ -566,3 +566,25 @@ TEST_CASE("the chip's watchdog has a journal entry of its own, which reads back 
   CHECK_FALSE(core::cycle::decodeChipWatchdog(e, &p));
   CHECK_FALSE(core::cycle::decodeChipWatchdog(e, nullptr));
 }
+
+TEST_CASE("what the boot found of the chip's watchdog is one line in each of its four cases, inside its buffer") {
+  interfaces::ChipWatchdogFound found;
+  char line[core::cycle::kChipFoundLineMax];
+  const auto said = [&] {
+    core::cycle::describeChipFound(found, line, sizeof line);
+    CHECK(std::string(line).size() + 1 < sizeof line);
+    return std::string(line);
+  };
+  CHECK(said() == "the chip's watchdog: not tried in this boot");
+  found.tried = true;
+  CHECK(said() == "the chip's watchdog: not there (armed, it did not read back as armed): an emulator. "
+                  "Only this firmware's own two askers end a wake here");
+  // The widest figures there are.
+  found.there = true;
+  found.longest_s = found.nominal_hz = found.measured_hz = found.used_hz = 4294967295u;
+  CHECK(said() == "WARNING: the chip's watchdog cannot count 4294967295 s at 4294967295 Hz: it is armed "
+                  "for the longest it can and speaks early in a wake raised that far");
+  found.fits = true;
+  CHECK(said() == "the chip's watchdog: there; 4294967295 s (the longest bound and a minute) fits it at "
+                  "4294967295 Hz (slow clock measured 4294967295 Hz, nominal 4294967295)");
+}

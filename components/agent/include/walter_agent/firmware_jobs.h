@@ -550,6 +550,12 @@ static_assert(kJobEntryBytes <= core::update::kPayloadMax, "the entry has to fit
 void encode(const JobEntry& entry, std::uint8_t out[kJobEntryBytes]);
 bool decode(const core::update::Entry& entry, JobEntry* out);  // false unless it is an agent job entry
 
+// The entry in words, for the console's `journal` (task p25-04): which job, of which product, in
+// what state and for which version; and under it the slot, the image and when. The `outcome` byte
+// is read as the product's own (a session's three words, the base's five).
+void describe(const JobEntry& entry, char* first, std::size_t first_cap, char* second,
+              std::size_t second_cap);
+
 // -- what one wake tells the jobs ----------------------------------------------------------------
 
 struct WakeContext {

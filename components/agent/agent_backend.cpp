@@ -965,6 +965,15 @@ bool AgentBackend::wake(interfaces::TextOut& out) {
   return report_.why[0] == 0;
 }
 
+bool AgentBackend::describeJobEntry(const core::update::Entry& entry, char* first,
+                                    std::size_t first_cap, char* second,
+                                    std::size_t second_cap) const {
+  JobEntry job;
+  if (!decode(entry, &job)) return false;
+  describe(job, first, first_cap, second, second_cap);
+  return true;
+}
+
 void AgentBackend::jobs(interfaces::TextOut& out) {
   if (!begun_ || p_.jobs == nullptr) {
     say(&out, "error: agent jobs: the loop has not begun\n");

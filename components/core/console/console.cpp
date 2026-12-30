@@ -942,6 +942,14 @@ void Console::reboots() {
     }
     print("\n");
   }
+  // What the chip's own watchdog was armed with when this boot tried it (task p25-04): the boot's
+  // own line again, because the boot's is at the port alone and a report is not.
+  const interfaces::ChipWatchdog* chip = duty_ != nullptr ? duty_->guard().chip() : nullptr;
+  if (chip != nullptr && chip->found().tried) {
+    char line[cycle::kChipFoundLineMax];
+    cycle::describeChipFound(chip->found(), line, sizeof line);
+    printf("%s\n", line);
+  }
 }
 
 // The heap as the chip keeps it (task p11-02; docs/ARCHITECTURE.md §14). Four figures and a
@@ -5150,6 +5158,19 @@ void Console::printJournalEntry(std::size_t number, const update::Entry& entry) 
       if (p.count != 0) printf(" (%u since the record began)", static_cast<unsigned>(p.count));
       if (p.why[0] != 0) printf(": %s", p.why);
       print("\n");
+      return;
+    }
+    case update::kind::kAgentJob: {
+      // The agent's own layout, read by the agent (task p25-04): core/ cannot name it.
+      char first[160];
+      char second[100];
+      if (loop_ == nullptr ||
+          !loop_->describeJobEntry(entry, first, sizeof first, second, sizeof second)) {
+        break;
+      }
+      printf("  %2lu. seq %lu: %s\n", static_cast<unsigned long>(number),
+             static_cast<unsigned long>(entry.seq), first);
+      printf("       %s\n", second);
       return;
     }
     default: break;

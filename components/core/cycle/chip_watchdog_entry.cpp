@@ -57,5 +57,30 @@ void describeChipWatchdog(const ChipWatchdogPayload& p, char* first, std::size_t
   }
 }
 
+void describeChipFound(const interfaces::ChipWatchdogFound& found, char* out, std::size_t cap) {
+  if (out == nullptr || cap == 0) return;
+  if (!found.tried) {
+    std::snprintf(out, cap, "the chip's watchdog: not tried in this boot");
+  } else if (found.there && found.fits) {
+    std::snprintf(out, cap,
+                  "the chip's watchdog: there; %lu s (the longest bound and a minute) fits it at "
+                  "%lu Hz (slow clock measured %lu Hz, nominal %lu)",
+                  static_cast<unsigned long>(found.longest_s),
+                  static_cast<unsigned long>(found.used_hz),
+                  static_cast<unsigned long>(found.measured_hz),
+                  static_cast<unsigned long>(found.nominal_hz));
+  } else if (found.there) {
+    std::snprintf(out, cap,
+                  "WARNING: the chip's watchdog cannot count %lu s at %lu Hz: it is armed for the "
+                  "longest it can and speaks early in a wake raised that far",
+                  static_cast<unsigned long>(found.longest_s),
+                  static_cast<unsigned long>(found.used_hz));
+  } else {
+    std::snprintf(out, cap,
+                  "the chip's watchdog: not there (armed, it did not read back as armed): an "
+                  "emulator. Only this firmware's own two askers end a wake here");
+  }
+}
+
 }  // namespace cycle
 }  // namespace core

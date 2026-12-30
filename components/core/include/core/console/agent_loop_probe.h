@@ -13,6 +13,9 @@
 // else.
 #pragma once
 
+#include <cstddef>
+
+#include "core/update/journal.h"
 #include "interfaces/text_out.h"
 
 namespace core {
@@ -38,6 +41,13 @@ class AgentLoopProbe {
   // a body crosses here either - an entry is a kind, a number and two timestamps
   // (walter_agent/call_log.h).
   virtual void calls(interfaces::TextOut& out) = 0;
+
+  // **An agent's entry of the flash journal in words** (task p25-04): `kind::kAgentJob`, whose
+  // 48 bytes are the agent's own layout (walter_agent/firmware_jobs.h). Two lines, without the
+  // list's number and without a newline, as the entries beside it are described. False - and
+  // nothing written - for an entry that is not one, which the list then prints as unknown.
+  virtual bool describeJobEntry(const update::Entry& entry, char* first, std::size_t first_cap,
+                                char* second, std::size_t second_cap) const = 0;
 };
 
 }  // namespace console

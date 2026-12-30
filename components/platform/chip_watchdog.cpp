@@ -107,12 +107,13 @@ void EspChipWatchdog::off() {
   wdt_hal_write_protect_enable(&ctx);
 }
 
-ChipWatchdogProbe EspChipWatchdog::probe() {
-  ChipWatchdogProbe p{};
+void EspChipWatchdog::probe() {
+  interfaces::ChipWatchdogFound& p = found_;
+  p = interfaces::ChipWatchdogFound{};
+  p.tried = true;
   p.nominal_hz = nominalHz();
   p.measured_hz = measuredHz();
   p.used_hz = usedHz();
-  p.multiplier_fuse = efuse_ll_get_wdt_delay_sel();
   p.longest_s = core::cycle::kChipLongestMs / 1000u;
   p.fits = core::cycle::chipFits(core::cycle::kChipLongestMs, p.used_hz);
   const std::uint32_t handed = arm(core::cycle::kChipLongestMs);
@@ -121,7 +122,6 @@ ChipWatchdogProbe EspChipWatchdog::probe() {
   // (`rwdt_ll_config_stage`). An emulator that models neither answers zeros.
   p.there = wdt_hal_is_enabled(&ctx) && RTCCNTL.wdt_config1 == (handed >> 1);
   off();
-  return p;
 }
 
 }  // namespace platform

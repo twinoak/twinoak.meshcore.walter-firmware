@@ -361,6 +361,27 @@ TEST_CASE("a section's text is the console command's own lines, byte for byte") 
   }
 }
 
+TEST_CASE("the report's restarts section holds what the chip's watchdog was armed with at this boot") {
+  AgentBench bench(nullptr, false);
+  bench.modemWorks();
+  // What main/ has the platform find at every boot, before anything else is begun.
+  interfaces::ChipWatchdogFound& found = bench.world.chip_watchdog.boot_found;
+  CHECK_FALSE(has(viaSection(bench, "restarts"), "the longest bound and a minute"));  // not tried
+  found.tried = found.there = found.fits = true;
+  found.longest_s = 4260;
+  found.nominal_hz = 136000;
+  found.measured_hz = found.used_hz = 141312;
+  bench.server().queue(bench::ownJob(8, agent::kReportType, payloadFor({"restarts"})).json());
+  (void)bench.oneWake();
+  const std::vector<Section> sections = sectionsOf(bench.lastData(8));
+  REQUIRE(sections.size() == 1);
+  INFO(sections[0].text);
+  CHECK(has(sections[0].text,
+            "the chip's watchdog: there; 4260 s (the longest bound and a minute) fits it at "
+            "141312 Hz (slow clock measured 141312 Hz, nominal 136000)\n"));
+  CHECK_FALSE(sections[0].cut);
+}
+
 TEST_CASE("all twelve names are answered; a name nobody has is unknown") {
   AgentBench bench(nullptr, false);
   bench.modemWorks();

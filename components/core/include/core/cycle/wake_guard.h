@@ -280,6 +280,9 @@ class WakeGuard {
   void sleepRefused();
   // Whether the chip's watchdog is in force by this object's telling.
   bool chipInForce() const { return chip_on_; }
+  // The chip's watchdog itself, for what the boot found of it (task p25-04, `reboots`); nullptr
+  // where there is none.
+  const interfaces::ChipWatchdog* chip() const { return chip_; }
 
  private:
   void refresh();

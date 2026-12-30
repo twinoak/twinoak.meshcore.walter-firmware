@@ -289,6 +289,8 @@ class AgentBackend final : public interfaces::Backend, public core::console::Age
   void jobs(interfaces::TextOut& out) override;
   void state(interfaces::TextOut& out) override;
   void calls(interfaces::TextOut& out) override;
+  bool describeJobEntry(const core::update::Entry& entry, char* first, std::size_t first_cap,
+                        char* second, std::size_t second_cap) const override;
 
   // ------------------------------------------------------------------ what a test and the console read
   const mm::WakeReport& lastReport() const { return report_; }

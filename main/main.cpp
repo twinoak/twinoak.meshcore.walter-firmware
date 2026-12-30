@@ -12,6 +12,7 @@
 #include "core/board/radio_pins.h"
 #include "core/board/slot.h"
 #include "core/console/console.h"
+#include "core/cycle/chip_watchdog_entry.h"
 #include "core/cycle/duty_cycle.h"
 #include "core/cycle/network_clock.h"
 #include "core/cycle/null_backend.h"
@@ -111,9 +112,8 @@ platform::EspRestart g_restart;
 platform::EspRestartAtOnce g_restart_at_once;
 // The chip's own watchdog (task p24-04, core/cycle/chip_watchdog.h): the RTC watchdog, armed by
 // the guard with each wake's bound and a minute, for the day neither this task nor the second
-// one answers. It holds no state; what the boot found when it tried it is kept for a debugger.
+// one answers. What the boot found when it tried it is kept in it, for `reboots` and the report.
 platform::EspChipWatchdog g_chip_watchdog;
-platform::ChipWatchdogProbe g_chip_probe;
 platform::UsbConsole g_usb;
 // The modem library's own TX/RX trace, off until somebody types `trace modem on` (task p10-06).
 // It carries no state of its own - the hook esp_log_set_vprintf installs is the image's - and it
@@ -339,22 +339,12 @@ extern "C" void app_main() {
   // core/cycle/wake_guard.h holds that figure to the watchdog's range at four times the slow
   // clock's nominal frequency; this line says what this board's clock measured and that it fits
   // at that. An emulator has no such watchdog, says so here, and the boot goes on.
-  g_chip_probe = g_chip_watchdog.probe();
-  if (g_chip_probe.there && g_chip_probe.fits) {
-    std::printf("the chip's watchdog: there; %lu s (the longest bound and a minute) fits it at "
-                "%lu Hz (slow clock measured %lu Hz, nominal %lu)\n",
-                static_cast<unsigned long>(g_chip_probe.longest_s),
-                static_cast<unsigned long>(g_chip_probe.used_hz),
-                static_cast<unsigned long>(g_chip_probe.measured_hz),
-                static_cast<unsigned long>(g_chip_probe.nominal_hz));
-  } else if (g_chip_probe.there) {
-    std::printf("WARNING: the chip's watchdog cannot count %lu s at %lu Hz: it is armed for the "
-                "longest it can and speaks early in a wake raised that far\n",
-                static_cast<unsigned long>(g_chip_probe.longest_s),
-                static_cast<unsigned long>(g_chip_probe.used_hz));
-  } else {
-    std::printf("the chip's watchdog: not there (armed, it did not read back as armed): an "
-                "emulator. Only this firmware's own two askers end a wake here\n");
+  // `reboots` prints the same sentence, and so the report carries it (task p25-04).
+  g_chip_watchdog.probe();
+  {
+    char found[core::cycle::kChipFoundLineMax];
+    core::cycle::describeChipFound(g_chip_watchdog.found(), found, sizeof found);
+    std::printf("%s\n", found);
   }
 
   const esp_partition_t* running = esp_ota_get_running_partition();

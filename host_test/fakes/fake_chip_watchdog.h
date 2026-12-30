@@ -58,6 +58,10 @@ class FakeChipWatchdog final : public interfaces::ChipWatchdog {
     log.push_back(Told{clock_.nowMs(), false, 0});
   }
 
+  // What the boot found when it tried it: nothing until a test says so, as a bench has no probe.
+  interfaces::ChipWatchdogFound boot_found;
+  const interfaces::ChipWatchdogFound& found() const override { return boot_found; }
+
   // What a boot finds: off, whatever it was (the bootloader re-initialises it and start-up
   // switches it off before `app_main`, core/cycle/chip_watchdog.h).
   void booted() { on = false; }

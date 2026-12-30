@@ -161,12 +161,12 @@ TEST_CASE("modem calls: the journal's entry carries the call, the wake and the l
   core::update::Entry entry{};
   entry.kind = core::update::kind::kModemUnanswered;
   entry.size = core::cycle::kUnansweredPayloadBytes;
-  core::cycle::encodeUnanswered(calls.unanswered(), true, 2114, 1798400000u, entry.payload);
+  core::cycle::encodeUnanswered(calls.unanswered(), true, 722, 1798400000u, entry.payload);
 
   core::cycle::UnansweredPayload p;
   REQUIRE(core::cycle::decodeUnanswered(entry, &p));
   CHECK(std::string(p.call) == "socketDial");
-  CHECK(p.wakes == 2114);
+  CHECK(p.wakes == 722);
   CHECK(p.took_ms == 30000);
   CHECK(p.at_s == 45);
   CHECK(p.at_epoch == 1798400000u);
@@ -176,7 +176,7 @@ TEST_CASE("modem calls: the journal's entry carries the call, the wake and the l
   char first[96] = {};
   char second[128] = {};
   core::cycle::describeUnanswered(p, first, sizeof first, second, sizeof second);
-  CHECK(std::string(first) == "wake 2114: the modem did not answer `socketDial`");
+  CHECK(std::string(first) == "wake 722: the modem did not answer `socketDial`");
   CHECK(std::string(second) ==
         "out for 30000 ms, back 45 s into the boot; the modem was reset by its line; not asked "
         "again that boot");

@@ -942,7 +942,9 @@ the chip's watchdog: there; 4260 s (the longest bound and a minute) fits it at <
 The time-out is counted with the measured frequency where that is above nominal and with nominal
 otherwise — an oscillator that runs fast would otherwise speak early, and one that runs slow
 makes it late by as much, which costs a minute or two on a day nothing else worked. An emulator
-has no such watchdog; the line then reads *not there* and the boot goes on.
+has no such watchdog; the line then reads *not there* and the boot goes on. `reboots` prints the
+same sentence under its list of boots, and so does the report's `restarts` section, for a unit
+nobody has a cable to (task p25-04).
 
 **The boot after says it**, where the wake's reason is settled:
 
