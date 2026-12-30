@@ -845,6 +845,19 @@ server it had never asked:
   (`components/agent/agent_backend.cpp`, `loadState`), and nothing else of the state moves. The
   boot of the **old image after a rollback** lays it aside too while it still owes the server the
   apply's result: that result goes in the first wake that can.
+- **When an apply's result goes** (task p25-02). It is journalled as *owed* before the switch and
+  posted from the journal when the trial has ended, **straight after the heartbeat of the wake
+  that can post it and before anything else is asked of the server**: before the claim, the jobs
+  and `observations`. For the boot on trial that is the heartbeat that meets the trial's third
+  condition, and the steps that confirm it; for the old image after a rollback, and for any later
+  wake that still owes it, the wake's first heartbeat. Such a wake sends a second heartbeat for
+  the rest of its work ([`cycle.md`](cycle.md), *The order of a wake's calls*, has the whole order
+  and how it is done over a library that is not edited). A result that could not be posted stays
+  owed and is the first thing after the heartbeat of every wake until it is. Until this task the
+  post came after `observations`, the one call of a wake that fails on the unit in service, and
+  on v0.1.18 that meant never: two applies read *failed* on meshmaster.dk on 30 December 2026 on
+  a unit running the image. `agent state` says of a wait laid aside for it `a result is owed`,
+  of a commit's result as of a rollback's.
 - **A heartbeat that fails is tried again while the window lasts.** The trial's own loop asks the
   backend seam for one more heartbeat — `interfaces::Beat`, and nothing else of a wake — each
   time the library's own wait has run out (`core/cycle/wake_cycle.cpp`, `trialBeat`). One slow

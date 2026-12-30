@@ -693,9 +693,11 @@ class FirmwareJobs final : public mm::IJobExtension, public ResultGate {
   // What this wake's jobs did, since beginWake().
   const Did& did() const { return did_; }
 
-  // After the loop's wake, when the heartbeat was answered: the result owed for a Walter apply
-  // whose trial has ended since, or for **a session this board restarted in the middle of** (task
-  // p16-04), posted from the journal. True when one went.
+  // **Straight after the heartbeat of a wake that owes one, before its claim** (task p25-02;
+  // `AgentBackend::run()`): the result owed for a Walter apply whose trial has ended since, or for
+  // **a session this board restarted in the middle of** (task p16-04), posted from the journal.
+  // True when one went. A job whose entry this settles - by the post, or by the door's verdict on
+  // the body - stays named in the claims of this wake.
   bool postOwedResult();
   // Whether a result is owed at all (a Walter apply switched, or a session was opened, and
   // neither has been reported).
@@ -797,6 +799,9 @@ class FirmwareJobs final : public mm::IJobExtension, public ResultGate {
   // or `stuck` by what the session mark says now, the session's own entries as the journal, and
   // `notRun` for every step this end cannot vouch for.
   bool postOwedSessionResult(const JobEntry& owed);
+  // The post itself, for an entry that is owed: the session's above, or the Walter's own apply
+  // from the self-update's story since the switch.
+  bool postWhatIsOwed(const JobEntry& owed);
   // The session's journal entries, back to the one that opened it, into lines_: the stages as the
   // journal wrote them, a step's command as its note, the `room` line as the room entry's.
   void readSessionJournal();
@@ -892,7 +897,8 @@ class FirmwareJobs final : public mm::IJobExtension, public ResultGate {
   Did did_;
   FirmwareJobCounters counters_;
 
-  // The job whose result is not to be posted this wake (ResultGate), 0 for none.
+  // The job whose result is not to be posted this wake (ResultGate), 0 for none - and, since task
+  // p25-02, the job whose owed result this wake has settled: both are named in its claims.
   long long left_leased_ = 0;
   // When the lease is next extended, on the clock.
   std::uint64_t extend_due_ms_ = 0;

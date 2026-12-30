@@ -170,7 +170,7 @@ make a person press the button twice.
 
 ### A unit that is switched on owes no wait (task p24-03)
 
-The fourth of them, after a trial boot, a boot that owes a rollback's result (both task p14-05) and
+The fourth of them, after a trial boot, a boot that owes a result (both task p14-05) and
 a wake a person asked for. A boot whose wake is **`power-on`** lays the saved wait aside, whatever
 left it, and sends its heartbeat in that wake. A person switched it on, which is a person asking;
 and nothing could measure the wait against the time it was off, because the sleep's timer did not
@@ -583,6 +583,59 @@ library gives a login two tries and the job is over in half a minute (`agent/Log
 `timeout` is its word for a job the **lease** ended, which is the cut lease above and a job that
 cannot be finished inside the lease it was given. Both are a result the server is told of, which is
 what the night of 17 November never got.
+
+### The order of a wake's calls (task p25-02)
+
+One place for what a wake asks of the server, and in what order. The order inside the agent
+library's wake is the library's own (`components/agent-core/src/AgentLoop.cpp`, `AgentLoop::wake`)
+and is not changed here; what this firmware adds is what goes round it.
+
+| # | Call | Whose | When |
+|---|---|---|---|
+| 1 | `GET /agent/v1/config` | the library's | once a boot, which on this board is once a wake |
+| 2 | `POST /agent/v1/heartbeat` | the library's | every wake that sends anything. If it is not answered, nothing below is asked |
+| 3 | **a result that is owed** — `POST /agent/v1/jobs/{id}/result`, from the journal | this firmware's | only in a wake that owes one: a Walter's own apply after its trial (confirmed or rolled back), or a session this board restarted in the middle of |
+| 4 | `POST /agent/v1/heartbeat` again | the library's | only in a wake that made call 3: it is the first call of the wake proper |
+| 5 | the results the library kept from an earlier wake | the library's | when it holds any |
+| 6 | the settings' report | the library's | when one is due |
+| 7 | `POST /agent/v1/jobs/claim`, then each job with its own calls (`progress`, `extend`, the firmware's files, a scanner's lines) and its result, and the claim again while the battery says so | the library's, and the jobs' | when the heartbeat said work waits |
+| 8 | `POST /agent/v1/observations`, a batch at a time | the library's | when the radio heard adverts |
+
+**Nothing of this firmware's own is asked of the server after the library's wake has returned.**
+The trial's extra heartbeat (`beat()`, [`update.md`](update.md)) is the library's wake again and is
+asked for only while a trial's third condition is open.
+
+**Why `observations` is the last.** It is the library's order, and it is the right one for this
+board: it is the largest body a wake posts, it is the one call nothing else in the wake waits on,
+and what it does not deliver stays in the ring and in the image a sleep keeps, to be posted again
+under the same id. It is also the one call that has failed on the unit in service at nearly every
+wake since November 2026 (`bench.md` §13) — and since task p24-01 a receive the library gives up
+on ends all asking for that boot, so whatever stands behind `observations` is not asked at all.
+
+**Why an owed result is call 3.** Until task p25-02 it was posted after the library's wake had
+returned, which is behind `observations`. On 30 December 2026, on v0.1.18, that was never: `owed
+the result of the Walter's own apply, job 110139, follows its trial` at every wake, and
+meshmaster.dk ended two applies *failed* on a unit that was running the image. A result the server
+is waiting for is the most important thing a wake has to say after its heartbeat, so it goes
+there.
+
+**How, with a library that is not edited.** A wake that owes a result runs the library's wake
+**twice**: a first pass with a budget that fits a heartbeat and nothing else (one transaction,
+which is below the price of a claim, and one byte of body, which stops every result and every
+batch — the two figures `beat()` has), then the trial's steps if this boot is on trial, then the
+post, then the wake proper with the seconds that are left. So **such a wake sends two heartbeats**,
+and that is the whole cost: one call, about a kilobyte, in the one wake after an apply. A wake that
+owes nothing makes no first pass and makes the calls it always made, in the order it made them.
+
+- A first heartbeat that is **not answered** is the wake's heartbeat failing: no second pass, the
+  library's backoff as after any failed heartbeat, and the result stays owed.
+- A result whose **post fails** stays owed (a 5xx, no answer; the rule for a body the door refuses
+  is under *The page for the implementer*, below), the wake proper still runs, and the next wake
+  begins the same way: heartbeat, the result, and then the rest. It is not tried a second time in
+  the same wake.
+- A trial that does **not end** in the steps after the first heartbeat (it is still waiting for
+  the radio's HELLO) has no result yet: the wake proper runs, step 9 ends the trial, and the
+  result is call 3 of the next wake.
 
 ## Nothing runs twice
 
