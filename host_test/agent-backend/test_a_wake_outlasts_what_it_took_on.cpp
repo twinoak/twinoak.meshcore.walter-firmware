@@ -342,9 +342,12 @@ TEST(AWakeOutlastsWhatItTookOn, ACallTheBoundHasNoRoomToFinishIsNotBegun) {
   EXPECT_EQ(bench.agent.server().heartbeats.size(), 0u);
   EXPECT_EQ(bench.agent.server().claims, 0);
   // What was not sent waits as it does today: the job is still on the server's queue, and the
-  // wake went to sleep at its ordinary interval rather than finding one more thing to do.
+  // wake went to its end at its ordinary interval rather than finding one more thing to do.
+  // Its end is the restart of task p25-03 and not the sleep itself: the receive that hung was a
+  // modem call that was not answered, the modem was reset by its line, and the boot after puts
+  // it down by a call and sleeps what is left of these 900 s (core/cycle/modem_put_down.h).
   EXPECT_EQ(bench.agent.server().queuedJobs(), 1u);
-  EXPECT_EQ(pass.ending, Ending::kSlept);
+  EXPECT_EQ(pass.ending, Ending::kPutDown);
   EXPECT_EQ(pass.interval_s, 900u);
 }
 
