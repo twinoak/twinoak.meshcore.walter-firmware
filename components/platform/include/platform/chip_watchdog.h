@@ -11,26 +11,19 @@
 
 namespace platform {
 
-// What the boot found when it tried the watchdog once, for the boot's own line (main/main.cpp).
-struct ChipWatchdogProbe {
-  bool there = false;             // armed, it read back as armed and for what it was armed for
-  bool fits = false;              // the longest bound and the margin are inside its range
-  std::uint32_t nominal_hz = 0;   // the slow clock, as ESP-IDF names the source in use
-  std::uint32_t measured_hz = 0;  // ... as the boot's calibration measured it; 0 for none
-  std::uint32_t used_hz = 0;      // ... as the time-out is counted (core::cycle::slowClockHzToUse)
-  std::uint32_t multiplier_fuse = 0;  // EFUSE_WDT_DELAY_SEL: stage 0 counts 2 << this per unit
-  std::uint32_t longest_s = 0;    // what it was tried with: the longest bound and the margin
-};
-
 class EspChipWatchdog final : public interfaces::ChipWatchdog {
  public:
   // **Once, at boot, before the wake is armed**: arms it for the longest time-out this firmware
   // ever asks for, reads the registers back, and switches it off again. An emulator with no such
-  // watchdog answers `there == false` and the boot goes on.
-  ChipWatchdogProbe probe();
+  // watchdog answers `there == false` and the boot goes on. What it found is kept (`found()`).
+  void probe();
 
   void armFor(std::uint32_t timeout_ms) override;
   void off() override;
+  const interfaces::ChipWatchdogFound& found() const override { return found_; }
+
+ private:
+  interfaces::ChipWatchdogFound found_;
 };
 
 }  // namespace platform

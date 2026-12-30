@@ -1,6 +1,6 @@
 // A call that timed out is the last of its wake (task p24-01).
 //
-// On 27 December 2026 the unit on the roof stopped at wake 2114: a dial into a host that answered
+// On 27 December 2026 the unit in service stopped at wake 722: a dial into a host that answered
 // nothing was given up on by the modem library at its own 30 seconds, the modem's answer arrived
 // a moment later and finished a command that had no caller, and every call into the library after
 // it waited for ever - the take-down among them, so the unit never slept and drew the modem's

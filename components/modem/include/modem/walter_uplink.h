@@ -75,7 +75,7 @@
 // `SYNC_LOCK_NOTIFIED` set with no waiter). From then on a blocking call can wait for ever: the
 // condition variable has no time-out, and the notification it is waiting for was spent.
 //
-// Wake 2114 of the unit on the roof did exactly that. `socketDial` was handed a connection
+// Wake 722 of the unit in service did exactly that. `socketDial` was handed a connection
 // time-out of 30 s (components/modem/walter_tls.cpp, kSocketConnectTimeoutS as it was), which is
 // the library's own command time-out to the millisecond; the host answered nothing; the library
 // gave up at 30 s and the modem's `ERROR` came a moment after. The next call was the socket's

@@ -84,6 +84,7 @@ Two marks:
 | [19](#19-a-night-that-is-not-silent) ★ | A night that is not silent | §18, the unit on the battery with the cable out |
 | [25](#25-what-a-wake-was-doing-when-it-was-ended) | What a wake was doing when it was ended | §18, the cable pulled in the middle of a wake |
 | [35](#35-the-bench-stalls-a-wake-on-purpose) ★ | The bench stalls a wake on purpose | §18, the unit at the desk with the cable out; **before any mast** |
+| [36](#36-a-wake-that-loses-nothing-to-one-call-at-the-desk) ★ | A wake that loses nothing to one call | §18, §35, the unit at the desk; a clean hour |
 | [—](#what-to-bring-back) | **What to bring back** | the numbers, in one table |
 
 The numbers above are this walk's, in walking order; the task files' own section numbers are not
@@ -3205,15 +3206,16 @@ with.
 
 ## 31. A modem call that is not answered
 
-From task p24-01, which exists because of 27 December 2026: wake 2114 of the unit on the roof
+From task p24-01, which exists because of 27 December 2026: wake 722 of the unit in service
 dialled a host that answered nothing, the modem's library gave up at its own 30 seconds, and
 every call into it afterwards waited for ever - so the unit never slept. Since that task one
 unanswered call ends the asking for that boot, the modem is reset by its line, and the wake goes
 to sleep. **Everything about it was tested against a simulated modem and a simulated library
-only.** No board has run it, and the three things no simulator settles are below: whether the
-modem really answers a swallowed dial at its own 20 seconds, what a real modem draws after the
-bare reset pulse with nobody speaking to it, and whether the pulse this firmware gives is the one
-the library gives.
+only.** The unit in service has run it since 30 December 2026 and answered one of the three things
+no simulator settles: a modem reset by the bare pulse, with nobody speaking to it, stays awake
+(the second item). The other two are still to be seen: whether the modem really answers a
+swallowed dial at its own 20 seconds, and whether the pulse this firmware gives is the one the
+library gives.
 
 - [ ] ★ **A server that swallows the connection.** Point the unit at a host that accepts nothing
       and refuses nothing - a firewall rule that drops the SYN is the plainest (`http get
@@ -3367,14 +3369,17 @@ watchdog, and on no board.** Nothing below has been seen.
 
 - [ ] ★ **The boot line.** After the `heap:` line a boot prints `the chip's watchdog: there;
       4260 s (the longest bound and a minute) fits it at <n> Hz (slow clock measured <m> Hz,
-      nominal 136000)`. Write down `<n>` and `<m>`, at room temperature and - if the unit has
+      nominal 136000)`. *(Since task p25-04 `reboots` prints the same sentence under its list, and a
+      report's `restarts` section with it: no cable is needed to read it.)* Write down `<n>` and
+      `<m>`, at room temperature and - if the unit has
       been outside - cold. Expected: `<m>` within a fifth of 136 000, and `<n>` the larger of
       `<m>` and 136 000. `not there` on a board, or a `WARNING` line, is a finding and the unit
       is not to go on a mast.
 
 - [ ] ★ **A day of hourly sleeps.** A unit at its hour's interval, no cable, for a day. Expected:
-      every wake in `wake` and in `journal` is `timer`; **no** `the chip's watchdog` anywhere, and
-      `reboots` shows only `wake from deep sleep (timer)`. One watchdog boot in that day is the
+      every wake in `wake` and in `journal` is `timer`; **no** `the chip's watchdog` in either, and
+      the list of boots in `reboots` shows only `wake from deep sleep (timer)`. One watchdog boot in
+      that day is the
       watchdog ending a sleep, which it must never do: bring back the journal.
 
 - [ ] ★ *stall* **Everything dead.** §35's `stall all` - armed at the cable, `sleep 60`, the
@@ -3595,7 +3600,8 @@ answer. The numbers in front of them - the entry, the sequence, the wake - are t
       If instead a dial takes thirty seconds: `journal` has ``wake N: the modem did not answer
       `socketDial` `` with *the modem was reset by its line; not asked again that boot* under it,
       the wake's own line ends `nothing sent: a modem call was not answered`, and the wake still
-      sleeps. Either reading is a unit that slept; bring back which one it was and the seconds.
+      sleeps - since task p25-03 after one restart, by the boot that puts the modem down. Either
+      reading is a unit that slept; bring back which one it was and the seconds.
 
       **Where the operator refuses the address at once** - the dial fails in a second or two
       with the same words, which proves nothing - use a host that drops the connection silently
@@ -3616,6 +3622,94 @@ answer. The numbers in front of them - the entry, the sequence, the wake - are t
       before the take-down. **It ends with the reset button**; then `set server.url
       https://meshmaster.dk`. If the unit sleeps every time, write down how many wakes were
       tried: the reading is then still a reading.
+
+## 36. A wake that loses nothing to one call, at the desk
+
+From tasks p25-01, p25-02 and p25-03, and the walk for all three. The unit in service had shown
+that a single read of the modem's cost every wake its last calls, its update's result and a
+sleeping modem (`tasks/phase-25/README.md`). A read now asks for what the modem announced; a
+result that is owed goes straight after the heartbeat; and a modem reset by its line is put down
+by a call, in one boot more. **All three were tested on the host only, against a modelled modem and
+a scripted server. No board has run any of it.** The items in §13, §23, §31 and §35 have the
+background; this is the order to walk them in, and the line to read at each step. By cable type
+the command; without one, *Fetch now* on meshmaster.dk's Diagnostics tab gives the same lines, in
+the section named in brackets.
+
+- [ ] **What the chip's watchdog was armed with, off a unit with no cable** (task p25-04).
+      `reboots` [`restarts`]. The line to read, after the list of boots:
+      `the chip's watchdog: there; 4260 s (the longest bound and a minute) fits it at <n> Hz (slow
+      clock measured <m> Hz, nominal 136000)` - the boot's own sentence, and §34's first item says
+      what `<n>` and `<m>` should be. `not there` on a board, or a `WARNING`, is a finding.
+
+- [ ] ★ **The `observations` post is answered** (p25-01; §13, *A read asks for what the modem
+      announced*). One ordinary wake with adverts heard, then `agent calls` [`calls`]. The lines to
+      read: `0 receives answered "nothing buffered yet"`, and under it each `a receive returned N
+      bytes` with the `N` of a ring above it and asked no earlier than that ring. `journal`
+      [`journal`] has **no** ``the modem did not answer `socketReceive` ``. If it has: the line under
+      the failed receive, `it asked for N bytes, with M announced and not yet read; the library's
+      response held ...`, is the thing to bring back.
+
+- [ ] ★ **A download, before any unit on a mast** (p25-01). `lte up`, then `fetch <base-url>` of a
+      release, and the seconds from the first line to `fetch: stored:`. Expected: what it took in
+      November, two or three seconds a 64 KB range. **About 45 seconds a range** means the modem
+      does not ring for every piece and each waits for the ask a second apart: nothing breaks, and
+      no unit is to be offered this release until that is understood. The download that brings
+      this release onto a unit is made by the firmware before it, so it says nothing about this.
+
+- [ ] ★ **An apply's result goes third** (p25-02; §23, *An apply's result goes straight after the
+      heartbeat*). *Offer and apply* of a Walter image from meshmaster.dk: the job reads
+      *succeeded* within minutes of the switch. The lines to read, in the trial boot's `dump`
+      [`log`]: `wake: a result is owed, so a first heartbeat goes alone and the result straight
+      after it`, then `jobs: the Walter's own apply N: committed, posted after the restart`. And in
+      `journal` [`journal`], newest first: `job N, the Walter's own update, ended: committed;
+      <version> runs after it`, `... its result was posted: committed; ...`, and, further down,
+      `... its result is owed to the server; version <version>`. (Until task p25-04 those three
+      read `kind 0x0007, 48 byte(s) - nothing in this build reads it`.) `agent jobs` [`jobs`] has
+      no line beginning `owed`. If the server answers the second heartbeat of that wake with
+      anything but a 2xx, `agent calls` has it: bring it back.
+
+- [ ] **A rollback says so as fast** (p25-02). A Walter image that fails its trial (§10), applied by
+      a job. In the first wake of the old image: `job N, the Walter's own update, ended: rolledBack; <version>
+      runs after it` in `journal`, `N s of a wait was laid aside: a result is owed` in `agent
+      state` [`agent`] where a wait was owed, and *rolled back* on the job's page.
+
+- [ ] **What the second heartbeat costs** (p25-02). `journal`: the trial wake's `awake N s` against
+      an ordinary wake's. Expected: a handshake's worth more, once per apply. Write both down.
+
+- [ ] ★ **The modem put down by a call, and the hour after it** (p25-03; §35, `stall unanswered`).
+      Armed at the cable, `sleep 60`, the cable out, and the unit left alone through one whole
+      interval. The lines to read in `journal`: `its modem had been reset by its line; one boot more
+      to put it down by a call`, and under it `the library started and the take-down asked, in N s;
+      then asleep for the N s left of M`; and in `reboots` `to put the modem down by a call, before
+      the sleep`, **once**. The figure to bring back is the radio's total of its load over that
+      hour: **15 to 17 mA, and not 25**. About 25 with those lines there means the take-down does
+      not put a modem to sleep that was reset by its line.
+
+- [ ] **A cable changes nothing in between** (p25-03). The same, with the cable put back while the
+      unit sleeps: `reboots` still has that one restart and no second, and `stall` says `stall: none
+      armed`.
+
+- [ ] ★ **A clean hour on the unit in service** (p25-01 and p25-03 together). One ordinary wake and
+      nothing else in it. The radio's totals over it: 15 to 17 mA. `reboots` for the hour: `wake
+      from deep sleep (timer)` and no `to put the modem down by a call` - a unit that takes that
+      extra boot at every wake has not been mended by p25-01, only made cheaper by p25-03.
+
+**The list pile 24 left** (`tasks/phase-24/FOLLOWUPS.md`), gone through on 30 December 2026 with
+what three hours of v0.1.18 on the unit in service showed, and with what p25-03 changed. *Kept* is
+to be walked as it is written where it stands:
+
+| Pile 24's item | Now | Why |
+|---|---|---|
+| the boot line, `the chip's watchdog: there` (§34), and the second task's stack (§32) | **corrected** | the watchdog's line is read off `reboots` or a report since task p25-04, no cable needed (this section's first item). The stack has been read once on a board: `second task stack: 3072 bytes, static, 2396 never used`, 30 December, against 2 292 in the emulator. The reading after ten minutes with a cable in (§32) is still owed |
+| `stall modem` (§35) | **kept** | not walked. It has no boot more after it: that is `stall unanswered`'s |
+| `stall main` (§35) | **kept** | not walked |
+| `stall all` (§35) | **kept** | not walked; still the only way to see the chip's watchdog reset a board |
+| it sleeps again after each (§35) | **corrected** | four stalls now, `stall unanswered` with them, and after that one the unit is asleep only after the one boot more |
+| the load after the modem is reset by its line with nobody speaking to it (§31) | **struck: answered** | 25.3 mA over a clean hour on the unit in service, 30 December, against 15.4 and 16.8 mA the same morning on v0.1.16. The pulse leaves the modem awake. What is left to measure is the load after the take-down that now follows it, above |
+| a server that swallows a connection (§35, `server.url` at 192.0.2.1) | **corrected** | still to be walked. A dial refused at about twenty seconds is as it was; a dial **unanswered** at thirty now ends in one restart and the boot that puts the modem down, before the sleep |
+| the same on v0.1.17 (§35) | **kept** | his choice, and not needed for a mast |
+| a unit switched off and on is heard within two minutes (§33) | **kept** | not walked |
+| a day of hourly sleeps with no watchdog boot in the journal (§34) | **kept** | three hours on the unit in service is not a day |
 
 ## What to bring back
 

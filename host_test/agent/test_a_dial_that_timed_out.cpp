@@ -1,6 +1,6 @@
 // The dial of 27 December 2026, on a whole Walter (task p24-01).
 //
-// Wake 2114 of the unit on the roof: `socketDial` into a host that answered nothing, which the
+// Wake 722 of the unit in service: `socketDial` into a host that answered nothing, which the
 // modem's library gave up on at its own 30 seconds - the same 30 seconds the modem had been given
 // for the connection, so the modem's `ERROR` arrived just after the library had stopped
 // listening, finished a command that had no caller, and left every later call into the library

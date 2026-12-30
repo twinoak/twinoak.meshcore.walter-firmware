@@ -408,7 +408,12 @@ bool decode(const upd::Entry& entry, JobEntry* out) {
   if (entry.kind != upd::kind::kAgentJob || entry.size < kJobEntryBytes || out == nullptr) return false;
   const std::uint8_t* p = entry.payload;
   if (p[8] == 0 || p[8] > static_cast<std::uint8_t>(JobEntryState::kNotTaken)) return false;
-  if (p[9] > static_cast<std::uint8_t>(ApplyOutcome::kStuck)) return false;
+  // The byte is the product's own (firmware_jobs.h): the base's job has one ending more than an
+  // apply, and until task p25-04 the entry of a base job that *failed* was read by nothing.
+  const std::uint8_t outcomes = p[10] == kProductForBase
+                                    ? static_cast<std::uint8_t>(ProvisionOutcome::kFailed)
+                                    : static_cast<std::uint8_t>(ApplyOutcome::kStuck);
+  if (p[9] > outcomes) return false;
   out->job_id = static_cast<long long>(static_cast<std::uint64_t>(get32(p)) |
                                        (static_cast<std::uint64_t>(get32(p + 4)) << 32));
   out->state = static_cast<JobEntryState>(p[8]);
@@ -422,6 +427,74 @@ bool decode(const upd::Entry& entry, JobEntry* out) {
   out->steps = p[44] <= core::update::kStepsMax ? p[44] : 0;
   out->http_status = get16(p + 46);
   return true;
+}
+
+namespace {
+
+const char* productWords(std::uint8_t product) {
+  switch (product) {
+    case kProductForRadio: return "an update of the radio";
+    case kProductForWalter: return "the Walter's own update";
+    case kProductForSession: return "a session of the radio as a scanner";
+    case kProductForBase: return "the radio's base";
+    default: return "a product this build has no name for";
+  }
+}
+
+// The one byte, read as its product writes it (firmware_jobs.h, the entry's layout).
+const char* outcomeWords(const JobEntry& e) {
+  if (e.product == kProductForBase) return name(static_cast<ProvisionOutcome>(e.outcome));
+  if (e.product == kProductForSession && e.outcome == ApplyOutcome::kCommitted) return "restored";
+  return name(e.outcome);
+}
+
+}  // namespace
+
+void describe(const JobEntry& e, char* first, std::size_t first_cap, char* second,
+              std::size_t second_cap) {
+  // The version is the one the job is **for** while its result is owed, and the one that ran
+  // afterwards once it has ended; a session's is the scanner image's throughout, and an entry
+  // the server's door settled keeps whichever its last entry had.
+  char version[48] = {};
+  if (e.to_version[0] != 0) {
+    const bool after = e.product != kProductForSession &&
+                       (e.state == JobEntryState::kPosted || e.state == JobEntryState::kEnded);
+    std::snprintf(version, sizeof version, after ? "; %.11s runs after it" : "; version %.11s",
+                  e.to_version);
+  }
+  char state[80] = {};
+  const char* outcome = outcomeWords(e);
+  const char* colon = outcome[0] != 0 ? ": " : "";
+  switch (e.state) {
+    case JobEntryState::kNone: break;
+    case JobEntryState::kOwed:
+      std::snprintf(state, sizeof state, "its result is owed to the server");
+      break;
+    case JobEntryState::kPosted:
+      std::snprintf(state, sizeof state, "its result was posted%s%s", colon, outcome);
+      break;
+    case JobEntryState::kEnded:
+      std::snprintf(state, sizeof state, "ended%s%s", colon, outcome);
+      break;
+    case JobEntryState::kNotTaken:
+      std::snprintf(state, sizeof state, "the server did not take its result (http %u)%s%s",
+                    static_cast<unsigned>(e.http_status), colon, outcome);
+      break;
+  }
+  std::snprintf(first, first_cap, "job %lld, %s, %s%s", e.job_id, productWords(e.product), state,
+                version);
+
+  // The first eight bytes of the image's hash, as the entries beside it show one - which on the
+  // base's entry are the chip's DEVICEID.
+  char hash[2 * kDeviceIdBytes + 1];
+  hexOf(e.hash16, kDeviceIdBytes, hash);
+  const bool base = e.product == kProductForBase;
+  char when[32] = {};
+  if (e.at_epoch != 0) {
+    std::snprintf(when, sizeof when, ", at epoch %lu", static_cast<unsigned long>(e.at_epoch));
+  }
+  std::snprintf(second, second_cap, "slot %u, %s %s%s%s", static_cast<unsigned>(e.slot),
+                base ? "device id" : "image sha256", hash, base ? "" : "...", when);
 }
 
 // ---------------------------------------------------------------------------- the object

@@ -1,0 +1,1 @@
+The unit's journal now says in words which job each of its own update records is about and how it ended, and a report fetched from the server shows whether the chip's own watchdog is there and what it was tried with at this start. Both could only be read with a cable, or not at all, before. Tested on the host only; not yet on a board.

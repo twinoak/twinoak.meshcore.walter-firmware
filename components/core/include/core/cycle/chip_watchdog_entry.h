@@ -24,6 +24,7 @@
 #include <cstdint>
 
 #include "core/update/journal.h"
+#include "interfaces/chip_watchdog.h"
 
 namespace core {
 namespace cycle {
@@ -46,6 +47,14 @@ bool decodeChipWatchdog(const update::Entry& entry, ChipWatchdogPayload* out);
 // The entry in words, for `journal`: two sentences, no newline, each inside a console line.
 void describeChipWatchdog(const ChipWatchdogPayload& p, char* first, std::size_t first_cap,
                           char* second, std::size_t second_cap);
+
+// What the boot found when it tried the chip's watchdog, in one line and no newline: what it was
+// armed with, and the clock it is counted by. **One sentence, two readers** (task p25-04): the
+// boot prints it (main/main.cpp), and `reboots` again, so that a report of the `restarts` section
+// carries it off a unit nobody has a cable to. kChipFoundLineMax holds the longest with its NUL,
+// inside the 200 bytes a console line is printed into.
+constexpr std::size_t kChipFoundLineMax = 192;
+void describeChipFound(const interfaces::ChipWatchdogFound& found, char* out, std::size_t cap);
 
 }  // namespace cycle
 }  // namespace core
