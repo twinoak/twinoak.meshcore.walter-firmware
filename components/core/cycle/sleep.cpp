@@ -377,8 +377,9 @@ SleepResult Sleep::sleepFor(std::uint32_t seconds, const power::Decision& decisi
   // for forty-six hours. core/uplink/modem_calls.h decides the way now (`wayDown`): the modem's own
   // answer where the library may still be asked; its reset line where that call is not answered;
   // nothing more where an earlier call of this boot was not and the line has been pulsed already;
-  // and the line at a boot that is not a wake from deep sleep and never started the library,
-  // because the modem is not reset with the chip.
+  // and at a boot that is not a wake from deep sleep and never started the library - the modem is
+  // not reset with the chip - the library started and asked (task p25-03), or the line where the
+  // wake said the modem must not be asked. Every row and why: core/uplink/modem_calls.h.
   uplink_.takeDown();
   // ... and what the journal keeps of a call that was not answered, the take-down's included:
   // which call, in which wake, that the modem was reset by its line. Once a boot.

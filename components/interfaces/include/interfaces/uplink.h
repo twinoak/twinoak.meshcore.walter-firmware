@@ -285,8 +285,10 @@ class Uplink {
   // -- and down again ------------------------------------------------------------------------
   // The radio off and the context detached, as far as it goes. Never fails loudly: a take-down
   // is what happens on the way out of a wake, including the ways out that are failures.
-  // **And it always returns** (task p24-01): where the modem cannot be asked it is put down by
-  // its reset line, which needs no answer (core/uplink/modem_calls.h, `wayDown`).
+  // **And it always returns** (task p24-01): where the modem cannot be asked it is reset by its
+  // line, which needs no answer (core/uplink/modem_calls.h, `wayDown`). That stops it talking
+  // and leaves it awake; the call that puts it to sleep is asked in the boot after
+  // (task p25-03, core/cycle/modem_put_down.h).
   virtual void takeDown() = 0;
 };
 

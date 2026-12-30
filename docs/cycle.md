@@ -213,7 +213,7 @@ all of them test for *failed* and nothing else).
 | `a wait still owed` | a backoff or a `Retry-After` the agent's loop is still inside. The seconds left go with it |
 | `no uplink` | there was no uplink to send it over |
 | `the uplink's backoff` | the modem was not brought up at all this wake, because the uplink's own backoff said not to (`core/uplink/policy.h`, `mayTry()`). **Written by the wake cycle, never by the seam** — step 8 needs step 6, so a wake the backoff skipped reaches no backend to answer for it (task p13-02) |
-| `a modem call was not answered` | a call into the modem's library was given up on by the library itself, in the uplink step or in a call of the backend's. The modem was reset by its line there and then and nothing more was asked of it in that boot (*A call that was not answered*, below). **Written by the wake cycle, never by the seam**, like the one above |
+| `a modem call was not answered` | a call into the modem's library was given up on by the library itself, in the uplink step or in a call of the backend's. The modem was reset by its line there and then and nothing more was asked of it in that boot; the wake then ends in one restart, and the boot after it puts the modem down by a call and sleeps (*A call that was not answered*, below). **Written by the wake cycle, never by the seam**, like the one above |
 | `not configured` | this unit has no server to send it to — **what the null backend of this repository answers, every wake** |
 | `halted on a 401` | the server refused this unit's token and a person has to act (`server.token`) |
 | `nothing to send` | nothing was sent for a reason this seam has no word for |
@@ -720,7 +720,7 @@ application slot is open, or when this firmware is on trial. The wake then ends 
 
 **A call into the modem's library that the library itself gave up on is the last call of that
 boot.** The modem is reset by its line there and then, nothing more is asked of it, every step
-that needs the uplink reads one that is down, and the wake goes on to its sleep. The next boot asks
+that needs the uplink reads one that is down, and the wake goes on to its end. The next boot asks
 again. On 27 December 2026 a dial the library gave up on was answered by the modem a moment later,
 every call after it waited for ever — the take-down among them — and the unit sat awake with its
 modem registered until a person pulled the plug (`components/modem/include/modem/walter_uplink.h`,
@@ -729,13 +729,71 @@ modem registered until a person pulled the plug (`components/modem/include/modem
 A call the modem **answers with an error** is not this: a refused connection, a wrong PIN, a
 network that says no are answers, and the next call is made as it always was.
 
-The sleep's fourth step **always leaves the modem down**, and how depends on what the boot did:
-by asking it, where the library was started and has answered everything; by its reset line, where
-that question is itself not answered; nothing more, where the line was pulsed earlier in the boot
-(never twice in one); by the line, at a boot that is **not** a wake from deep sleep and never
-started the library — after a crash the modem is in whatever state the life before left it in;
-and nothing at all at a wake from deep sleep that never started it, because the sleep before left
-it down.
+#### The one boot more (task p25-03)
+
+A modem reset by its line **is awake**. The unit in service measured it on 30 December 2026:
+25.3 mA over an hour with one ordinary wake in it, against 15.4 and 16.8 mA the same morning on
+the firmware before, whose wakes ended in a take-down the modem answered. The one take-down known
+to leave the modem asleep is that one - the library asked for minimum functionality, and answered
+- and after a call that was not answered the library cannot be asked again in that boot. **In the
+next boot it can.** So:
+
+- **The wake ends in a restart instead of its sleep.** Everything before that is as it was: its
+  record, its journal, the radio told, the seconds of its sleep worked out and written down. Its
+  last line reads *a restart first, to put the modem down by a call*, and `reboots` names who
+  asked: *to put the modem down by a call, before the sleep*. A sleep a person types after such a
+  call (`sleep`, `sleep 60`) takes the same restart, and says so.
+- **The boot after it only puts the modem down.** It starts the library - which, in a boot that
+  is not a wake from deep sleep, pulses the reset line itself and waits for the modem's start -
+  asks the take-down, writes one line in the journal, and sleeps **what was left** of the sleep
+  the wake had decided: those seconds less the seconds this boot took, so the wake after it is on
+  the beat. It calls no server and nothing of the radio and runs no step of the ten.
+- **It is no wake.** The wake's number, the list of ten wakes, the counters a heartbeat carries
+  (`wakesTimer` … `wakesMidway`) and the record of where a wake was are what the wake before it
+  left. `wake` in that boot reads the wake it belongs to.
+- **Never twice.** One such boot for one wake, held in two bits of the retained wake record: the
+  restart is taken only from a record that says *none owed*, and a boot gets back to that in one
+  way - by being a wake from deep sleep. So there is a sleep between any two of them, and no order
+  of failures makes a loop of restarts. If that boot's own start or take-down is not answered, the
+  line is pulsed once, as in any boot, the journal's line says which call, and **the sleep
+  follows** - with the modem awake through it, as it was before this task. If that boot does not
+  reach its sleep at all - a crash, its bound, the second task, the chip's watchdog - the boot
+  after is an ordinary wake that says so in the journal (*the boot before it was to put the modem
+  down by a call and did not reach its sleep*) and takes no restart for its modem, whatever its
+  modem does.
+- **Bounded and watched like any boot**, by a bound of its own: the ceilings of the two calls it
+  makes - `begin`, three commands, 105 s; `setOpState`, one, 45 s - and half a minute for the
+  rest, **three minutes** (`kPutDownBoundMs`), with the second task asking it and the chip's
+  watchdog a minute behind. No bound of an ordinary wake moved.
+- **A cable changes nothing of it.** That boot runs whether or not a USB host is on the port: it
+  is owed to a wake that already ended. Under a host and under `stay` a wake does not sleep, so
+  there is no restart to take: after a call that was not answered there, the modem stays reset by
+  its line, awake, until a person types `sleep` (the restart, that boot, the sleep) or the cable
+  goes and the bound ends the wake (a restart, and a wake that starts the library itself).
+
+The journal's line, in the boot that puts the modem down:
+
+```
+  wake 731: its modem had been reset by its line; one boot more to put it down by a call
+       the library started and the take-down asked, in 5 s; then asleep for the 3550 s left of 3555
+```
+
+#### Every way down
+
+The sleep's fourth step **always leaves the modem down, and by asking wherever it may ask**. The
+table is `core/uplink/modem_calls.h`'s, and `host_test/core/cycle/test_modem_put_down.cpp` has a
+test to a row:
+
+| | The boot | How the modem goes down |
+|---|---|---|
+| 1 | the library was started and has answered everything | **asked**: every ordinary wake |
+| 2 | never started, in a wake from deep sleep | nothing: the sleep before left it down |
+| 3 | never started, in a boot that is **not** a wake from deep sleep - after a crash, a watchdog, the bound or a reset the modem is in whatever state the life before left it in | **started and asked, in that boot** (until p25-03: the line). No call of the boot went unanswered, so the library may be asked |
+| 4 | a call of this boot was not answered - the take-down of rows 1 and 3 among them | the line already, at that call and once; then **the one boot more**, which is row 3 and nothing else |
+| 5 | row 4 in the boot that only puts the modem down, or in the boot after one that did not reach its sleep | the line already, and the sleep: asking was tried and failed, and there is no second restart |
+| 6 | never started, not a wake from deep sleep, and the wake says the modem **must not be asked**: two boots in a row were ended inside a modem call that never returned (below) | **the line**: a take-down is two calls into the library that hung twice |
+
+The line alone is left in rows 5 and 6.
 
 The unit says it in four places: the journal (`the modem did not answer` and the call by its name,
 the wake, and that the modem was reset by its line), `lte`, the line of `agent calls` for the call
@@ -815,7 +873,8 @@ main task's own bound came first, and then the main task has said so itself.
 **Twice in a row, and the modem is left alone for one boot.** If the boot before this one *and* the
 one before that were both ended in a modem call, this boot does not start the modem at all: step 6
 is skipped with *two wakes in a row ended in a modem call*, the wake does what it can without an
-uplink, and its sleep puts the modem down by its reset line. The journal's second line then reads
+uplink, and its sleep puts the modem down by its reset line - the one boot that is told not to
+ask (*Every way down*, row 6; the modem is awake through that sleep). The journal's second line then reads
 *the second in a row, so the modem is not started in this boot*. The boot after that one starts it
 again. A unit whose modem never returns from a call therefore costs two short wakes and one
 without a modem, over and over, and never a flat battery.
