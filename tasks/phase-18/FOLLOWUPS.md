@@ -293,7 +293,7 @@ scanner image 0.1.7+eaa19a7. Times UTC.
   scanner is there* 19:59:44; six steps 19:59:47 to 20:04:49; *room: 65536 psram*;
   *flashing-golden* 20:04:51; *booting* 20:14:14; *proving* 20:14:15; **restored** 20:17:16.
   Off the mesh 23 min. The second try cost about forty seconds.
-- [ ] **[next, offered] It is not a moment: the first try of a scanner's flash has now failed
+- [x] **[done by phase 19, proven on the unit 25 November; ticked 31 December] It is not a moment: the first try of a scanner's flash has now failed
   in two sessions of two, and the step is the scan.** A read of the scan was answered WAIT
   past the ten retries, 64 kB into the image and 32 s into the flash, with the repeater
   running. That is the report's first suspect: a flash read stalls while the application
@@ -357,7 +357,7 @@ sides' code. The unit ran 0.1.12+e018a62. Times UTC.
   contract. Not known yet: what the unit does with a result the server will never take (a
   report was asked for at 14:21Z, jobs 43606 and 43607). The contract needs a word for it, or
   the firmware one of the words there are.
-- [ ] **[next, offered] The first try is not chance: three sessions of three on 0.1.12 failed at the
+- [x] **[done by phase 19, proven on the unit 25 November; ticked 31 December] The first try is not chance: three sessions of three on 0.1.12 failed at the
   same address, 0x036000, 32 or 33 s after the flash began** (sessions 3, 4 and 5). The
   second try went through in 3 and 4 and failed in 5, which began three minutes after
   session 4 had restored the repeater. So nothing random, and not the repeater's hourly clock
@@ -409,7 +409,7 @@ code. Seven of seven criteria. Nothing that holds a release back.
   a 429, a 5xx and no answer stay owed as they were; `JobEntryState` gained `kNotTaken`.
 - [ ] **[Thomas] `VERSION` is still 0.1.12 with two notes waiting** (p18-05, p18-06): the notes
   pull request of v0.1.12 is not merged, and a release refuses until it is.
-- [ ] **[next, offered] Still in no task: the first try of a scanner's flash stops at
+- [x] **[done by phase 19, proven on the unit 25 November; ticked 31 December] Still in no task: the first try of a scanner's flash stops at
   `0x036000` after 32 s, every time.**
 
 ## The unit freed itself, and session 5's second try (24 November, read 19:51Z)
@@ -418,22 +418,22 @@ code. Seven of seven criteria. Nothing that holds a release back.
   from 0 to 4 at the wake of 16:16Z, the two reports of 14:21Z came back in it, and Bellevue's
   status and telemetry have succeeded every hour since. The session's refused result was one
   of the four. Three hours of readings are missing (13:24Z to 15:25Z).
-- [ ] **[next, offered] Session 5's two failures, from the unit's journal:** the first try
+- [x] **[done by phase 19, proven on the unit 25 November; ticked 31 December] Session 5's two failures, from the unit's journal:** the first try
   *while reading the pages the image covers: the debug port failed (the target kept answering
   WAIT) at 0x00036000*; **the second, *no target: nothing answered on the line* at
   0x00040000.** The radio did not restart between them (its uptime at 15:15Z goes back to
   session 4's start of 13:07:36Z). So the second is not the first again: the port stopped
   answering at all, ten pages further on.
-- [ ] **[next, offered] The thirty-two seconds are the scan's own speed.** By the flash times
+- [x] **[done by phase 19, proven on the unit 25 November; ticked 31 December] The thirty-two seconds are the scan's own speed.** By the flash times
   of 23 November the scan reads a page in about 1.9 s, so page sixteen, `0x036000`, is
   thirty seconds in. *The same moment* and *the same address* are one observation, and
   which of the two it is cannot be told from three sessions.
-- [ ] **[next, offered] Session 6 (24 November, 20:47Z; restored, six steps run): the first
+- [x] **[done by phase 19, proven on the unit 25 November; ticked 31 December] Session 6 (24 November, 20:47Z; restored, six steps run): the first
   try failed at `0x00034000`, thirty seconds in** (*scan: swd wait-timeout*, nothing
   written); the second went through. The four before it failed at `0x00036000`, 32 to 33
   seconds in. So it is not a place in the image: it is a moment, about half a minute after
   the scan begins, give or take a page. Something on the radio happens then.
-- [ ] **[next, offered] Three more sessions on 25 November (7, 8, 9; all restored): the
+- [x] **[done by phase 19, proven on the unit 25 November; ticked 31 December] Three more sessions on 25 November (7, 8, 9; all restored): the
   first try failed in each, at `0x00036000` after 32 s, at `0x00029000` after 9 s, and at
   `0x00035000` after 31 s.** With session 6 that is four places and two very different
   moments: neither a place in the image nor a fixed time into the scan. The second try
