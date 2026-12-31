@@ -121,7 +121,8 @@ void inTheBoardsRhythm(std::size_t bytes, Tally& tally) {
 
 TEST_CASE("the record of 31 December: rings of 1500, 215 and 5, the close, a read of 1500 and a read of 220") {
   for (Ending ending : kBothEndings) {
-    CAPTURE(wire::named(ending));
+    const std::string ends = wire::named(ending);
+    CAPTURE(ends);
     // As it came, in the board's rhythm: the read of 220 is the one that lost its OK.
     const Wire came = theRecord(ending, true);
     Tally rhythm;
@@ -139,7 +140,8 @@ TEST_CASE("the record of 31 December: rings of 1500, 215 and 5, the close, a rea
 
 TEST_CASE("the record of 31 December, cut by a seeded generator") {
   for (Ending ending : kBothEndings) {
-    CAPTURE(wire::named(ending));
+    const std::string ends = wire::named(ending);
+    CAPTURE(ends);
     Tally tally;
     cutBySeed(theRecord(ending, false), 8000, tally);
     cutBySeed(theRecord(ending, true), 2000, tally);
@@ -187,7 +189,8 @@ TEST_CASE("the board's rhythm: 820 bytes as the whole `observations` answer, and
   // and what v0.1.19 asks for in two reads (task p25-01).
   const std::string answer = httpAnswer(820);
   for (Ending ending : kBothEndings) {
-    CAPTURE(wire::named(ending));
+    const std::string ends = wire::named(ending);
+    CAPTURE(ends);
     Wire whole;
     whole.during({"AT+SQNSRECV="}).line("+SQNSRING: 6,815").line("+SQNSRING: 6,5").later();
     whole.receive(kSocket, answer, ending);
@@ -239,7 +242,8 @@ TEST_CASE("cuts by a seeded generator: reads of every length the board loses, an
 
 TEST_CASE("both ways the modem may end a payload hand the command task the same two lines") {
   for (Ending ending : kBothEndings) {
-    CAPTURE(wire::named(ending));
+    const std::string ends = wire::named(ending);
+    CAPTURE(ends);
     const Wire w = aReadOf(220, ending);
     const wire::Seen seen = wire::run(w, noCut());
     REQUIRE(seen.lines.size() == 2);
