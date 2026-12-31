@@ -574,6 +574,10 @@ void WalterUplink::takeDown() {
     // start and nothing else of present(): no handler, no `AT`. In such a boot begin() pulses the
     // reset line itself and waits for the modem's start (WalterModem.cpp, `begin()`). A false is
     // *not answered* as at every start: the door has the line pulsed, and that is what is left.
+    //
+    // And in a wake from deep sleep whose sleep left the modem awake by its line (task p26-03,
+    // the table's row 7): there begin() resets nothing - `_sleepWakeup()`'s `AT` and the two
+    // reports - and the take-down below is asked of a modem that has been awake since the pulse.
     const core::uplink::CallEnd began =
         door_.askWithout("begin", NoResponse::kFalseIsNotAnswered, [] {
           return WalterModem::begin(static_cast<uart_port_t>(kModemUartPort), 0);

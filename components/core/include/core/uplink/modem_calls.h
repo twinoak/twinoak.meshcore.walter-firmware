@@ -57,7 +57,8 @@
 //   1  the library was started and may be     `kAsk`: by the modem's own answer to the take-down.
 //      asked                                  Every ordinary wake.
 //   2  the library was never started, and     `kNothing`: the sleep before this wake left the
-//      this boot is a wake from deep sleep    modem down, and nothing has touched it since.
+//      this boot is a wake from deep sleep    modem down, and nothing has touched it since. **True
+//                                             because row 7 takes the one case where it was not.**
 //   3  the library was never started, and     `kStartAndAsk`: the modem is not reset with the
 //      this boot is not a wake from deep      chip, and what the boot before left it doing - a
 //      sleep                                  crash, a watchdog, the bound, a person's reset - is
@@ -87,8 +88,27 @@
 //                                             without a third. A take-down is two calls into that
 //                                             same library. The line, and the wake from that sleep
 //                                             is an ordinary one that starts the modem again.
+//   7  the library was never started, this    `kStartAndAsk` (task p26-03): rows 5 and 6 went to
+//      boot is a wake from deep sleep, and    sleep with the modem awake, about 8 mA for as long
+//      **the sleep before left the modem      as the unit sleeps, and what keeps a wake from the
+//      awake by its line** (`leftAwake()`)    modem - the battery's band, the uplink's backoff -
+//                                             is what a unit with little left is kept by. Until
+//                                             p26-03 such a wake was row 2, and the modem stayed
+//                                             awake for another interval, and the next. So the
+//                                             library is started for the take-down alone - in a
+//                                             wake from deep sleep its start resets nothing: `AT`,
+//                                             and the two reports (WalterModem.cpp, `begin()` and
+//                                             `_sleepWakeup()`) - and asked. No server is called
+//                                             for it and nothing of the wake's steps moves. Not
+//                                             answered is row 4, and then 5. Row 6 comes first: a
+//                                             boot that must not ask does not ask for this.
 //
 // The line alone is left in rows 5 and 6, and nowhere else.
+//
+// **What a sleep after row 5 or 6 is remembered by** is one bit of the retained wake record
+// (core/cycle/wake_reason.h, `modemLeftAwake()`), written by the sleep and taken back by the one
+// thing that ends it: a take-down the modem answered - `downAnswered()` below, which is this
+// class's word for *the last way down was by asking, and the answer came*.
 //
 // The boot is the unit of all of it: the library's state is RAM, a wake from deep sleep is a
 // boot, and an object of this class lives for one.
@@ -120,8 +140,9 @@ enum class WayDown : std::uint8_t {
   kByLine = 1,       // the line was pulsed by this very question: it must not be asked
   kLineAlready = 2,  // the line was pulsed earlier in this boot: nothing more
   kNothing = 3,      // nothing to do: never started, and the sleep before left it down
-  kStartAndAsk = 4,  // never started in a boot that is not a wake from deep sleep: start the
-                     // library through the door, then ask (task p25-03)
+  kStartAndAsk = 4,  // never started in a boot that is not a wake from deep sleep, or in a wake
+                     // whose sleep left the modem awake by its line: start the library through
+                     // the door, then ask (tasks p25-03 and p26-03)
 };
 
 const char* describe(WayDown way);
@@ -165,7 +186,14 @@ class ModemCalls {
   // `woke_from_sleep`: whether this boot is a wake from deep sleep, which is also what decides
   // whether the library pulses the line itself when it is started (WalterModem.cpp, `begin()`).
   ModemCalls(interfaces::ModemResetLine& line, interfaces::Clock& clock, bool woke_from_sleep)
-      : line_(line), clock_(clock), woke_from_sleep_(woke_from_sleep) {}
+      : line_(line),
+        clock_(clock),
+        line_ok_(false),
+        must_not_ask_(false),
+        woke_from_sleep_(woke_from_sleep),
+        left_awake_(false),
+        awaiting_down_(false),
+        down_answered_(false) {}
 
   // May the library be asked anything at all. False from the first call that was not answered.
   bool mayAsk() const { return !unanswered_.happened; }
@@ -185,6 +213,20 @@ class ModemCalls {
   // makes the take-down's call through the door, and where it is kStartAndAsk the library's start
   // before it - and end() does the rest if either goes unanswered.
   WayDown wayDown(bool library_started);
+
+  // **The sleep before this boot left the modem awake by its line** (the table's row 7, task
+  // p26-03): said by the sleep, from the retained record, before it asks for the way down. It
+  // changes one answer of wayDown() - a wake from deep sleep that never started the library -
+  // and nothing else.
+  void leftAwake() { left_awake_ = true; }
+  bool wasLeftAwake() const { return left_awake_; }
+  // **The modem is down by its own answer**: the last wayDown() said to ask, and the take-down
+  // that followed it - `setOpState`, the one call both of the door's users make there - came
+  // back answered. False from the next wayDown() until that one's answer, and false for ever
+  // where the way was the line. It is what takes the retained word back.
+  bool downAnswered() const { return down_answered_; }
+  // The answer of the last wayDown(), for the journal's line.
+  WayDown lastWayDown() const { return static_cast<WayDown>(last_way_); }
 
   // **The library must not be asked in this boot, and has not been** (the table's row 6): said by
   // the wake that follows two ended from outside inside a call that never returned
@@ -214,6 +256,8 @@ class ModemCalls {
  private:
   // The line, once a boot.
   bool pulseOnce();
+  // The table, and nothing kept of the answer.
+  WayDown decideWayDown(bool library_started);
 
   interfaces::ModemResetLine& line_;
   interfaces::Clock& clock_;
@@ -225,9 +269,16 @@ class ModemCalls {
   std::uint32_t asked_ = 0;
   std::uint32_t not_asked_ = 0;
   std::uint8_t line_pulses_ = 0;
-  bool line_ok_ = false;
-  bool must_not_ask_ = false;
-  bool woke_from_sleep_;
+  std::uint8_t last_way_ = static_cast<std::uint8_t>(WayDown::kNothing);
+  // One byte of bits and not six bools: this object is in main/'s static storage, and every byte
+  // of that moves the heap the 20 kB kept scratch comes out of (tools/heap_at_start.py). With the
+  // two bytes above it the word these four share is the one the four bools had.
+  bool line_ok_ : 1;
+  bool must_not_ask_ : 1;
+  bool woke_from_sleep_ : 1;
+  bool left_awake_ : 1;
+  bool awaiting_down_ : 1;   // wayDown() said to ask, and the take-down has not come back yet
+  bool down_answered_ : 1;
 };
 
 }  // namespace uplink

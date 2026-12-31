@@ -224,7 +224,10 @@ cost about 8 mA for as long as the unit slept, so the unit **restarts once**, st
 afresh for a few seconds only to tell it to go to sleep, and then sleeps the rest of its interval;
 the next wake comes when it would have come anyway. One wake is lost and nothing else. `journal`
 has a line for that extra start (`one boot more to put it down by a call`) and `reboots` names it;
-it is not counted as a wake. `lte` and the journal name the command (`the modem did
+it is not counted as a wake. If the modem does not answer in that start either, the unit sleeps
+with its modem awake, says so (`the modem is awake through this sleep`), and every wake after it
+asks the modem to go to sleep before its own sleep - also a wake the battery keeps from the modem -
+until the modem answers. `lte` and the journal name the command (`the modem did
 not answer …`), the wake's line ends `nothing sent: a modem call was not answered`, and a unit that
 says it at most wakes has a modem or a network worth looking at. A connection the far end simply
 refuses is not this, and costs nothing but the call.

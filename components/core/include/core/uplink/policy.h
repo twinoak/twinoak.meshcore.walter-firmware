@@ -398,6 +398,12 @@ class UplinkPolicy {
   void modemMustNotBeAsked() {
     if (calls_ != nullptr) calls_->mustNotAsk();
   }
+  // **The sleep before this boot left the modem awake by its line** (task p26-03,
+  // core/uplink/modem_calls.h, row 7): the sleep's word, read from the retained wake record. It
+  // reaches the take-down, which then starts the library to ask where it would have done nothing.
+  void modemWasLeftAwake() {
+    if (calls_ != nullptr) calls_->leftAwake();
+  }
   // The one call of this boot that was not answered, or nullptr when every call was.
   const Unanswered* unanswered() const {
     return calls_ != nullptr && calls_->unanswered().happened ? &calls_->unanswered() : nullptr;

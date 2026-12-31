@@ -380,7 +380,9 @@ void FakeModem::takeDown() {
       // start, which is what a reset costs here.
       ModemLibrary::Call begin(&library, "begin");
       if (!begin.goesOn()) return;
-      clock_.advance(reset_cost_ms);
+      // ... and in a wake from deep sleep - one whose sleep left the modem awake by its line,
+      // task p26-03 - it resets nothing: `AT` and the two reports (WalterModem.cpp, `begin()`).
+      if (!library.calls->wokeFromSleep()) clock_.advance(reset_cost_ms);
       library_started_ = true;
     } else if (last_way_down != core::uplink::WayDown::kAsk) {
       return;

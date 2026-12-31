@@ -207,6 +207,44 @@ void Sleep::journalPutDownLost() {
   (void)journal_->append(update::kind::kModemPutDown, bytes, kPutDownPayloadBytes);
 }
 
+// -- a modem left awake by its line, remembered (task p26-03) --------------------------------------
+
+void Sleep::modemDown() {
+  // What the sleep before left: the rule cannot read the retained record, and a wake from deep
+  // sleep that never started the library does nothing for its modem unless it is told (row 7).
+  if (wake_.modemLeftAwake()) uplink_.modemWasLeftAwake();
+  uplink_.takeDown();
+  // The one thing that takes the word back: a take-down the modem answered.
+  const uplink::ModemCalls* calls = uplink_.calls();
+  if (calls == nullptr || !calls->downAnswered()) return;
+  if (!wake_.modemWentDownByAsking() || journal_ == nullptr) return;
+  LeftAwakePayload p{};
+  p.what = LeftAwake::kDown;
+  p.way = calls->lastWayDown();
+  p.wakes = wake_.info().wakes;
+  std::uint8_t bytes[kLeftAwakePayloadBytes];
+  encodeLeftAwake(p, bytes);
+  (void)journal_->append(update::kind::kModemLeftAwake, bytes, kLeftAwakePayloadBytes);
+}
+
+void Sleep::rememberAModemLeftAwake() {
+  // This boot is going to sleep - not to the restart of row 4 - and its line was pulsed: by a
+  // call that was not answered where there was no restart to take (row 5), or because the modem
+  // must not be asked (row 6). Nothing was asked after the pulse, so the modem is awake.
+  const uplink::ModemCalls* calls = uplink_.calls();
+  if (calls == nullptr || calls->linePulses() == 0 || calls->downAnswered()) return;
+  if (!wake_.modemGoesToSleepAwake() || journal_ == nullptr) return;  // said once
+  const uplink::Unanswered* none = uplink_.unanswered();
+  LeftAwakePayload p{};
+  p.what = LeftAwake::kLeft;
+  p.way = none != nullptr ? uplink::WayDown::kLineAlready : uplink::WayDown::kByLine;
+  p.call = none != nullptr ? uplink::callNumber(none->call) : uplink::kCallNone;
+  p.wakes = wake_.info().wakes;
+  std::uint8_t bytes[kLeftAwakePayloadBytes];
+  encodeLeftAwake(p, bytes);
+  (void)journal_->append(update::kind::kModemLeftAwake, bytes, kLeftAwakePayloadBytes);
+}
+
 SleepResult Sleep::putDown() {
   SleepResult r{};
   const std::uint32_t owed_s = wake_.lastSleepAskedS();
@@ -218,7 +256,8 @@ SleepResult Sleep::putDown() {
   // library, so the way down is *start it and ask* (core/uplink/modem_calls.h, row 3): two calls
   // through the door and nothing else. Where one of them is not answered the door has the line
   // pulsed before it returns, and that is all that is left to do: this boot never restarts.
-  uplink_.takeDown();
+  // An answer takes back the word a sleep with the modem awake left (task p26-03).
+  modemDown();
   const uplink::Unanswered* none = uplink_.unanswered();
 
   // 2. What was left of the sleep the wake before had decided: its seconds less this boot's, to
@@ -247,6 +286,9 @@ SleepResult Sleep::putDown() {
     (void)journal_->append(update::kind::kModemPutDown, bytes, kPutDownPayloadBytes);
     r.journalled = true;
   }
+  // ... and where it was not answered, this sleep has the modem awake, and that is remembered
+  // for the wakes after it (task p26-03; the table's row 5).
+  rememberAModemLeftAwake();
 
   // 4. The pads, the seconds for the wake on the other side to read, the chip's watchdog off,
   // and the sleep - a wake's own steps 5 to 7. The wake's entry and the record of where a wake
@@ -380,7 +422,11 @@ SleepResult Sleep::sleepFor(std::uint32_t seconds, const power::Decision& decisi
   // and at a boot that is not a wake from deep sleep and never started the library - the modem is
   // not reset with the chip - the library started and asked (task p25-03), or the line where the
   // wake said the modem must not be asked. Every row and why: core/uplink/modem_calls.h.
-  uplink_.takeDown();
+  //
+  // **And a wake whose sleep before left the modem awake by its line asks whatever kept it from
+  // the modem** (task p26-03, row 7): the band, the backoff, a step that did not run. The
+  // library is started for the take-down and for nothing else of this wake.
+  modemDown();
   // ... and what the journal keeps of a call that was not answered, the take-down's included:
   // which call, in which wake, that the modem was reset by its line. Once a boot.
   journalUnanswered();
@@ -405,6 +451,11 @@ SleepResult Sleep::sleepFor(std::uint32_t seconds, const power::Decision& decisi
     // On a board that did not return. On the host it does, and the wake is over all the same.
     return r;
   }
+
+  // 4c. **This boot sleeps, and its line was pulsed: the modem is awake through the sleep**
+  // (task p26-03; rows 5 and 6). Written down for the wakes after it, which ask until one
+  // take-down is answered.
+  rememberAModemLeftAwake();
 
   // 5. The pins safe, and then held (§2 rules 1 and 5), with the radio's line given the chip's
   // pull-up when it is to wake us.
