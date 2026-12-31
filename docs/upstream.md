@@ -231,6 +231,52 @@ method, is `docs/library.md` in the exit-node repository (§11 of it is this
 firmware's own mapping, interface by interface); the page for how it fits into
 this firmware is [`ARCHITECTURE.md`](ARCHITECTURE.md) §13.
 
+## The modem library, and the one patch on it
+
+The other library this firmware is built against is `dptechnics/walter-modem`, QuickSpot's driver
+for the Walter's modem. It is public and in the component registry, so it arrives the ordinary
+way: `components/modem/idf_component.yml` pins it to exactly **1.5.0**, `dependencies.lock` holds
+the hash of its files, and the component manager fetches it into `managed_components/`, where
+nothing edits it. Nothing watches it for releases; a bump is a task.
+
+**One file of it is not compiled as it comes** (task p26-01, 31 December 2026).
+`src/WalterModem.cpp` is compiled from a copy in the build directory with
+[`components/modem/patches/walter-modem-1.5.0/parser-keeps-the-ok.patch`](../components/modem/patches/walter-modem-1.5.0/parser-keeps-the-ok.patch)
+applied: two changes in `_parseRxData`, the library's receive parser. At 1.5.0 a read of the UART
+that ended between the CR and the LF after a payload made the parser queue the answer with the
+lone CR and open the next buffer with the LF, so the command task was handed `\n\r\nOK` where it
+should have been handed `OK`, and a receive whose bytes had all come was given up after thirty
+seconds. On a board that was no chance: the driver hands bytes over 120 at a time, and every read
+of 100, 220, 340, 460, 580, 700, 820 or 940 bytes lost its `OK` - the hourly claim's last read, and
+the whole `observations` answer, among them. The patch completes a CRLF split over two reads
+(upstream's own lines, from its 1.6.0) and takes a buffer for complete only when it *ends* in
+CRLF. Why a patch and not 1.6.x: upstream's mend came with a rewritten receive path, changed TLS
+and changed pool memory, which is a sync of its own.
+
+Three things keep it one patch on upstream's library and not a library of our own, and
+`tools/modem_patch.py` is all three (rail R28 holds `tools/verify.sh` to running them):
+
+| | |
+|---|---|
+| `modem_patch.py apply` | the only thing that makes the patched file: exactly, refused unless the library's file is the one the patch was made against and the result is the one the `PIN` beside the patch names. The firmware build exchanges the one source in the library's target with it (`tools/cmake/patched_walter_modem.cmake`), and the host tests lift the parser out of its output |
+| `modem_patch.py check` | **what is built is upstream's 1.5.0 and the patch and nothing else**: every file under `managed_components/dptechnics__walter-modem`, hashed as the component manager hashes a component, against the hash in `dependencies.lock`; the one file before and after the patch. In `verify.sh`'s `deps` step, before anything is compiled |
+| `modem_patch.py built` | the build's own `compile_commands.json`: the patched file compiled once, as part of the library; its other six sources from `managed_components/`; upstream's `WalterModem.cpp` nowhere. In the `build` step, with every source's path and hash in `out/verify/build.log` |
+
+**The test** is `host_test/modem-library/`: the library's own parser, lifted by name out of the
+file the firmware compiles, fed the modem's answers cut into reads in every way a UART can -
+the record of 31 December, the board's rhythm for every read length from 1 to 1500, a forced cut at
+every position, cuts by a seeded generator. ctest runs it twice: `modem_library` on the patched
+file, where every case passes, and `modem_library_as_upstream_has_it` on the registry's, which is
+**held to failing**. Its last two cases name what 1.5.0 does not hold, patched or not: a line glued
+to a send's prompt.
+
+**How the patch is dropped.** The day the pin moves to 1.6.0 or later the patch goes and the test
+stays. `modem_library_as_upstream_has_it` will say so by itself - it begins to pass, which fails
+the build - and what goes with the patch is listed in
+[the patch directory's own page](../components/modem/patches/walter-modem-1.5.0/README.md). The
+library's licence (DPTechnics, five clauses) is why that one directory carries a notice of its
+own: the patch holds lines of the library.
+
 ## The pin's history
 
 | Tag | Commit | When | Why |

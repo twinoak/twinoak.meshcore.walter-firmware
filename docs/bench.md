@@ -3711,6 +3711,54 @@ to be walked as it is written where it stands:
 | a unit switched off and on is heard within two minutes (§33) | **kept** | not walked |
 | a day of hourly sleeps with no watchdog boot in the journal (§34) | **kept** | three hours on the unit in service is not a day |
 
+## 37. A receive keeps its OK
+
+From task p26-01. On v0.1.19 a receive whose bytes had all come was given up after thirty seconds
+whenever its answer was 100, 220, 340, 460, 580, 700, 820 or 940 bytes long: the modem library's
+parser lost the `OK` after it (`tasks/phase-26/README.md`; [`upstream.md`](upstream.md), *The modem
+library, and the one patch on it*). The library is now built with two changes in that parser.
+**They were tested on the host only, on the library's own source, with the modem's answers cut
+into reads in every way a UART can. No board has run them, and the host knows the board's reads
+only by a model: one byte, then what the driver had, 120 at a time.** By cable type the command;
+without one, *Fetch now* on meshmaster.dk's Diagnostics tab gives the same lines, in the section
+named in brackets.
+
+- [ ] ★ **The unit at the desk holds its radio's apply** (the unit that was handed job 112143 five
+      times on 31 December and held it never). After this release is on it: *Offer and apply* of
+      the radio's image. The claim that hands the apply over is held - `agent jobs` [`jobs`] names
+      the job, and the job's page on meshmaster.dk leaves *leased* for *running* in the same
+      check-in. `agent calls` [`calls`] for that wake has **no** `a receive failed after 30010 ms:
+      nothing answered, the library gave up on the command`.
+
+- [ ] ★ **The unit in service runs its own hour** (v0.1.19 lost the first hand-over after the
+      slot four times of four). Over three hours: each hour's `status` and `telemetry` of the
+      unit's own repeater are *done* by this unit at its first check-in after 25 past, and not by
+      the neighbouring exit node at their second attempt. `journal` [`journal`] has no ``the modem
+      did not answer `socketReceive` `` and `reboots` [`restarts`] no `to put the modem down by a
+      call, before the sleep` in those hours.
+
+- [ ] **`calls` in a report shows no receive unanswered** (both units, a day). Every `a receive
+      returned N bytes` has its `N`; where `N` is 100, 220, 340, 460, 580, 700, 820 or 940 - or
+      one less - the line after it is the next call and not a failure. Those are the lengths that
+      could not be read at all before; write down which of them were seen.
+
+- [ ] **That 120 is the board's number.** It was read off two lengths that failed (220 and 820),
+      not off the UART driver, and nothing on this release fails any more to read it from. What
+      can still be read is v0.1.19's own record: on meshmaster.dk, every report of a unit on
+      v0.1.19 whose `calls` has `it asked for N bytes, with N announced and not yet read; the
+      library's response held a receive's answer counting N bytes`. **Every such `N` should be
+      one of 99 + 120 k or 100 + 120 k** for an `N` of three digits (219, 220, 339, 340 ...), and
+      of 98 + 120 k or 99 + 120 k for four (1058, 1059 ...). The host model loses both of each
+      pair - the README of pile 26 lists the second of each only. An `N` outside that list means
+      the lumps are not 120, or not always: bring it back with the rings above it.
+
+- [ ] **A line glued to a send's prompt** is the one thing the library's parser still does not
+      hold, patched or not (`host_test/modem-library/`, the two cases named *NOT HELD*): an event
+      the modem raises in the instant between `> ` and the bytes it waits for, with a read ending
+      inside the event's first two bytes, is lost. Nothing to walk; if `agent calls` ever shows a
+      send answered and a close or a ring that the next call did not know of, this is where to
+      look first.
+
 ## What to bring back
 
 Every named constant this firmware carries that **no measurement has settled** - the ones the

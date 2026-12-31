@@ -1110,6 +1110,12 @@ The modem (`walter-modem`) behind an interface: power up, check the SIM, attach 
 network's time, signal quality; power-saving modes; a taxonomy of failures (no SIM, not
 registered, no data, no route) with a backoff for each. Every modem call has a timeout.
 
+The library is the registry's 1.5.0 with **one patch on its receive parser** (task p26-01): at
+1.5.0 a receive of certain lengths lost the `OK` that ends it, every time, on a board.
+[`upstream.md`](upstream.md), *The modem library, and the one patch on it*, says what the patch
+is, how a build gets it and what checks that nothing else of the library moved; the parser itself
+is tested on the host from the library's own source (`host_test/modem-library/`).
+
 As built (task p3-01): `interfaces/uplink.h` is the *steps* - is the modem there, the SIM, the RAT,
 the context, the radio on, attach, registration, packet data, and the four things worth asking once
 it is up (the time, the signal, the identity, what power saving was granted) - each taking a

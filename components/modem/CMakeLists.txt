@@ -1,6 +1,9 @@
 # modem/ - the Walter's LTE modem behind interfaces/' uplink (docs/ARCHITECTURE.md §1, §9). The library,
 # dptechnics/walter-modem, is a managed component this component's idf_component.yml names at
 # exactly one version; the component manager adds it to this component's requirements itself.
+# It is built with one patch (task p26-01): patches/walter-modem-<version>/ beside this file is
+# the patch, tools/modem_patch.py applies and checks it, and the top-level CMakeLists.txt puts the
+# patched file in the library's target. Nothing of that is done here.
 #
 # This is the only component of this firmware that names a WalterModem symbol
 # (tools/verify.sh checks it). It is thin: every method of include/modem/walter_uplink.h is the

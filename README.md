@@ -197,7 +197,8 @@ enforced by the build — and it is tested on the host by `host_test/` (CMake +
 sanitizers, with fakes and simulators that make things go wrong). `components/interfaces/` is what
 `core/` asks of the world, `components/platform/` the ESP-IDF answers — kept thin enough that
 reading them is the test — `components/modem/` the LTE modem (`dptechnics/walter-modem`, a managed
-component pinned in `dependencies.lock`), and `main/` the start-up that constructs the real things.
+component pinned in `dependencies.lock`, built with the one patch of `components/modem/patches/`:
+[`docs/upstream.md`](docs/upstream.md)), and `main/` the start-up that constructs the real things.
 `components/agent/` is this firmware's half of the agent library's seams — the mesh over the box
 link, the uplink over HTTPS, the platform, the identity and the firmware jobs — and is logic too:
 the same flags, the same no-ESP-IDF rule, the same host tests.
@@ -224,7 +225,7 @@ findings go into each phase's `FOLLOWUPS.md`, tagged with the task that must pic
 | | |
 |---|---|
 | Module | QuickSpot Walter: ESP32-S3, 16 MB flash, Sequans GM02SP (LTE-M / NB-IoT) |
-| Built with | ESP-IDF v5.5.5 in Espressif's Docker image, pinned by digest (`tools/idf-image.txt`); the `walter-modem` component at 1.5.0 |
+| Built with | ESP-IDF v5.5.5 in Espressif's Docker image, pinned by digest (`tools/idf-image.txt`); the `walter-modem` component at 1.5.0, with one patch on its receive parser |
 | Verified by | `tools/verify.ps1` — the rails, the host tests, the release tooling, the firmware build and a dry-run release, in that image; CI runs the same script |
 | Flashed | at a bench: its own USB-C. In service: by itself, A/B, with rollback |
 | Released as | a GitHub Release, published by pressing *Run workflow* |
@@ -314,8 +315,16 @@ assertions that are about every test in the suite rather than one, and the two s
 | no job a finished wake claimed is left leased | a result the server would not take is kept in flash across the sleep and posted by the next wake that reaches one |
 | slowly, and within limits | everything the supervisor does to the repeater has a wait, a backoff and a daily cap |
 | the agent core is a copy and keeps its boundary | every file of `components/agent-core/` and `host_test/agent-core/` byte for byte what its manifest says, the pin in two places held equal, every `#include` in the library its own or ArduinoJson or the standard library, and no store, no file system and no way of skipping certificate verification in either tree |
+| the modem library is the registry's, and one patch | `walter-modem` is fetched at the pin and never edited; one file of it is compiled with `components/modem/patches/` applied, and what is built is checked to be upstream's version and that patch and nothing else — every file against the hash in `dependencies.lock` before the build, the build's own list of sources after it |
 
 ## Licence
 
 MIT — [`LICENSE`](LICENSE). The modem library (`dptechnics/walter-modem`) has its own licence,
 which allows this use because the firmware runs on a Walter.
+
+**One directory of this repository is under that licence and not this one:**
+[`components/modem/patches/walter-modem-1.5.0/`](components/modem/patches/walter-modem-1.5.0/README.md),
+the patch this firmware builds the library with. A patch holds lines of what it patches; those
+lines are DPTechnics bv's, their notice is beside them, and their licence (five clauses: source
+may be passed on changed, with the notice kept, for use with a Walter board) is what applies
+there.
