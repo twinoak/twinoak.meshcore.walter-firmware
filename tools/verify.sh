@@ -9,7 +9,10 @@
 #                 with its fixtures (cryptography pinned in tools/requirements-verify.txt)
 #   deps          idf.py reconfigure                          - the managed components resolved
 #                 into managed_components/ before anything compiles against them (task p4-01:
-#                 host_test/ builds agent-core against the ArduinoJson the board gets)
+#                 host_test/ builds agent-core against the ArduinoJson the board gets); then
+#                 tools/modem_patch.py check - the modem library there is the registry's at the
+#                 pin, and with the one patch of components/modem/patches/ it is what gets built
+#                 (task p26-01; the build step reads the same back out of the build)
 #   host-tests    tools/check_rails.py, then host_test/ under ASan+UBSan, ctest
 #                 - **the rails** first (task p3-06: one entry per rail, the greps that used to be
 #                 in this file among them - pin ownership, the dual adapter's selector, core/ and
@@ -280,6 +283,37 @@ step_deps() {
   echo "managed components: $(ls managed_components | tr '\n' ' ')"
   echo "--- dependencies.lock"
   cat dependencies.lock
+  # The modem library, as soon as it is there (task p26-01): what the firmware and the host tests
+  # are about to compile is the registry's walter-modem at the pin and the one patch of
+  # components/modem/patches/, and nothing else - every file of the library against the hash
+  # dependencies.lock holds, the one file before and after the patch.
+  echo "--- the modem library"
+  check_modem_library || return 1
+}
+
+# What is built is upstream's library at the pin and the patch and nothing else (task p26-01,
+# rail R28; docs/upstream.md, *The modem library, and the one patch on it*). tools/modem_patch.py
+# says how each half is held. One byte changed in managed_components/dptechnics__walter-modem, a
+# patch that no longer fits, or a PIN that no longer names the result: nothing is compiled.
+check_modem_library() {
+  if ! python tools/modem_patch.py check; then
+    echo "the modem library is not upstream's pinned version with the one patch: nothing is built"
+    echo "from it. tools/modem_patch.py's docstring says what is compared with what."
+    return 1
+  fi
+}
+
+# And the other side of the same rail, over the build just made: the firmware compiled the patched
+# file where the library has src/WalterModem.cpp, every other source of the library from
+# managed_components/, and upstream's own WalterModem.cpp nowhere - read from the build's
+# compile_commands.json, with each source's path and hash in the log.
+check_modem_library_built() {
+  local dir=$1
+  echo "== the modem library: which source was it built from?"
+  if ! python tools/modem_patch.py built --build-dir "$dir"; then
+    echo "the firmware was not built from the patched modem library"
+    return 1
+  fi
 }
 
 step_build() {
@@ -331,6 +365,8 @@ step_build() {
   local lib=$dir/esp-idf/dptechnics__walter-modem/libdptechnics__walter-modem.a
   if [ ! -f "$lib" ]; then echo "walter-modem was not built: $lib missing"; return 1; fi
   echo "walter-modem: $(ar t "$lib" | tr '\n' ' ')"
+  # ... from the registry's files and the one patched file (task p26-01).
+  check_modem_library_built "$dir" || return 1
   # The map names an object by its archive and its base name - `libcore.a(policy.cpp.obj)` - and
   # not by the path it was compiled from, so these are the two archives' names for them.
   grep -q "libmodem.a(walter_uplink.cpp.obj" "$dir/$PROJECT_NAME.map" || {

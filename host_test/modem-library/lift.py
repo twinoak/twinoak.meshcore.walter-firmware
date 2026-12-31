@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""Lifts the modem library's receive parser out of the file the board compiles (task p26-01).
+
+    python lift.py <WalterModem.cpp> <WalterModem.h> <out.inc>
+
+`walter-modem`'s `WalterModem.cpp` is five thousand lines over FreeRTOS, the UART driver and the
+rest of ESP-IDF, and cannot be compiled on a host. Its receive parser can: eight functions that
+touch nothing but a buffer pool, three words of state and one queue. This script copies those
+eight **by name and unedited** out of the source it is given - which host_test/CMakeLists.txt
+makes the same bytes the firmware build compiles (tools/modem_patch.py) - into one file that
+host_test/modem-library/library.cpp includes behind a small stand-in for the class
+(library_stand_in.h). So a change to the library's file is a change to what is tested, and no
+second copy of the parser lives in the repository: the output is in the build directory.
+
+Also lifted, for the same reason:
+
+  * the first two statements of `_processModemRSP`, which take one leading and one trailing CRLF
+    off a buffer before the command task reads a word of it: what the tests compare is a buffer
+    as the command task sees it, by the library's own lines;
+  * four numbers the parser is written around - the size of a response buffer, the number of
+    buffers in the pool, the largest read of the UART it takes, the elements of a command - read
+    from the library's own text and written as #defines. Two of them are Kconfig values with the
+    library's default as a fallback; this firmware's sdkconfig.defaults sets neither.
+
+Everything is found by name and must be found exactly once. A library that moved one of them
+stops the build here, with the name, rather than testing something else.
+"""
+
+import re
+import sys
+
+# The receive parser, in the order the library has it (`#pragma region UART_PROC_TASK`).
+FUNCTIONS = (
+    "_getFreeBuffer",
+    "_addATByteToBuffer",
+    "_addATBytesToBuffer",
+    "_queueRxBuffer",
+    "_getCRLFPosition",
+    "_checkPayloadComplete",
+    "_expectingPayload",
+    "_parseRxData",
+)
+
+# (name written to the output, the file it is read from, the pattern - one group, the number)
+NUMBERS = (
+    ("WALTER_MODEM_RSP_BUF_SIZE", "h", r"^#define WALTER_MODEM_RSP_BUF_SIZE (\d+)\s*$"),
+    ("WALTER_MODEM_COMMAND_MAX_ELEMS", "h", r"^#define WALTER_MODEM_COMMAND_MAX_ELEMS (\d+)\s*$"),
+    ("WALTER_MODEM_BUFFER_POOL_SIZE", "h", r"^CONFIG_UINT8\(WALTER_MODEM_BUFFER_POOL_SIZE, (\d+)\)\s*$"),
+    ("UART_BUF_SIZE", "cpp", r"^CONFIG_INT\(UART_BUF_SIZE, (\d+)\)\s*$"),
+)
+
+
+ANY_HEAD = re.compile(r"^[A-Za-z_][\w \*&:<>]*\bWalterModem::\w+\(")
+
+
+def fail(message):
+    sys.stderr.write("lift.py: %s\n" % message)
+    sys.exit(1)
+
+
+def function(lines, name):
+    """The lines of `<type> WalterModem::<name>(...) { ... }`: from the one line at column 0 that
+    defines it to the first line after it that is a closing brace at column 0. The library is
+    clang-formatted, so a function's last line is exactly that."""
+    head = re.compile(r"^[A-Za-z_][\w \*&:<>]*\bWalterModem::%s\(" % re.escape(name))
+    starts = [i for i, line in enumerate(lines) if head.match(line)]
+    if len(starts) != 1:
+        fail("WalterModem::%s is defined %d times in the library's source; it must be once"
+             % (name, len(starts)))
+    for end in range(starts[0] + 1, len(lines)):
+        if lines[end] == "}":
+            return starts[0], lines[starts[0]:end + 1]
+        if ANY_HEAD.match(lines[end]):
+            break
+    fail("WalterModem::%s runs into the next function with no closing brace at column 0" % name)
+
+
+def strip_statements(lines):
+    """The two statements `_processModemRSP` begins with, after its logging: the leading and the
+    trailing CRLF taken off the buffer."""
+    start, body = function(lines, "_processModemRSP")
+    first = [i for i, line in enumerate(body) if line.strip() == r"// Skip leading \r\n if present"]
+    last = [i for i, line in enumerate(body) if line.strip().startswith("WalterModemState result")]
+    if len(first) != 1 or not last or last[0] < first[0]:
+        fail("_processModemRSP no longer begins by taking the CRLFs off its buffer")
+    taken = body[first[0]:last[0]]
+    text = "\n".join(taken)
+    if text.count("buff->size -= 2;") != 2 or "memmove" not in text:
+        fail("the statements lifted from _processModemRSP are not the two that strip a CRLF")
+    return start + first[0], taken
+
+
+def main(argv):
+    if len(argv) != 4:
+        fail("usage: lift.py <WalterModem.cpp> <WalterModem.h> <out.inc>")
+    with open(argv[1], "r", encoding="utf-8", newline="") as f:
+        cpp = f.read().split("\n")
+    with open(argv[2], "r", encoding="utf-8", newline="") as f:
+        header = f.read().split("\n")
+    if any(line.endswith("\r") for line in cpp[:50]):
+        fail("%s has CRLF line endings; the library's file has none" % argv[1])
+
+    out = ["// Generated by host_test/modem-library/lift.py from the modem library's own source.",
+           "// Not edited, not kept: the functions below are the library's lines.",
+           ""]
+    for name, where, pattern in NUMBERS:
+        rx = re.compile(pattern)
+        found = [m.group(1) for m in (rx.match(line) for line in (header if where == "h" else cpp)) if m]
+        if len(found) != 1:
+            fail("%s is given %d times in the library; it must be once" % (name, len(found)))
+        out.append("#define %s %s" % (name, found[0]))
+    out.append("")
+    out.append('#include "library_stand_in.h"')
+    out.append("")
+
+    at = -1
+    for name in FUNCTIONS:
+        start, body = function(cpp, name)
+        if start < at:
+            fail("WalterModem::%s is not where the library had it, after the one before" % name)
+        at = start
+        out.append("// WalterModem.cpp:%d" % (start + 1))
+        out.extend(body)
+        out.append("")
+
+    start, taken = strip_statements(cpp)
+    out.append("// WalterModem.cpp:%d, the first statements of _processModemRSP" % (start + 1))
+    out.append("void lifted_strip_as_the_command_task_does(WalterModemBuffer* buff)")
+    out.append("{")
+    out.extend(taken)
+    out.append("}")
+    out.append("")
+
+    text = "\n".join(out)
+    try:
+        with open(argv[3], "r", encoding="utf-8", newline="") as f:
+            if f.read() == text:
+                return 0
+    except OSError:
+        pass
+    with open(argv[3], "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

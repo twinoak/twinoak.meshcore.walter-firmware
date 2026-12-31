@@ -51,7 +51,7 @@ jobs:
             echo '```'
             cat out/verify/summary.txt 2>/dev/null || echo "no summary"
             echo
-            grep -E 'banner in image|descriptor in|application image is' out/verify/build.log out/verify/partitions.log 2>/dev/null || true
+            grep -E 'banner in image|descriptor in|application image is|walter-modem: src/WalterModem.cpp is built from' out/verify/build.log out/verify/partitions.log 2>/dev/null || true
             echo
             cat out/release/SHA256SUMS 2>/dev/null || true
             echo '```'

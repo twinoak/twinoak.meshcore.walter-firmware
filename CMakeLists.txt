@@ -27,3 +27,9 @@ option(WALTER_AGENT "the MeshMaster agent behind the backend seam" ON)
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(twinoak-walter)
+
+# The modem library is the registry's walter-modem at the pin with one patch (task p26-01): its
+# `src/WalterModem.cpp` is compiled from a patched copy in the build directory, and
+# managed_components/ is left as the component manager wrote it. After project(), when the
+# library's target exists; tools/cmake/patched_walter_modem.cmake is all of it.
+include(${CMAKE_CURRENT_LIST_DIR}/tools/cmake/patched_walter_modem.cmake)

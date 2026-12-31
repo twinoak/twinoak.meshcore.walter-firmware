@@ -5,5 +5,8 @@ dependencies:
   idf: ">=5.5.0"
   # The Walter's modem driver, from QuickSpot/walter-esp-idf via the component registry. Exactly
   # 1.5.0: the version the task names and the one whose source was read (tasks/phase-0/01).
+  # One file of it is compiled with a patch (task p26-01, patches/walter-modem-1.5.0/): moving
+  # this pin means moving or dropping that directory, and tools/modem_patch.py check refuses a
+  # build where the two disagree.
   dptechnics/walter-modem:
     version: "==1.5.0"

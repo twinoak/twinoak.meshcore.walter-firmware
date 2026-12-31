@@ -1,0 +1,42 @@
+walter-modem 1.5.0, src/WalterModem.cpp: the receive parser keeps the OK of a receive however the
+UART's bytes are cut into reads (twinoak.meshcore.walter-firmware, task p26-01, 31 December 2026).
+
+Two changes in WalterModem::_parseRxData, and nothing else of the library:
+
+  1. A CRLF split over two UART reads is completed as if it had arrived in one: when the buffer in
+     hand ends in CR and the next read begins with LF, that LF is taken alone. These are
+     upstream's own lines, from its 1.6.0 (QuickSpot/walter-esp-idf, pull request 183).
+  2. A buffer is complete when it ENDS in CRLF. 1.5.0 asks whether a CRLF stands anywhere after
+     the buffer's first two bytes, which the header line of a +SQNSRECV answer always has: so a
+     read that ended on the CR after the payload queued the buffer with that lone CR, and the LF
+     opened the next one, which the command task then saw as "\n\r\nOK" and not as "OK".
+
+Applied at build time by tools/modem_patch.py, exactly (no offset, no fuzz), to the file whose
+SHA-256 the PIN beside this file names. README.md in this directory says the rest; the lines
+below that are the library's are DPTechnics bv's, under the LICENSE in this directory.
+
+--- a/src/WalterModem.cpp
++++ b/src/WalterModem.cpp
+@@ -1381,7 +1381,11 @@
+     /* Receiving messages with undefined size (AT-commands, URCs, payloads with unknown size) */
+     /* We keep appending the message to the buffer until the CRLF is found. Queue when complete */
+     size_t crlfPos;
+-    if(_getCRLFPosition(message, rx_remaining, false, &crlfPos)) {
++    if(_parserData.buf && _parserData.buf->size > 0 &&
++       _parserData.buf->data[_parserData.buf->size - 1] == '\r' && message[0] == '\n') {
++      /* Complete a CRLF that was split over two UART reads (upstream 1.6.0, #183) */
++      message_len = 1;
++    } else if(_getCRLFPosition(message, rx_remaining, false, &crlfPos)) {
+       /* If we found a full CRLF, we can read until the end of it */
+       message_len += crlfPos + 2;
+     } else {
+@@ -1412,7 +1416,8 @@
+      * buffering, unless we are receiving a special prompt.
+      */
+     if(_parserData.buf && _parserData.buf->size > 2 &&
+-       _getCRLFPosition((const char*) _parserData.buf->data + 2, _parserData.buf->size - 2, true)) {
++       _parserData.buf->data[_parserData.buf->size - 2] == '\r' &&
++       _parserData.buf->data[_parserData.buf->size - 1] == '\n') {
+ 
+       /* Set a flag and continue buffering if the current message expects a binary payload, or the
+        * current message is payload and we expect more data */

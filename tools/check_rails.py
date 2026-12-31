@@ -24,7 +24,9 @@ refuse; `verify.sh` calls this instead. Two rails cannot be checked from the sou
 alone, because they are about a built image: R6 (the test key's bytes, the +TESTKEY stamp and the
 signing symbols), R22 (the heap at the moment the main task is created) and R23 (the release's
 factory image booted in the pinned image's QEMU before it is signed). The build and release steps
-of `verify.sh` do those, and their entries here hold *them* to doing it.
+of `verify.sh` do those, and their entries here hold *them* to doing it. R28 is the same kind: the
+modem library's files are not in the repository, so `verify.sh` checks them where they land and
+checks the build that used them.
 """
 
 import argparse
@@ -1665,6 +1667,119 @@ def rail_a_stall_is_armed_at_the_console(r):
     return r
 
 
+# ---- R28: the modem library built is the registry's at the pin, and one patch (task p26-01) ----
+
+# Until 31 December 2026 the modem library was compiled exactly as the registry has it, and what
+# held that was the component manager and the hash in dependencies.lock. Since task p26-01 one
+# file of it is compiled from a patched copy - two changes in its receive parser, without which a
+# receive of 100, 220, 340 ... bytes lost its OK on a board - and "a patched library" is the kind
+# of thing that quietly becomes "our own library". This rail is what keeps it one patch: the
+# check that every other byte is the registry's runs before anything is compiled, the check that
+# the build compiled the patched file runs after, the patch is exchanged in one place, and the
+# test that needs the patch is still held to failing without it.
+MODEM_PATCH_TOOL = "tools/modem_patch.py"
+MODEM_PATCH_CMAKE = "tools/cmake/patched_walter_modem.cmake"
+MODEM_PATCH_DIR = "components/modem/patches"
+MODEM_LIBRARY_TESTS = "host_test/modem-library"
+# A function of the library's receive parser, defined: what a second copy of it would contain.
+MODEM_PARSER_DEFINED = re.compile(r"\bWalterModem::_(parseRxData|expectingPayload|checkPayloadComplete)\s*\(")
+
+
+def rail_the_modem_library_is_the_pin_and_one_patch(r):
+    """Task p26-01, docs/upstream.md: `dptechnics/walter-modem` is fetched at the pin and never
+    edited where it lands; `src/WalterModem.cpp` alone is compiled from a copy with
+    components/modem/patches/ applied; what is built is upstream's version and that patch and
+    nothing else, checked over the library's files before the build and over the build after."""
+    # The patch, its pin and the library's notice, in one directory for one version.
+    base = os.path.join(ROOT, MODEM_PATCH_DIR)
+    versions = sorted(d for d in os.listdir(base) if os.path.isdir(os.path.join(base, d))) \
+        if os.path.isdir(base) else []
+    if len(versions) != 1:
+        r.broken("%s holds %d directories; one version of the library is patched, by one directory"
+                 % (MODEM_PATCH_DIR, len(versions)))
+        return r
+    here = "%s/%s" % (MODEM_PATCH_DIR, versions[0])
+    names = sorted(os.listdir(os.path.join(ROOT, here)))
+    patches = [n for n in names if n.endswith(".patch")]
+    r.problems(must_exist(here + "/PIN", here + "/LICENSE", here + "/README.md"),
+               "the patch's pin, the library's notice or the page that explains both is gone:")
+    if len(patches) != 1:
+        r.broken("%s holds %d patches (%s); the task's is one, and a second is a decision, not an "
+                 "addition" % (here, len(patches), ", ".join(patches) or "none"))
+    extra = [n for n in names if n not in ("PIN", "LICENSE", "README.md") and not n.endswith(".patch")]
+    r.problems(["%s/%s" % (here, n) for n in extra],
+               "something other than the patch, its pin, the notice and the page is beside them:")
+    r.looked_at("%s: %s, PIN, LICENSE, README.md" % (here, ", ".join(patches)))
+
+    # The pin is still exact, in the component's manifest; the tool holds the lock to it.
+    r.problems(must_contain("components/modem/idf_component.yml", 'version: "==%s"'
+                            % versions[0].replace("walter-modem-", "")),
+               "components/modem/idf_component.yml no longer pins the version the patch is for:")
+
+    # The tool can refuse, and is run on both sides of the build by the script that defines
+    # "verified" - the call sites, not the functions' names (R22 learned that).
+    r.problems(must_contain(MODEM_PATCH_TOOL, "def cmd_check", "def cmd_built", "def cmd_apply",
+                            "component_hash", "sha256_upstream", "sha256_patched", "return 1",
+                            "No offset, no fuzz"),
+               "%s no longer checks the library, the build or the patch's fit:" % MODEM_PATCH_TOOL)
+    r.problems(must_contain("tools/verify.sh", "python tools/modem_patch.py check",
+                            "check_modem_library || return 1",
+                            'python tools/modem_patch.py built --build-dir "$dir"',
+                            'check_modem_library_built "$dir" || return 1'),
+               "tools/verify.sh no longer checks the modem library before the build, or the build "
+               "after it:")
+    r.looked_at("tools/verify.sh: modem_patch.py check in the deps step, modem_patch.py built "
+                "over $BUILD/fw in the build step")
+
+    # One place exchanges the source, and it is included by the project.
+    r.problems(must_contain(MODEM_PATCH_CMAKE, "modem_patch.py apply", "PROPERTY SOURCES",
+                            "src/WalterModem.cpp", "FATAL_ERROR"),
+               "%s no longer exchanges the one source, or no longer stops when it cannot:"
+               % MODEM_PATCH_CMAKE)
+    r.problems(must_contain("CMakeLists.txt", "tools/cmake/patched_walter_modem.cmake"),
+               "the project no longer includes the file that puts the patch in the build:")
+    elsewhere = [(p, n, line) for p, n, line in
+                 grep(r"modem_patch\.py\s+apply|patched_walter_modem", ["CMakeLists.txt",
+                      "components/modem/CMakeLists.txt", "main/CMakeLists.txt"], code_only=True)
+                 if p != "CMakeLists.txt"]
+    r.problems(shown(elsewhere), "the patch is applied from a second place:")
+
+    # The host test runs the library's own lines, from the file the firmware compiles, and is
+    # still held to failing on the file as the registry has it.
+    r.problems(must_exist(MODEM_LIBRARY_TESTS + "/lift.py", MODEM_LIBRARY_TESTS + "/library.cpp",
+                          MODEM_LIBRARY_TESTS + "/library_stand_in.h",
+                          MODEM_LIBRARY_TESTS + "/test_the_parser_keeps_the_ok.cpp"),
+               "the host test of the library's parser is gone:")
+    r.problems(must_contain("host_test/CMakeLists.txt", "tools/modem_patch.py apply",
+                            "${MODEM_LIBRARY}/lift.py",
+                            "add_test(NAME modem_library COMMAND modem_library_tests",
+                            "modem_library_as_upstream_has_it PROPERTIES WILL_FAIL TRUE"),
+               "the host build no longer tests the patched file, or no longer holds the same "
+               "cases to failing on upstream's:")
+    r.problems(must_contain(MODEM_LIBRARY_TESTS + "/test_the_parser_keeps_the_ok.cpp",
+                            "the record of 31 December", "a read of every length from 1 to 1500",
+                            "one forced cut at every position", "cuts by a seeded generator",
+                            "A_READ_IN_THE_BOARDS_RHYTHM(220)", "NOT HELD by 1.5.0"),
+               "the parser's test no longer holds what task p26-01 wrote it for:")
+    # No second copy of the parser: its functions are defined in the library and nowhere here.
+    copies = []
+    for path in sources("components", "main", "host_test"):
+        text = without_comments(read(path))
+        for hit in MODEM_PARSER_DEFINED.finditer(text):
+            line = text.count("\n", 0, hit.start()) + 1
+            if path == MODEM_LIBRARY_TESTS + "/library.cpp" and "::_parseRxData(incoming" in text.splitlines()[line - 1]:
+                continue  # the one call of it, in the test's own hands
+            copies.append("%s:%d: WalterModem::_%s(" % (path, line, hit.group(1)))
+    r.problems(copies, "the library's receive parser is written down in this repository:")
+    r.looked_at("no definition of the library's parser under components/, main/ or host_test/; "
+                "the test lifts it from the build's own file")
+    r.says("held by tools/verify.sh over the library's files before the build (every file against "
+           "the component hash in dependencies.lock, the one file before and after the patch) and "
+           "over the build after it (compile_commands.json) - not reachable from the source alone "
+           "- and by ctest's modem_library and modem_library_as_upstream_has_it")
+    return r
+
+
 RAILS = [
     ("R1", "nRESET is never output-high", rail_reset_never_high),
     ("R2", "radio-facing pins are inputs before KILL; two resets a second apart", rail_kill_and_spacing),
@@ -1695,6 +1810,8 @@ RAILS = [
     ("R25", "nothing reaches the server between a step's command and its end", rail_quiet_in_a_step),
     ("R26", "no call into the modem library outside the one door", rail_one_door_to_the_modem),
     ("R27", "a stall is armed at the console and by nothing else", rail_a_stall_is_armed_at_the_console),
+    ("R28", "the modem library built is the registry's at the pin, and one patch",
+     rail_the_modem_library_is_the_pin_and_one_patch),
 ]
 
 
@@ -1982,7 +2099,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="the rails, in one place")
     parser.add_argument("--list", action="store_true", help="the table, nothing run")
     parser.add_argument("--verbose", "-v", action="store_true", help="what each rail looked at")
-    parser.add_argument("--only", metavar="ID", help="one entry (R1 ... R27, R3b, A, B)")
+    parser.add_argument("--only", metavar="ID", help="one entry (R1 ... R28, R3b, A, B)")
     args = parser.parse_args(argv)
 
     entries = RAILS + EXTRA

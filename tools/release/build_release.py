@@ -245,6 +245,19 @@ def modem_version():
     return match.group(1) if match else None
 
 
+def modem_patch(version):
+    """The patch this firmware builds that version of the modem library with, as a clause for
+    the notes - or nothing. The directory is components/modem/patches/walter-modem-<version>/
+    (task p26-01, docs/upstream.md); tools/verify.sh has checked by now that it is in the build."""
+    base = os.path.join(REPO, "components", "modem", "patches", "walter-modem-%s" % version)
+    if not version or not os.path.isdir(base):
+        return ""
+    names = sorted(n for n in os.listdir(base) if n.endswith(".patch"))
+    if not names:
+        return ""
+    return ", with %s (`components/modem/patches/`)" % " and ".join("`%s`" % n for n in names)
+
+
 # ------------------------------------------------------------------ the notes
 
 # The top of a release's body: the lines the tasks left in release-notes/unreleased/, in the order
@@ -287,7 +300,9 @@ def notes(manifest, files, facts, is_release, handwritten=None):
         "| Version | `%s` |" % version,
         "| Commit | `%s` |" % manifest["commit"],
         "| ESP-IDF | `%s` |" % (facts.get("idf_version") or "see tools/idf-image.txt"),
-        "| Modem library | `dptechnics/walter-modem` `%s` |" % (facts.get("modem_version") or "see dependencies.lock"),
+        "| Modem library | `dptechnics/walter-modem` `%s`%s |" % (
+            facts.get("modem_version") or "see dependencies.lock",
+            modem_patch(facts.get("modem_version"))),
         "| Box link | %d.%d (`spec/LINK-PROTOCOL.md`) |" % (manifest["link"]["major"], manifest["link"]["minor"]),
         "",
     ]

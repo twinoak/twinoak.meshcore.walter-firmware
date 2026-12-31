@@ -229,6 +229,8 @@ class TheManifest(ReleaseCase):
         # The ESP-IDF the image says it was built with, and the pinned modem library.
         self.assertIn("v5.5.5", text)
         self.assertIn("walter-modem", text)
+        # And the patch that library is built with (task p26-01): a release says so.
+        self.assertIn("with `parser-keeps-the-ok.patch` (`components/modem/patches/`)", text)
         # The box link this build speaks, from the one place that says it (build_release.LINK,
         # which the descriptor inside the image is held against).
         self.assertIn("%d.%d (`spec/LINK-PROTOCOL.md`)" % (build_release.LINK["major"], build_release.LINK["minor"]), text)

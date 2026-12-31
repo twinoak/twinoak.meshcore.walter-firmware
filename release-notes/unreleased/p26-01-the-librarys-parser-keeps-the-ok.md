@@ -1,0 +1,1 @@
+A reply from the server is no longer given up after thirty seconds when all of it had arrived. Until now a reply of certain lengths (100, 220, 340 bytes and so on) lost its end inside the modem's driver every time, so a unit did not take work it was handed: its hourly status and telemetry, or its radio's update. Tested on the host, on the driver's own code; not yet on a board.
