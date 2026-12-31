@@ -48,28 +48,24 @@ constexpr std::uint32_t kLibraryTimeoutMs = 30000;
 // (tasks/phase-10/FOLLOWUPS.md).
 constexpr std::size_t kAnswerBytes = 878;
 
-// 16 November's shape. The ring and the close are handed over by the library's event task while
-// the receive command is still out, which is the board's order; the scripted server is holding
-// the whole 878-byte answer the whole time, so **anything that asked the socket a second time
-// would be given it** - which is how "no second ask" is proved here rather than asserted.
+// 16 November's shape, on the modelled modem (net_bench.h): the ring, the read for what it
+// announced, and the close handed over by the library's event task while that read is still out,
+// which is the board's order. **Every command the modem was sent is in `socket().reads`**, asked
+// by the board's own loop - which is how "no second ask" is proved here rather than asserted.
+//
+// Without the close it is the other half of the fault: the event is never handed over at all,
+// which the library's eight-deep event queue really does (core/net/socket_rotation.h) and which a
+// close the rotation discounted as an older connection's debt looks exactly like from here.
 void theStall(NetBench& b, bool the_close_is_seen = true) {
-  b.server().serve("/agent/v1/observations", std::vector<std::uint8_t>(kAnswerBytes, 'x'));
-  b.socket().not_yet_receives = 3;
-  b.socket().not_yet_ms = 50;  // the board's kReceivePollMs
-  b.socket().receive_hangs_ms = kLibraryTimeoutMs;
-  b.socket().receive_state = 2;  // WALTER_MODEM_STATE_TIMEOUT: nothing answered at all
-  b.socket().receive_cme = -1;
-  b.socket().ring_after_ms = 120;
-  b.socket().ring_bytes = static_cast<std::uint16_t>(kAnswerBytes);
-  if (the_close_is_seen) {
-    b.socket().close_after_ms = 900;
-  } else {
-    // The other half of the fault: the close is never handed over at all, which the library's
-    // eight-deep event queue really does (core/net/socket_rotation.h) and which a close the
-    // rotation discounted as an older connection's debt looks exactly like from here.
-    b.socket().close_after_ms = 0;
-    b.socket().close_event_lost = true;
-  }
+  bench::aReceiveIsNeverAnswered(b, "/agent/v1/observations", 0, the_close_is_seen);
+}
+
+// The one command there was: for the whole answer, and not answered.
+void oneReadAndNoMore(NetBench& b) {
+  REQUIRE(b.socket().reads.size() == 1);
+  CHECK(b.socket().reads[0].asked == kAnswerBytes);
+  CHECK(b.socket().reads[0].unanswered);
+  CHECK_FALSE(b.socket().reads[0].before_a_ring);
 }
 
 Result postIt(NetBench& b) {
@@ -110,18 +106,21 @@ TEST_CASE("a receive that failed with the close seen: closed, after one command 
   CHECK(r.outcome == HttpOutcome::kClosed);
   CHECK(has(std::string(interfaces::describe(r.outcome)), "closed before the body was complete"));
 
-  // **No second command.** The server's whole answer is sitting in the script and a second ask
-  // would have been handed the first piece of it; not a byte of it was delivered, and the call
-  // holds no moment of an ask.
+  // **No second command**: one read reached the modem in the whole call, not a byte of the answer
+  // was delivered, and the call holds no moment of an ask.
+  oneReadAndNoMore(b);
   CHECK(b.socket().bytes_out == 0);
   CHECK(r.bytes == 0);
   const CallRecord& record = b.http.call_record;
   CHECK(countOf(record, CallMoment::kReadAgain) == 0);
   CHECK(countOf(record, CallMoment::kReceiveFailed) == 1);
-  // ... and the failed receive is the last thing in the record: nothing happened after it.
-  REQUIRE(record.steps() > 0);
+  // ... and the failed receive, with what it had asked for, is the last thing in the record:
+  // nothing happened after it.
+  REQUIRE(record.steps() > 1);
+  CHECK(record.step(record.steps() - 2).what == CallMoment::kReceiveFailed);
   const CallStep last = record.step(record.steps() - 1);
-  CHECK(last.what == CallMoment::kReceiveFailed);
+  CHECK(last.what == CallMoment::kAsked);
+  CHECK(last.asked == kAnswerBytes);
 
   // **One command timeout, not two.** This is the cost the task takes back: a call that fails
   // this way spends the library's 30 s once, where between p15-03 and p15-05 a second ask that
@@ -148,6 +147,7 @@ TEST_CASE("a receive that failed with no close seen: the socket failed, as it al
 
   CHECK(r.status == 0);
   CHECK(r.outcome == HttpOutcome::kSocketFailed);
+  oneReadAndNoMore(b);
   CHECK(b.socket().bytes_out == 0);
 
   const CallRecord& record = b.http.call_record;

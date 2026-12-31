@@ -1,0 +1,1 @@
+When the Walter updates itself and its radio is slow to answer, the server is now told how the update ended in that same wake, and not one wake later. The list of failed calls also says what went wrong when an answer began well and was not read to its end. Tested on a computer only; no board has run it yet.

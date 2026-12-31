@@ -600,8 +600,9 @@ and is not changed here; what this firmware adds is what goes round it.
 | 6 | the settings' report | the library's | when one is due |
 | 7 | `POST /agent/v1/jobs/claim`, then each job with its own calls (`progress`, `extend`, the firmware's files, a scanner's lines) and its result, and the claim again while the battery says so | the library's, and the jobs' | when the heartbeat said work waits |
 | 8 | `POST /agent/v1/observations`, a batch at a time | the library's | when the radio heard adverts |
+| 9 | **a result that became owed during the wake** — `POST /agent/v1/jobs/{id}/result` (task p26-04) | this firmware's | only in the wake of a trial that was still open at call 3's place - the radio had not said HELLO, or the heartbeat had failed - and is confirmed later in the same wake |
 
-**Nothing of this firmware's own is asked of the server after the library's wake has returned.**
+**Nothing else of this firmware's own is asked of the server after the library's wake has returned.**
 The trial's extra heartbeat (`beat()`, [`update.md`](update.md)) is the library's wake again and is
 asked for only while a trial's third condition is open.
 
@@ -634,8 +635,15 @@ owes nothing makes no first pass and makes the calls it always made, in the orde
   begins the same way: heartbeat, the result, and then the rest. It is not tried a second time in
   the same wake.
 - A trial that does **not end** in the steps after the first heartbeat (it is still waiting for
-  the radio's HELLO) has no result yet: the wake proper runs, step 9 ends the trial, and the
-  result is call 3 of the next wake.
+  the radio's HELLO) has no result yet, and the wake proper runs. When the trial is then confirmed
+  in the same wake - by the steps after the library's wake, or by step 9, which is also where a
+  trial ends whose first heartbeat failed and whose next was answered - **its result is call 9
+  of that wake** (task p26-04), over the wake's connection in the first case and one of its own in
+  the second. The door is the one call 3 goes through (`FirmwareJobs::postOwedResult()`): a post
+  that is taken settles the journal's entry, so no later wake posts it again; one that fails, or
+  that a receive lost earlier in the wake has shut the door on, leaves it owed, is not tried twice
+  in the wake, and is call 3 of the next. A trial that **rejects** itself posts nothing: it ends in
+  a restart, and the old image owes the rollback's result.
 
 ### One connection for a wake's calls (task p26-02)
 

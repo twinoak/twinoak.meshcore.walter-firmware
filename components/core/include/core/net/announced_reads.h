@@ -9,8 +9,10 @@
 // one shape: 815 bytes and 5 more reaching the modem some 20 ms apart, one read for 1500 out in
 // that window, and nothing for thirty seconds.
 //
-// The reading of it (`tasks/phase-25/README.md`; the library's parser read on 30 December 2026,
-// **not reproduced**, and the modem's side of it is not known): the library takes the count out of
+// **The cause was not here** (task p26-01): the library's parser lost the `OK` behind a payload of
+// certain lengths, 820 bytes among them, and v0.1.20 mended the parser (docs/upstream.md). The rule
+// below stayed because it is right whatever the parser does. What it was made from was this reading
+// of 30 December 2026 (`tasks/phase-25/README.md`), which did not hold: the library takes the count out of
 // the modem's `+SQNSRECV: <id>,<n>` line and then takes exactly `n` bytes as payload, whatever
 // they are, and looks for the `OK` after them (`WalterModem.cpp` at walter-modem 1.5.0,
 // `_expectingPayload` and `_parseRxData`'s branch for a payload of known size). A read for 1500
@@ -45,7 +47,7 @@
 //
 // And a receive that fails writes down what it had asked and what the count stood at, with what
 // the library's response held when it gave up (`core/net/call_record.h`, kAsked) - which is what
-// says, at the next failure, whether the reading above held.
+// said, on 31 December 2026, that the reading above did not hold.
 //
 // **This is the board's loop.** `components/modem/walter_tls.cpp` gives it the one thing that
 // needs the library - one `socketReceive` through the door - and the host tests' socket gives it

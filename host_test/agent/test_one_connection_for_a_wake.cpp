@@ -394,7 +394,8 @@ TEST_CASE("a call that fails on a kept connection after a byte of its answer is 
   INFO(said);
   // (`http 200`: the head had come, and the body was cut off behind it.)
   CHECK(holds(said, "heartbeat, wake "));
-  CHECK(holds(said, ", over a kept connection: http 200\n"));
+  CHECK(holds(said, ", over a kept connection: http 200, but its answer was not read to its end: "
+                    "the connection closed first\n"));
   CHECK(holds(said, "    it went over a connection kept from the call before it\n"));
   CHECK_FALSE(holds(said, "made again:"));
 }

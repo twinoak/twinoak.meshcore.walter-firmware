@@ -1,8 +1,8 @@
 // What a call that worked looks like, written down (task p15-07).
 //
-// `test_call_record.cpp` is the 8 November stall: the request goes out, the modem answers *nothing
-// buffered yet* to the polls, a ring announces the answer, the close arrives, and one command goes
-// unanswered for the library's whole 30 seconds. What could not be said was what is **different**
+// `test_call_record.cpp` is the 8 November stall: the request goes out, a ring announces the
+// answer, the read for it goes unanswered for the library's whole 30 seconds, and the close arrives
+// meanwhile. What could not be said was what is **different**
 // about a call that works. The config, the heartbeat, the claim and a job's result are answered at
 // every wake by the same server through the same code, and nothing was kept of them: does their
 // answer come in two pieces? does the server close behind it? when is the receive sent, against
@@ -73,17 +73,16 @@ constexpr const char* kRecordBeforeThisTask =
     "010302900101003200032c01004600012c0100000000000000000000000000000000000000000000"
     "000000000000000000000000000000000000000000000000000000000000000000000000000000";
 
-// The server's answer, and the modem under it, for a call that works: the response comes in
-// several pieces (`piece_bytes`), a ring is handed over while they are being read, and the close
-// at `close_after_ms` after the request went out.
-void aCallThatWorks(NetBench& b, std::size_t body_bytes, std::size_t piece_bytes,
-                    std::uint32_t close_after_ms) {
-  b.server().serve("/agent/v1/jobs/claim", std::vector<std::uint8_t>(body_bytes, 'j'));
-  b.socket().piece_bytes = piece_bytes;
-  b.socket().piece_ms = 20;
-  b.socket().ring_after_ms = 10;
-  b.socket().ring_bytes = static_cast<std::uint16_t>(body_bytes);
-  b.socket().close_after_ms = close_after_ms;
+// The server's answer, and the modelled modem under it (sim/fake_tls_socket.h), for a call that
+// works: 425 bytes reach the modem as 300, 100 and 25, twenty milliseconds apart, each with its
+// ring and each read as its ring is handed over; a read takes `ask_ms`; and the server's close is
+// handed over `close_gap_ms` and the library's own fifteen after the last piece.
+void aCallThatWorks(NetBench& b, std::uint32_t ask_ms, std::uint32_t close_gap_ms) {
+  bench::serveAnAnswerOf(b, "/agent/v1/jobs/claim", 425);
+  b.socket().modem_reads = true;
+  b.socket().arrivals = {{240, 300}, {20, 100}, {20, 25}};
+  b.socket().ask_ms = ask_ms;
+  b.socket().close_gap_ms = close_gap_ms;
 }
 
 Result theClaim(NetBench& b) {
@@ -101,9 +100,9 @@ Result theClaim(NetBench& b) {
 
 TEST_CASE("a call that worked: every receive's two times, and what the answer said of itself") {
   NetBench b;
-  // Pieces of 64 bytes, so there are several receives to place against the ring, and the close
-  // handed over 30 ms after the request went out - while the body is still being read.
-  aCallThatWorks(b, 300, 64, 30);
+  // Three pieces, so there are several receives to place against the rings, and the close handed
+  // over 5 ms behind the last ring - while the last read is still out.
+  aCallThatWorks(b, 20, 5);
   const Result r = theClaim(b);
   CHECK(r.status == 200);
   CHECK(r.outcome == HttpOutcome::kOk);
@@ -122,7 +121,7 @@ TEST_CASE("a call that worked: every receive's two times, and what the answer sa
     if (s.what != CallMoment::kData) continue;
     CHECK(s.took_known);
     CHECK_FALSE(s.took_or_more);
-    CHECK(s.took_ms == 20);        // the bench's piece_ms: one command, one round trip
+    CHECK(s.took_ms == 20);        // the bench's ask_ms: one command, one round trip
     CHECK(s.at_ms >= s.took_ms);   // it came back after it was asked
     // The sixth byte is a duration here and not a modem code: nothing reads it as one.
     CHECK_FALSE(s.had_cme);
@@ -132,6 +131,11 @@ TEST_CASE("a call that worked: every receive's two times, and what the answer sa
   const CallStep ring = firstOf(record, CallMoment::kRing);
   REQUIRE(ring.what == CallMoment::kRing);
   CHECK(ring.value == 300);
+  // Every read is for what was announced: the three rings' own lengths.
+  REQUIRE(b.socket().reads.size() == 3);
+  CHECK(b.socket().reads[0].asked == 300);
+  CHECK(b.socket().reads[1].asked == 100);
+  CHECK(b.socket().reads[2].asked == 25);
 
   // **What the answer said of itself**: the status, the framing, the bytes, the `Connection:
   // close` - and nothing else of any header.
@@ -140,7 +144,7 @@ TEST_CASE("a call that worked: every receive's two times, and what the answer sa
   CHECK(record.answerHadLength());
   CHECK_FALSE(record.answerWasChunked());
   CHECK(record.answerSaidClose());
-  CHECK(record.answerBytes() == 300);
+  CHECK(record.answerBytes() == r.bytes);
 
   const std::string said = wordsOf(record);
   INFO(said);
@@ -149,9 +153,10 @@ TEST_CASE("a call that worked: every receive's two times, and what the answer sa
   CHECK(has(said, "a ring: the modem announced 300 bytes"));
   CHECK(has(said, " (asked at +"));
   CHECK(has(said, "ms): a receive returned "));
-  CHECK(has(said,
-            "the answer: http 200, framed by a length, 300 bytes of body read, and it said "
-            "Connection: close"));
+  const std::string answer = "the answer: http 200, framed by a length, " +
+                             std::to_string(r.bytes) +
+                             " bytes of body read, and it said Connection: close";
+  CHECK(has(said, answer.c_str()));
   // The close arrived while the body was still being read, which is the one thing the numbers
   // above cannot say.
   CHECK(has(said, "the other end's close was handed over before the last byte was read"));
@@ -159,15 +164,7 @@ TEST_CASE("a call that worked: every receive's two times, and what the answer sa
 
 TEST_CASE("the failed receive says when it was asked too, in the same words") {
   NetBench b;
-  b.server().serve("/agent/v1/observations", std::vector<std::uint8_t>(878, 'x'));
-  b.socket().not_yet_receives = 3;
-  b.socket().not_yet_ms = 50;
-  b.socket().receive_hangs_ms = 30000;   // the library's command timeout
-  b.socket().receive_state = 2;          // WALTER_MODEM_STATE_TIMEOUT: nothing answered
-  b.socket().receive_cme = -1;
-  b.socket().ring_after_ms = 120;
-  b.socket().ring_bytes = 878;
-  b.socket().close_after_ms = 500;
+  bench::aReceiveIsNeverAnswered(b, "/agent/v1/observations");
   MemorySink sink;
   const Result r = b.client.post("https://server.example/agent/v1/observations",
                                  reinterpret_cast<const std::uint8_t*>("{}"), 2,
@@ -197,7 +194,7 @@ TEST_CASE("a chunked answer, and one framed by the close that comes after the la
   chunked.chunked = true;
   chunked.chunk_size = 60;
   b.server().files["/agent/v1/jobs/claim"] = chunked;
-  b.socket().close_after_ms = 30;
+  b.socket().modem_reads = true;
   {
     const Result r = theClaim(b);
     REQUIRE(r.status == 200);
@@ -213,13 +210,11 @@ TEST_CASE("a chunked answer, and one framed by the close that comes after the la
 
   // A body with neither framing header: it ends with the connection, so the close is what
   // completes it and is handed over **after** the last byte was read. One receive takes the whole
-  // of it, and the close comes at the next ask.
+  // of it, and the close ends the wait for more.
   sim::ServedFile until_close;
   until_close.bytes = bench::patternBytes(240, 2);
   until_close.no_length = true;
   b.server().files["/agent/v1/jobs/claim"] = until_close;
-  b.socket().piece_bytes = 1500;
-  b.socket().close_after_ms = 1;
   const Result r = theClaim(b);
   REQUIRE(r.status == 200);
   const CallRecord& record = b.http.call_record;
@@ -235,8 +230,7 @@ TEST_CASE("a chunked answer, and one framed by the close that comes after the la
 
 TEST_CASE("a receive whose command took longer than the byte it is kept in says so") {
   NetBench b;
-  aCallThatWorks(b, 300, 64, 0);
-  b.socket().piece_ms = 400;  // past kCallTookAtMost, which is one byte with the plus-one bias
+  aCallThatWorks(b, 400, 20);  // past kCallTookAtMost, which is one byte with the plus-one bias
   const Result r = theClaim(b);
   REQUIRE(r.status == 200);
   const CallRecord& record = b.http.call_record;
@@ -278,7 +272,7 @@ TEST_CASE("a record kept before this task still prints, and invents no time for 
 
 TEST_CASE("a record copied out of the live one holds everything, and the live one goes on") {
   NetBench b;
-  aCallThatWorks(b, 300, 64, 30);
+  aCallThatWorks(b, 20, 5);
   REQUIRE(theClaim(b).status == 200);
   CallRecord kept;
   kept.copyFrom(b.http.call_record);
@@ -287,10 +281,8 @@ TEST_CASE("a record copied out of the live one holds everything, and the live on
 
   // The next call overwrites the live record; the copy is untouched, which is the whole reason a
   // call that worked is copied out of it at all.
-  b.socket().not_yet_receives = 2;
-  b.socket().receive_hangs_ms = 30000;
-  b.socket().receive_state = 2;
-  b.socket().receive_cme = -1;
+  b.socket().arrivals.clear();
+  bench::aReceiveIsNeverAnswered(b, "/agent/v1/observations");
   MemorySink sink;
   (void)b.client.post("https://server.example/agent/v1/observations",
                       reinterpret_cast<const std::uint8_t*>("{}"), 2, "application/json",

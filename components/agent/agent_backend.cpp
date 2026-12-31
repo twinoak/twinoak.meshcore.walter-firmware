@@ -464,11 +464,11 @@ interfaces::Exchanged AgentBackend::exchange(const interfaces::BackendKnowledge&
                                              interfaces::BackendAnswer* out) {
   const interfaces::Exchanged ended = run(known, deadline_ms, out, nullptr);
   // **The exchange is over, and so is its connection** (task p26-02, core/net/http_over_tls.h).
-  // Every call of the wake above went over one connection where the server let it; nothing of
-  // this firmware's own is asked of the server after the library's wake has returned
+  // Every call of the wake above went over one connection where the server let it
   // (docs/cycle.md, *The order of a wake's calls*), and what follows may be step 9's update -
   // twenty minutes with the radio - so it is closed from this end here, on every way out of
-  // run(). The sleep's take-down would close it too; this is the same close, sooner.
+  // run(). The sleep's take-down would close it too; this is the same close, sooner. (A trial that
+  // step 9 confirms posts its result over a connection of its own: `trialConfirmed()`.)
   if (p_.server != nullptr) p_.server->hangUp();
   return ended;
 }
@@ -614,6 +614,9 @@ interfaces::Exchanged AgentBackend::run(const interfaces::BackendKnowledge& know
       the_wake_proper = false;
     }
   }
+  // A trial the first pass did not end - the radio has not said HELLO yet - may end below, and its
+  // result is then posted below. One that did end has had its post, taken or not.
+  const bool trial_open = p_.self != nullptr && p_.self->onTrial();
   if (the_wake_proper) report_ = p_.loop->wake(intent, budget);
   const bool ran = report_.why[0] == 0;
   if (p_.duty != nullptr) {
@@ -644,10 +647,13 @@ interfaces::Exchanged AgentBackend::run(const interfaces::BackendKnowledge& know
   // After the wake: the heartbeat is the trial's third condition (S-6), and a trial that only
   // waited for it is stepped to its end here rather than at step 9.
   //
-  // **Nothing is asked of the server from here on** (task p25-02). The result the Walter's own
-  // apply owes was posted here until that task; it goes before the wake proper now (above), and a
-  // trial that ends in these steps without an owed entry in the journal - `self switch` at the
-  // console - owes the server nothing.
+  // **Nothing is asked of the server from here on but one thing** (tasks p25-02 and p26-04). The
+  // result the Walter's own apply owes goes before the wake proper (above). A trial that was still
+  // waiting for the radio's HELLO then had nothing to post, and when it is confirmed in these
+  // steps its result goes now: late in the wake, where a receive that `observations` lost may have
+  // shut the door already, but a wake sooner than waiting for the next. It is not tried a second
+  // time in one wake (`trial_open`), and a post that fails leaves it owed as ever. A trial
+  // switched to at the console has no owed entry and owes the server nothing.
   //
   // A heartbeat that went out and did not come back is news for the trial too (task p14-05):
   // *the server was not reached* is a finding, and the one `check()` must be able to tell from
@@ -656,6 +662,10 @@ interfaces::Exchanged AgentBackend::run(const interfaces::BackendKnowledge& know
   if (report_.heartbeat == mm::StepOutcome::Done) {
     if (p_.trial != nullptr) p_.trial->heartbeatOk();
     stepTheTrialToItsEnd();
+    if (trial_open && p_.firmware != nullptr &&
+        p_.self->status().state == core::update::SelfState::kConfirmed) {
+      posted_owed = p_.firmware->postOwedResult();
+    }
   }
   (void)saveState();
   // ... the three counts of what flooded in this wake, added to the kept totals (task p14-02),
@@ -799,6 +809,23 @@ interfaces::Beat AgentBackend::beatOnce(std::uint64_t deadline_ms) {
   takeFloodCounts();
   if (p_.calls != nullptr) (void)p_.calls->save();
   return interfaces::Beat::kFailed;
+}
+
+// **A trial that step 9 confirmed leaves its result to be posted in the same wake** (task p26-04):
+// the seam's `trialConfirmed()` (interfaces/backend.h). The same door as the post after the first
+// heartbeat, `FirmwareJobs::postOwedResult()`, which posts what the journal holds as owed and
+// settles the entry - so the next wake finds nothing owed and posts nothing. The wake cycle asks
+// only for a trial that was still open when its step began, so a post the exchange tried and lost
+// is not tried again here.
+bool AgentBackend::trialConfirmed(std::uint64_t deadline_ms) {
+  if (!begun_ || p_.firmware == nullptr || p_.server == nullptr) return false;
+  p_.server->setDeadline(deadline_ms);
+  const bool posted = p_.firmware->postOwedResult();
+  // A call that failed goes into the store with the others, and the connection is closed as after
+  // every call the trial makes (beat(), above).
+  if (p_.calls != nullptr) (void)p_.calls->save();
+  p_.server->hangUp();
+  return posted;
 }
 
 // **What this wake's claim did to the bound on it** (task p16-06), asked of this seam after the
@@ -1133,6 +1160,34 @@ void AgentBackend::sayLocalDoor(interfaces::TextOut& out) const {
 // a receive that failed, and how often that brought the answer back. It said *35 since this unit
 // was made, 0 of them answered*, which is what settled the question; task p15-05 took the ask and
 // the line out again. A record kept by that firmware still prints its ask, from the record.
+namespace {
+
+// What went wrong with a call whose status line said 2xx, after `http 200, but `. Words of its own
+// and not `interfaces::describe()`'s: the longest of those would put the line past the console's
+// 200 bytes (task p9-04).
+const char* whyA2xxFailed(interfaces::HttpOutcome outcome) {
+  switch (outcome) {
+    // The answer came whole: a download whose bytes were then refused (the signature, the hash).
+    case interfaces::HttpOutcome::kOk: return "what it brought was refused";
+    case interfaces::HttpOutcome::kTimeout:
+      return "its answer was not read to its end: the deadline passed";
+    case interfaces::HttpOutcome::kClosed:
+      return "its answer was not read to its end: the connection closed first";
+    case interfaces::HttpOutcome::kSocketFailed:
+      return "its answer was not read to its end: the modem stopped answering for the socket";
+    case interfaces::HttpOutcome::kModemUnanswered:
+      return "its answer was not read to its end: the modem did not answer a receive";
+    case interfaces::HttpOutcome::kSinkStopped:
+      return "its answer was cut off: longer than this unit takes, or refused on the way";
+    case interfaces::HttpOutcome::kMalformed:
+    case interfaces::HttpOutcome::kTooLong:
+      return "its answer was not one this unit reads";
+    default: return "its answer was not read to its end";
+  }
+}
+
+}  // namespace
+
 void AgentBackend::calls(interfaces::TextOut& out) {
   if (p_.calls == nullptr) {
     say(&out, "agent calls: this build keeps no list of failed calls\n");
@@ -1184,7 +1239,15 @@ void AgentBackend::calls(interfaces::TextOut& out) {
     } else {
       std::snprintf(when, sizeof when, "no clock then");
     }
-    if (call.status != 0) {
+    if (call.status >= 200 && call.status < 300) {
+      // **A 2xx in a list of calls that failed says what failed** (task p26-04): on 31 December
+      // 2026 a claim whose answer the modem never finished stood here as `http 200` and nothing
+      // else, which reads as a success filed in the wrong place. The entry has always kept how far
+      // the transport got beside the status, so an entry written before this says it too.
+      sayf(&out, "  %lu. %s, wake %lu, %s%s: http %lu, but %s\n", static_cast<unsigned long>(i + 1),
+           callKindName(call.what), static_cast<unsigned long>(call.wake), when, over,
+           static_cast<unsigned long>(call.status), whyA2xxFailed(call.outcome));
+    } else if (call.status != 0) {
       sayf(&out, "  %lu. %s, wake %lu, %s%s: http %lu\n", static_cast<unsigned long>(i + 1),
            callKindName(call.what), static_cast<unsigned long>(call.wake), when, over,
            static_cast<unsigned long>(call.status));

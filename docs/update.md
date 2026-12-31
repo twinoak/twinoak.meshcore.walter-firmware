@@ -856,7 +856,9 @@ server it had never asked:
   owed and is the first thing after the heartbeat of every wake until it is. Until this task the
   post came after `observations`, the one call of a wake that fails on the unit in service, and
   on v0.1.18 that meant never: two applies read *failed* on meshmaster.dk on 30 December 2026 on
-  a unit running the image. `agent state` says of a wait laid aside for it `a result is owed`,
+  a unit running the image. **A trial that is confirmed later than that heartbeat**, because the
+  radio was slow to say HELLO, posts its result as soon as it is confirmed, in the same wake (task
+  p26-04). `agent state` says of a wait laid aside for it `a result is owed`,
   of a commit's result as of a rollback's.
 - **A heartbeat that fails is tried again while the window lasts.** The trial's own loop asks the
   backend seam for one more heartbeat — `interfaces::Beat`, and nothing else of a wake — each

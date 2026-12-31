@@ -111,20 +111,19 @@ void theNight(MeshBench& bench) {
   bench.agent.world.inService();
 }
 
-// **One route's receive hangs for the modem's command timeout**, as a failing observations post
-// does on this unit: the knob is the socket's and the route is the server's, so the script's own
-// hook is wrapped rather than replaced (`sim::FakeTlsSocket`, `receive_hangs_ms` - it overruns the
-// deadline, as the library's blocking call does).
+// **One route's answer is read and the library never says so**, for as long as `hangs_ms`, as a
+// failing observations post did on this unit: the knob is the socket's and the route is the
+// server's, so the script's own hook is wrapped rather than replaced (`sim::FakeTlsSocket`,
+// `loses_the_ok` - the read overruns the deadline, as the library's blocking call does). Every
+// other route's answer is read off the same modelled modem and comes back.
 void hangTheReceiveOn(MeshBench& bench, const std::string& suffix, std::uint32_t hangs_ms) {
   sim::FakeHttp& http = bench.agent.world.http;
   const std::function<bool(const sim::SeenRequest&, sim::ScriptedReply*)> before = http.server.on_request;
   http.server.on_request = [&http, before, suffix, hangs_ms](const sim::SeenRequest& request,
                                                              sim::ScriptedReply* reply) {
-    if (request.path.find(suffix) != std::string::npos) {
-      http.socket.receive_hangs_ms = hangs_ms;
-    } else {
-      http.socket.receive_hangs_ms = 0;
-    }
+    http.socket.modem_reads = true;
+    http.socket.loses_the_ok = request.path.find(suffix) != std::string::npos;
+    http.socket.lost_ok_ms = hangs_ms;
     return before ? before(request, reply) : false;
   };
 }

@@ -4,13 +4,14 @@
 // call fails, the request having gone out whole and been stored by meshmaster.dk, the call lasting
 // the modem library's 30-second command timeout, and nothing this firmware writes down saying what
 // the modem did in those thirty seconds. `core/net/call_record.h` is that record, and the shape
-// here is the 8 November shape: hundreds of asks answered *nothing buffered yet*, one command that
-// goes unanswered, and a ring and the close arriving while it hangs.
+// here is that call as a board on this firmware meets it: asks a second apart answered *nothing
+// buffered yet* while the server takes its time, the ring, the read it is answered with - which
+// goes unanswered - and the close arriving while it hangs.
 //
-// The asks themselves are the board's own receive loop (`components/modem/walter_tls.cpp`), which
-// the host cannot run - so the bench's socket says the same things to the same record, through the
-// four knobs `sim/fake_tls_socket.h` describes, and every call here goes through the firmware's own
-// HTTP/1.1 and client.
+// The asks are the board's own receive loop (`core/net/announced_reads.h`) over the modelled modem
+// of `sim/fake_tls_socket.h`, and every call here goes through the firmware's own HTTP/1.1 and
+// client. Until task p26-04 the socket quoted these moments to the record instead, in a shape no
+// board on this firmware could write.
 #include <doctest.h>
 
 #include <string>
@@ -58,22 +59,14 @@ CallStep firstOf(const CallRecord& record, CallMoment what) {
   return CallStep();
 }
 
-// The 8 November observations POST, as near as a host can be to it: a body of a few kB goes out,
-// the modem answers *nothing buffered yet* to the polls, the answer the server really sent is
-// never handed over, a ring announces 878 bytes and the close arrives while the one command hangs
-// for the library's 30 seconds.
+// The 8 November observations POST, as near as a host can be to it: the body goes out, the modem
+// has nothing for the asks a silent connection is given, a ring announces the 878 bytes the server
+// really sent, the read for them is never answered and the close arrives while that one command
+// hangs for the library's 30 seconds.
 constexpr std::uint32_t kLibraryTimeoutMs = 30000;
 
 Result theStall(NetBench& b, std::string* body_out) {
-  b.server().serve("/agent/v1/observations", std::vector<std::uint8_t>(878, 'x'));
-  b.socket().not_yet_receives = 4;
-  b.socket().not_yet_ms = 50;             // the board's kReceivePollMs
-  b.socket().receive_hangs_ms = kLibraryTimeoutMs;
-  b.socket().receive_state = 2;           // WALTER_MODEM_STATE_TIMEOUT: nothing answered at all
-  b.socket().receive_cme = -1;
-  b.socket().ring_after_ms = 120;
-  b.socket().ring_bytes = 878;
-  b.socket().close_after_ms = 900;
+  bench::aReceiveIsNeverAnswered(b, "/agent/v1/observations", 4);
   const std::string sent = "{\"observations\":[{\"id\":\"advert-of-a-repeater\"}]}";
   MemorySink sink;
   Options options;
@@ -119,8 +112,7 @@ TEST_CASE("the 30-second stall, written down: the not-yets, the failed receive, 
   const CallStep ring = firstOf(record, CallMoment::kRing);
   REQUIRE(ring.what == CallMoment::kRing);
   CHECK(ring.value == 878);
-  CHECK(ring.at_ms >= 120);
-  CHECK(ring.at_ms < 400);
+  CHECK(ring.at_ms == 4 * bench::kNotYetEveryMs + bench::kLostRingMs);
 
   // The receive that failed, with its duration and with *nothing answered* rather than a code.
   const CallStep failed = firstOf(record, CallMoment::kReceiveFailed);
@@ -129,12 +121,24 @@ TEST_CASE("the 30-second stall, written down: the not-yets, the failed receive, 
   CHECK(failed.state == core::net::kCallStateNoAnswer);
   CHECK(failed.value >= kLibraryTimeoutMs);
   CHECK(failed.at_ms >= kLibraryTimeoutMs);
+  // It was asked after the ring, and never before it.
+  CHECK(failed.at_ms - failed.took_ms >= ring.at_ms);
+
+  // And straight behind it what it had asked for: the ring's own length, all of it announced, and
+  // a response that held the whole answer - the record of 31 December 2026 but for its length.
+  REQUIRE(record.steps() > 0);
+  const CallStep asked = record.step(record.steps() - 1);
+  REQUIRE(asked.what == CallMoment::kAsked);
+  CHECK(asked.asked == 878);
+  CHECK(asked.value == 878);
+  CHECK(asked.held_type == core::net::kCallHeldReceive);
+  CHECK(asked.held_count == 878);
 
   // The close, with its time: it arrived *while* the receive was hanging, which is the whole
   // reason the record exists - nothing of this firmware could say so before.
   const CallStep closed = firstOf(record, CallMoment::kClose);
   REQUIRE(closed.what == CallMoment::kClose);
-  CHECK(closed.at_ms >= 900);
+  CHECK(closed.at_ms == ring.at_ms + 800);
   CHECK(closed.at_ms < kLibraryTimeoutMs);
   const bool close_before_the_failure = closed.at_ms < failed.at_ms;
   CHECK(close_before_the_failure);
@@ -147,6 +151,8 @@ TEST_CASE("the 30-second stall, written down: the not-yets, the failed receive, 
   CHECK(has(said, "a ring: the modem announced 878 bytes"));
   CHECK(has(said, "a receive failed after 30"));
   CHECK(has(said, "nothing answered, the library gave up on the command"));
+  CHECK(has(said, "      it asked for 878 bytes, with 878 announced and not yet read; the library's "
+                  "response held a receive's answer counting 878 bytes\n"));
   CHECK(has(said, "the other end closed"));
   CHECK(has(said, "the connection closed before the body was complete"));
   // ... and nothing was asked again (task p15-05): the failed command is the last thing in the
@@ -185,8 +191,9 @@ TEST_CASE("no byte of a body, a header or a token is in the record or in its lin
 TEST_CASE("a call with more moments than the record holds: the first dozen and a count of the rest") {
   NetBench b;
   // A body in one-byte pieces, so that a receive returns one byte at a time and the moments run
-  // past the dozen the record keeps.
+  // past the dozen the record keeps: the ring, and then a read a byte.
   b.server().serve("/many", std::vector<std::uint8_t>(60, 'a'));
+  b.socket().modem_reads = true;
   b.socket().piece_bytes = 1;
   MemorySink sink;
   const Result r = b.client.get("https://server.example/many", Options{}, sink);
@@ -202,8 +209,9 @@ TEST_CASE("a call with more moments than the record holds: the first dozen and a
   INFO(said);
   CHECK(has(said, "more there was no room for"));
   // The first dozen and not the last: the beginning of a call is what a stall is read from.
-  CHECK(record.step(0).what == CallMoment::kData);
-  CHECK(record.step(0).value == 1);
+  CHECK(record.step(0).what == CallMoment::kRing);
+  CHECK(record.step(1).what == CallMoment::kData);
+  CHECK(record.step(1).value == 1);
   CHECK(record.step(core::net::kCallMoments - 1).what == CallMoment::kData);
 }
 
@@ -233,6 +241,8 @@ TEST_CASE("the record round-trips through one value of the store, and a value of
     CHECK(read.step(i).value == made.step(i).value);
     CHECK(read.step(i).state == made.step(i).state);
     CHECK(read.step(i).had_cme == made.step(i).had_cme);
+    CHECK(read.step(i).asked == made.step(i).asked);
+    CHECK(read.step(i).held_count == made.step(i).held_count);
   }
   CHECK(wordsOf(read) == wordsOf(made));
 
@@ -253,27 +263,30 @@ TEST_CASE("the record round-trips through one value of the store, and a value of
 TEST_CASE("a receive the modem answered with a code keeps the code, and a ring with no answer behind it") {
   NetBench b;
   b.server().serve("/agent/v1/heartbeat", {'o', 'k'});
-  b.socket().not_yet_receives = 2;
-  b.socket().receive_hangs_ms = 180;
-  b.socket().receive_state = 1;   // WALTER_MODEM_STATE_ERROR
-  b.socket().receive_cme = 4;     // `+CME ERROR: 4`, the one this firmware reads as *not yet*
+  b.socket().modem_reads = true;
+  b.socket().ask_ms = 180;
+  // `+CME ERROR: 3`, *operation not allowed*. It was 4 here until task p26-04, which no board
+  // can write down as a failed receive: that one is read as *nothing buffered yet*
+  // (components/modem/walter_tls.cpp) and is counted.
+  b.socket().read_cme = 3;
   MemorySink sink;
   const Result r = b.client.get("https://server.example/agent/v1/heartbeat", Options{}, sink);
-  // The close of this scripted answer is handed over with the response, so the socket layer
-  // answers *closed* after the one more ask of task p15-03 has found nothing - which is what
-  // this case is not about: it is about the `+CME ERROR` number of the receive that failed.
+  // The close behind this scripted answer is handed over while the receive is out, so the socket
+  // layer answers *closed* - which is what this case is not about: it is about the `+CME ERROR`
+  // number of the receive that failed.
   CHECK(r.outcome == HttpOutcome::kClosed);
 
   const CallRecord& record = b.http.call_record;
   const CallStep failed = firstOf(record, CallMoment::kReceiveFailed);
   REQUIRE(failed.what == CallMoment::kReceiveFailed);
   CHECK(failed.had_cme);
-  CHECK(failed.cme == 4);
+  CHECK(failed.cme == 3);
   CHECK(failed.state == 1);
   CHECK(failed.value >= 180);
   const std::string said = wordsOf(record, "heartbeat");
   INFO(said);
-  CHECK(has(said, "+CME ERROR: 4"));
+  CHECK(has(said, "+CME ERROR: 3"));
+  CHECK(has(said, "the library's response held a +CME ERROR\n"));
   CHECK_FALSE(has(said, "nothing answered"));
 
   // `+CME ERROR: 0` is a code of its own (equipment failure), which is why the byte it is kept in

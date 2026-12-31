@@ -131,8 +131,9 @@ constexpr const char kRetiredReadAgainKey[] = "agent_reread";
 
 struct FailedCall {
   CallKind what = CallKind::kUnknown;
-  // What came back. `status` 0 means nothing did, and then `outcome` says how far it got; a
-  // status means `outcome` is not read.
+  // What came back. `status` 0 means nothing did, and then `outcome` says how far it got; so it
+  // does for a 2xx, which is in this list because its answer was not read to its end (task
+  // p26-04). With any other status `outcome` is not read.
   std::uint16_t status = 0;
   interfaces::HttpOutcome outcome = interfaces::HttpOutcome::kOk;
   std::uint16_t wake = 0;
