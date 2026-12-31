@@ -700,7 +700,8 @@ class FirmwareJobs final : public mm::IJobExtension, public ResultGate {
   const Did& did() const { return did_; }
 
   // **Straight after the heartbeat of a wake that owes one, before its claim** (task p25-02;
-  // `AgentBackend::run()`): the result owed for a Walter apply whose trial has ended since, or for
+  // `AgentBackend::run()`) - and, for a trial confirmed later in the wake than that, as soon as it
+  // is confirmed (task p26-04; `AgentBackend::trialConfirmed()`): the result owed for a Walter apply whose trial has ended since, or for
   // **a session this board restarted in the middle of** (task p16-04), posted from the journal.
   // True when one went. A job whose entry this settles - by the post, or by the door's verdict on
   // the body - stays named in the claims of this wake.

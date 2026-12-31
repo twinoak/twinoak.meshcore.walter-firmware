@@ -1604,49 +1604,54 @@ the firmware's own HTTP, and the one thing a session cannot script is the modem'
   2. **whether an `RX:` line came at all in those 30 s**, and whether it was `+CME ERROR: 4` (which
      this firmware reads as *nothing buffered yet*), `+SQNSRECV: <id>,<n>` with a length, or
      nothing;
-  3. **whether a `+SQNSRECV: <id>,<n>` before the gap declared more bytes than followed it**: the
-     library's parser then counts the rest of the UART as that payload (`_receivingPayload`,
-     `_receivedPayloadSize`) and swallows the next answer whole - and the command timeout is the
-     only thing that clears it (`_processModemCMD` sets `_receivingPayload = false`), which would
-     explain why the connection after the stall went through in 3.7 s;
+  3. **whether the `OK` behind the payload is in the trace.** This is what the stall was (*Why a
+     receive was not answered*, below): the modem sent the count, every byte and the `OK`, and the
+     library lost the `OK`. A trace that has all three and a gap after them is that fault again; one
+     that has the count and fewer bytes than it says, or no `OK`, is another fault, and the modem's;
   4. **`+SQNSH:` lines**, with their ids and their timing against our own `AT+SQNSH`: whether the
      modem reports a close for a socket this end closed, and how long after;
-  5. **the lengths.** The first pattern to put in front of the trace: on 8 November every answer
-     the Walter *received* was **876** bytes at the server (`0 accepted, had it already`) and every
-     one it *lost* was **877 or 878**. So write down the `+SQNSRING: <id>,<n>` and the
-     `+SQNSRECV: <id>,<n>` of an answer that arrived **and** of one that was lost, side by side. If
-     the ring for a lost answer declares 877 or 878 and the receive declares something else - or
-     the ring never comes - that is the fault, in two numbers. (The same 877-byte answers reach the
-     Heltec exit nodes over WiFi without trouble, so the length matters to the modem, not to the
-     route.)
+  5. **the lengths.** Write down the `+SQNSRING: <id>,<n>` and the `+SQNSRECV: <id>,<n>` of an
+     answer that arrived **and** of one that was lost, side by side, and hold the lost one's
+     against the eight lengths below.
+
+  **Why a receive was not answered** (task p26-01, found on 31 December 2026 in the modem library's
+  own source; `tasks/phase-26/README.md`). The library's parser lost the `OK` behind a payload
+  whenever one read of the UART ended between that `OK`'s CR and its LF, and the UART driver hands
+  bytes over 120 at a time, so it was the **length** of a read that decided: one of **100, 220,
+  340, 460, 580, 700, 820 or 940 bytes** lost its `OK` every time (and so on every 120, a little
+  apart, past a thousand), and any other length did not. A whole `observations` answer is 820. The
+  command then ran out the library's thirty seconds with the answer already in its response.
+  Neither the server's close nor a count that changed under the read had a part in it.
+  **v0.1.20 mended it**, by a patch on that parser ([`upstream.md`](upstream.md)); every release
+  up to v0.1.19 has the fault. What a board has to show of the mend is §37.
 
   **Read the firmware's own record beside it.** Since task p15-02 a *release* build writes down
   the receiving side of a failed call itself, and `agent calls` prints it under its list — on the
-  trace build too, so the two can be read side by side in the same minute. **For example** (these
-  lines are the shape, printed by the firmware's own console code in a host test; no byte of them
-  was read off a unit):
+  trace build too, so the two can be read side by side in the same minute. **For example** (what
+  this firmware prints after a scripted wake, held to it line for line by
+  `host_test/agent/test_bench_section_13.cpp`; no byte of it was read off a unit):
 
   ```
   agent calls
   ```
-  ```
-    1. observations, wake 1214, at 1792022430: nothing answered, the modem stopped answering for this socket before the body was complete
-    what the modem said in it (observations), on socket 6: 1158 bytes sent, 612 receives answered "nothing buffered yet"
-      it ended as: the modem stopped answering for this socket before the body was complete
-      it went over a connection opened for it
-      +102 ms: a ring: the modem announced 878 bytes
-      +514 ms: the other end closed
-      +30150 ms (asked at +150 ms): a receive failed after 30000 ms: nothing answered, the library gave up on the command
+  ```the failed call
+    1. observations, wake 2, at 1792022402, over a kept connection: nothing answered, the modem did not answer a call and was reset by its line: nothing more is asked of it before the next boot
+    what the modem said in it (observations), on socket 1: 977 bytes sent, 0 receives answered "nothing buffered yet"
+      it ended as: the modem did not answer a call and was reset by its line: nothing more is asked of it before the next boot
+      it went over a connection kept from the call before it
+      +255 ms: a ring: the modem announced 820 bytes
+      +30255 ms (asked at +255 ms): a receive failed after 30000 ms: nothing answered, the library gave up on the command
+        it asked for 820 bytes, with 820 announced and not yet read; the library's response held a receive's answer counting 820 bytes
   ```
 
   Four of the five things above have an answer in those lines, and that is what to check the trace
-  against: the **ring and its length** is item 5's `+SQNSRING: <id>,<n>` (so the record alone
-  already says whether a lost answer was announced at 877 or 878, and at a unit on a mast it is
-  the only thing that does); the **failed receive and its duration** is item 1's gap; the **close
-  and its time** is item 4; and the count of *nothing buffered yet* is how many `AT+SQNSRECV`
-  commands item 2 should show before the gap. What the record **cannot** say, and the trace can,
-  is **which** AT command went unanswered and what the `+SQNSRECV` that came back declared against
-  the ring — item 3, the reading that would explain the stall. So: take the paste, then run `agent
+  against: the **ring and its length** is item 5's `+SQNSRING: <id>,<n>`; the **failed receive and
+  its duration** is item 1's gap; the **close and its time**, when the server closed, is item 4;
+  and the count of *nothing buffered yet* is how many `AT+SQNSRECV` commands item 2 should show
+  before the gap - none, unless the server took over a second. The line under the failed receive is
+  item 3's: *held a receive's answer counting N bytes* says the whole answer was in the library and
+  only the `OK` was missing. What the record **cannot** say, and the trace can, is whether the
+  modem sent that `OK`. So: take the paste, then run `agent
   calls`, and write the two down together. If they disagree — a ring in the trace that the record
   has not got, or the other way about — that disagreement is itself the finding, and it is about
   `socketEvent` in `components/modem/walter_tls.cpp`.
@@ -1663,14 +1668,14 @@ the firmware's own HTTP, and the one thing a session cannot script is the modem'
     for it.
 - [ ] **The record on a unit with no cable** (task p15-02). The point of writing the receiving
   side down is that it survives a deep sleep and reaches a person who is nowhere near the board,
-  so this is the item that proves it does. On a **release** build, with the unit left to its own
+  so this is the item that proves it does. (On v0.1.20 and later a call may not fail in half an
+  hour; it wants a unit whose list has one.) On a **release** build, with the unit left to its own
   wakes for half an hour: *Fetch now* on meshmaster.dk's Diagnostics tab, and read the report's
   `calls` section. Expected: the list's first entry and, under it, `what the modem said in it
   (observations)` with a socket id, the bytes sent, the count of *nothing buffered yet*, and the
   moments — a ring with a length, a receive that failed with its duration, the close. **Write the
-  block down**, and with it: whether a ring came at all for the lost answer and what length it
-  announced (the 876-against-878 reading of `tasks/phase-10/FOLLOWUPS.md` is settled by this
-  alone), and whether the close arrived before or after the failed receive. Then `reboot` the
+  block down**, and with it: whether a ring came at all for the lost answer, what length it
+  announced and how many bytes the failed read asked for, and whether the close arrived before or after the failed receive. Then `reboot` the
   unit, or pull its power, and fetch again: the same block, to the character — it is one value of
   the settings store and nothing of it is in RTC memory. If the section says *nothing kept yet*
   after a wake whose call failed, the write is not happening and that is the finding.
@@ -1697,50 +1702,44 @@ the firmware's own HTTP, and the one thing a session cannot script is the modem'
   it the latest call of *this boot* that the server answered, out of RAM. The second is what the
   first had nothing to be read against. No cable: both are in the report's `calls` section after
   *Fetch now*, and the report is made in the middle of a wake, straight after the calls that
-  worked. **For example** (again the shape, from a host test, and not a reading):
+  worked. **For example** (the same scripted wake, held to the firmware by the same test, and not a
+  reading):
 
-  ```
-    what the modem said in it (observations), on socket 6: 1158 bytes sent, 612 receives answered "nothing buffered yet"
-      it ended as: the modem stopped answering for this socket before the body was complete
-      it went over a connection opened for it
-      +102 ms: a ring: the modem announced 878 bytes
-      +514 ms: the other end closed
-      +30150 ms (asked at +150 ms): a receive failed after 30000 ms: nothing answered, the library gave up on the command
-    what the modem said in the latest call that was answered (claim), on socket 1: 304 bytes sent, 0 receives answered "nothing buffered yet"
+  ```the failed call and the one that worked
+    what the modem said in it (observations), on socket 1: 977 bytes sent, 0 receives answered "nothing buffered yet"
+      it ended as: the modem did not answer a call and was reset by its line: nothing more is asked of it before the next boot
+      it went over a connection kept from the call before it
+      +255 ms: a ring: the modem announced 820 bytes
+      +30255 ms (asked at +255 ms): a receive failed after 30000 ms: nothing answered, the library gave up on the command
+        it asked for 820 bytes, with 820 announced and not yet read; the library's response held a receive's answer counting 820 bytes
+    what the modem said in the latest call that was answered (a result), on socket 1: 866 bytes sent, 0 receives answered "nothing buffered yet"
       it ended as: ok
-      it went over a connection opened for it
-      +20 ms (asked at +0 ms): a receive returned 64 bytes
-      +20 ms: a ring: the modem announced 512 bytes
-      +40 ms (asked at +20 ms): a receive returned 64 bytes
-      +40 ms: the other end closed
-      +60 ms (asked at +40 ms): a receive returned 64 bytes
-      ... (a dozen moments are kept; the rest are counted)
-      +200 ms (asked at +180 ms): a receive returned 35 bytes
-      the answer: http 200, framed by a length, 472 bytes of body read, and it said Connection: close
-      the other end's close was handed over before the last byte was read
+      it went over a connection kept from the call before it
+      +255 ms: a ring: the modem announced 197 bytes
+      +265 ms (asked at +255 ms): a receive returned 197 bytes
+      +275 ms: a ring: the modem announced 5 bytes
+      +285 ms (asked at +275 ms): a receive returned 5 bytes
+      the answer: http 200, framed by a length, 83 bytes of body read, and it said no Connection: close
+      the other end's close was not handed over before the call ended
   ```
 
   **Write both blocks down, and read the differences one by one.** What each one would mean:
-  - **the count of *nothing buffered yet*.** Hundreds in the failed block against none or a handful
-    in the good one says the answer never began to arrive, not that it arrived and was dropped.
-  - **the rings.** A good call that rings once with the whole length, against a failed call that
-    rings twice (815 and 5 on the unit's wake 254), points at the second ring: a `+SQNSRECV` that
-    declares more than follows it is item 3 above, and the library swallows the next answer whole.
-  - **when each receive was asked, against the rings.** In the good block a read is sent and comes
-    back in tens of milliseconds, inside the ring. If the failed block's unanswered receive was
-    sent in the same millisecond as a ring and the good block's never is, the race is real and the
-    cure is in how the ring is waited for; if the good block does it too, the race is not the
-    cause. (This is the reading the two records of 17 November could not settle alone, which is
-    why `tasks/phase-15/FOLLOWUPS.md` withdrew *ask only after a ring*.)
-  - **the bytes sent.** A failed call that is 1158 bytes and a good one that is 304 says the size
-    of the request matters, which no other reading would show.
-  - **what the answer said of itself.** A good answer framed by a length against a failed call
-    whose ring announced 878 says the server behaves the same both times; a good call that was
-    *chunked* while the lost ones are not would be a difference in the route, not in the modem.
-  - **where the close fell.** The failed call's close is handed over long before it gives up; a
-    good call's often is not handed over at all before the call ends, because a body framed by a
-    length ends on its last byte. The two reading the same way — the close early in both — would
-    mean the close is not what distinguishes them.
+  - **the count of *nothing buffered yet*.** One a second in the failed block against none in the
+    good one says the answer was slow to arrive, not that it arrived and was dropped.
+  - **the rings.** Their lengths add up to what arrived: an answer of 820 bytes has rung as 815 and
+    5. Two rings are not a fault, and neither is one.
+  - **what each receive asked for, against the rings.** In both blocks a read is sent after a ring,
+    for what the rings announced. In the failed block the figure is in the line under the receive;
+    hold it against the eight lengths of *Why a receive was not answered*, above. One of them, with
+    the library holding an answer of that length, is that fault: on v0.1.20 or later it is a finding
+    against the patch. Any other length is a new fault.
+  - **the bytes sent.** The size of the request, which has never been seen to matter.
+  - **what the answer said of itself.** A good call that was *chunked* while the lost ones are not
+    would be a difference in the route, not in the modem.
+  - **where the close fell.** With a server that keeps the connection neither block has one. With
+    one that closes, the failed call's close is handed over long before it gives up, because the
+    call waits thirty seconds; a good call's often is not handed over at all before the call ends,
+    because a body framed by a length ends on its last byte. It has never been what decided.
 
   If the two blocks are the **same shape** in every line but the one unanswered receive, the fault
   is in that one command and nowhere else, and the trace build's item 1 is the only thing left to
@@ -1748,16 +1747,16 @@ the firmware's own HTTP, and the one thing a session cannot script is the modem'
   read in the same report as the failed one or not at all.
 - [ ] **A read asks for what the modem announced** (task p25-01). **What changed.** Until
   v0.1.18 this firmware asked the modem `AT+SQNSRECV=<id>,1500` whatever it held, and asked every
-  50 ms from the moment a request was out. Every record of the lost `observations` answer has one
-  shape - 815 bytes and 5 more reaching the modem some 20 ms apart, one read for 1500 out in that
-  window, nothing for thirty seconds - and since v0.1.18 that read ends the wake's asking. Now a
+  50 ms from the moment a request was out; and since v0.1.18 a read that is not answered ends the
+  wake's asking. Now a
   read asks for **the bytes the modem's rings have announced and nobody has read**, never more,
   and **no read is sent before a ring**; with nothing announced the modem is asked at once after
   the other end's close, and once a second on a connection that stays silent
-  (`core/net/announced_reads.h`). It rests on a reading of the library's parser and not on a
-  measurement (`tasks/phase-25/README.md`), so **this item is the measurement**, and none of it
-  could be run in a session: the host tests run the board's own loop, over a modem that is
-  modelled.
+  (`core/net/announced_reads.h`). **It was meant as the cure and was not**: v0.1.19 carried it and
+  lost its receives as before, a read for exactly 820 announced bytes among them, which is how the
+  cause was found (*Why a receive was not answered*, above). The rule stayed, because asking for
+  what the modem says it holds is right whatever the parser does. None of it could be run in a
+  session: the host tests run the board's own loop, over a modem that is modelled.
 
   **The unit in service, one wake after the update.** No cable: *Fetch now* on meshmaster.dk's
   Diagnostics tab, and the report's `calls` section. Expected, for the `observations` post:
@@ -1773,18 +1772,14 @@ the firmware's own HTTP, and the one thing a session cannot script is the modem'
     is a finding against this task.
   - **If it failed again**, the failed block has a line no record had before, under the failed
     receive: `it asked for N bytes, with M announced and not yet read; the library's response held
-    ...`. **Write that line down first; it says which way the reading went.** `N` no more than `M`
-    and the receive still unanswered: the reading was wrong - a read sized by the rings is lost
-    too, and the cure is not in the size of a read (`tasks/phase-25/FOLLOWUPS.md`, *No
-    `Connection: close`*). `N` 1500 with `M` 0, asked a whole second or more after the request: it
-    is the one blind read this task left, a second into a silent connection, and it met an answer
-    that took over a second - `kUnannouncedAskMs` is then the figure to move. **What the
-    last clause can and cannot say** (read from `WalterModem.cpp` at 1.5.0, `_parseRxData`): the
-    library fills its response in only once a `+SQNSRECV: <id>,<n>` line **and all `n` bytes
-    behind it** are in. So *held nothing* is both *the modem sent nothing* and *the modem's count
-    was never filled* - which is what the reading predicts, and the first two figures are what
-    tell those apart - while *held a receive's answer counting K bytes* means the answer came
-    whole and the `OK` behind it did not, which would be a different fault from the one read.
+    ...`. **Write that line down first.** *Held a receive's answer counting K bytes* means the
+    answer came whole and the `OK` behind it did not: the fault v0.1.20 mended, so on that release
+    or a later one it is a finding against the mend (§37), and `K` is the figure to bring back.
+    *Held nothing* is both *the modem sent nothing* and *the modem sent fewer bytes than it
+    counted*, because the library fills its response in only once a `+SQNSRECV: <id>,<n>` line
+    **and all `n` bytes behind it** are in: a fault nobody has seen yet, and the trace build is
+    what tells the two apart. `N` 1500 with `M` 0, asked a whole second or more after the request,
+    is the one blind read that is left, a second into a silent connection.
   - **the rings against the answer's length**, in any block with an answer longer than one ring:
     the task takes the lengths of a connection's rings to **add up to what arrived** (815 and 5
     for an answer of 820). If the reads' sizes add up to less than `the answer: ... N bytes of
@@ -2954,6 +2949,13 @@ list, which is S-6 doing its job.
       rest ([`cycle.md`](cycle.md), *The order of a wake's calls*) - two heartbeats in that wake
       and one in the wake after it.
 
+- [ ] **The result of a trial whose radio was slow to answer** (task p26-04; tested on the host
+      only, and it cannot be made at will - the next trial on a unit whose radio is slow to say
+      HELLO is the one to read). The job reads *succeeded* on meshmaster.dk from the trial's own
+      wake all the same, and that wake's log has the claim **before** `jobs: the Walter's own
+      apply N: committed, posted after the restart`. The next wake sends **one** heartbeat and no
+      result.
+
 - [ ] **The heap, on the board.** `heap` at the console on the first boot of this release,
       against `tools/heap_at_start.py`: the model says the main task is created with 11 512 bytes
       to spare and that the tightest big allocation has 116. The model is a model.
@@ -3662,13 +3664,21 @@ answer. The numbers in front of them - the entry, the sequence, the wake - are t
 
 From tasks p25-01, p25-02 and p25-03, and the walk for all three. The unit in service had shown
 that a single read of the modem's cost every wake its last calls, its update's result and a
-sleeping modem (`tasks/phase-25/README.md`). A read now asks for what the modem announced; a
-result that is owed goes straight after the heartbeat; and a modem reset by its line is put down
+sleeping modem (`tasks/phase-25/README.md`). A read now asks for what the modem announced, which
+did not stop it; a result that is owed goes straight after the heartbeat; and a modem reset by its line is put down
 by a call, in one boot more. **All three were tested on the host only, against a modelled modem and
 a scripted server. No board has run any of it.** The items in §13, §23, §31 and §35 have the
 background; this is the order to walk them in, and the line to read at each step. By cable type
 the command; without one, *Fetch now* on meshmaster.dk's Diagnostics tab gives the same lines, in
 the section named in brackets.
+
+**Why that read was not answered** (task p26-01). The modem had answered it: the modem library's
+parser lost the `OK` behind the payload when a read of the UART ended between the CR and the LF
+after it, which with this board's driver is decided by the length alone. A receive of 100, 220,
+340, 460, 580, 700, 820 or 940 bytes lost its `OK` every time, and a whole `observations` answer is
+820. **v0.1.20 mended it** ([`upstream.md`](upstream.md)); on v0.1.19, the release this section was
+written for, the `observations` item below fails at nearly every wake, and is walked on
+v0.1.20 or later, with §37.
 
 - [ ] **What the chip's watchdog was armed with, off a unit with no cable** (task p25-04).
       `reboots` [`restarts`]. The line to read, after the list of boots:
@@ -3682,7 +3692,7 @@ the section named in brackets.
       bytes` with the `N` of a ring above it and asked no earlier than that ring. `journal`
       [`journal`] has **no** ``the modem did not answer `socketReceive` ``. If it has: the line under
       the failed receive, `it asked for N bytes, with M announced and not yet read; the library's
-      response held ...`, is the thing to bring back.
+      response held ...`, is the thing to bring back, and §13 says how it is read.
 
 - [ ] ★ **A download, before any unit on a mast** (p25-01). `lte up`, then `fetch <base-url>` of a
       release, and the seconds from the first line to `fetch: stored:`. Expected: what it took in

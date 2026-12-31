@@ -1217,14 +1217,13 @@ the store - every one written by an earlier firmware among them - says what it a
 
 **A read asks for what the modem announced, and for nothing before it announced anything** (task
 p25-01). Until v0.1.18 the socket asked `AT+SQNSRECV=<id>,1500` whatever the modem held and asked
-every 50 ms before a byte had arrived, and the lost answer above has one shape in every record
-there is: 815 bytes and 5 more reaching the modem some 20 ms apart, one read for 1500 out in that
-window, and nothing for thirty seconds. The reading (30 December 2026, from the library's parser;
-not reproduced): the library takes the count out of the modem's `+SQNSRECV: <id>,<n>` line and
-then takes exactly `n` bytes as payload before it looks for the `OK`, so a count that moves while
-the answer is made loses the `OK` and the command is never finished. Whether or not that is the
-whole of it, sizing a read by what the modem has said it holds is right, and the rule is
-`core/net/announced_reads.h`, with no modem in it:
+every 50 ms before a byte had arrived. Sizing a read by what the modem has said it holds was meant
+to stop the lost answer above and did not: v0.1.19 had it and lost its receives as before. **The
+cause was the library's parser** (task p26-01): it lost the `OK` behind a payload when a read of the
+UART ended between the CR and the LF after it, which with the driver's 120 bytes at a time is every
+receive of 100, 220, 340, 460, 580, 700, 820 or 940 bytes - and a whole `observations` answer is
+820. v0.1.20 mended it, with the patch [`upstream.md`](upstream.md) describes. The rule is right
+whatever the parser does, and it stayed: `core/net/announced_reads.h`, with no modem in it:
 
 - a read asks for **the bytes announced and not yet read** - the sum of this connection's rings
   (`+SQNSRING: <id>,<n>`) less what was read, kept per socket id beside the close accounting in
@@ -1245,8 +1244,8 @@ own times, a ring handed over a moment after each, the close behind them, and v0
 beside the new one so that the fault can still be shown. A receive that fails all the same now
 writes one more moment into its record: **how many bytes it asked for, how many were announced and
 unread at that moment, and what the library's response held when it gave up** - its type, and the
-count of a `+SQNSRECV` it had parsed - which is what says, at the next failure, whether the reading
-held. A download reads through the same loop; what it costs there is the ring's own way to this
+count of a `+SQNSRECV` it had parsed. It is what found the cause: on 31 December 2026 it said
+*820 asked, 820 announced, the response held 820*, an answer whole but for its `OK`. A download reads through the same loop; what it costs there is the ring's own way to this
 firmware, once a range (`tasks/phase-25/reports/01.md` has the figures).
 
 **One connection for a wake's calls** (task p26-02). Until then every request said

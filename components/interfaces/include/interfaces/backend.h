@@ -579,6 +579,18 @@ class Backend {
     return Beat::kNone;
   }
 
+  // **A trial of this firmware's own image has just been confirmed, in the wake cycle's own step
+  // and after the exchange** (task p26-04): the radio's HELLO came later than the heartbeat, or
+  // `beat()` brought the answer the trial was waiting for. If this backend owes somebody the
+  // result of the update that trial was, now is when it can be told; without this it would go in
+  // the next wake. Asked once, only for a trial that ended in that step, and only with a modem
+  // that can still be asked. Must return by `deadline_ms`. True when something was told; the
+  // default owes nobody.
+  virtual bool trialConfirmed(std::uint64_t deadline_ms) {
+    (void)deadline_ms;
+    return false;
+  }
+
   // What the last exchange's claim did to the bound on the wake it was made in (`WakesRoom`
   // above), asked after it has returned. The default says *nothing was taken on*, which is what a
   // backend with no jobs did.

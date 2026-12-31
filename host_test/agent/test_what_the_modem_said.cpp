@@ -10,9 +10,10 @@
 //   * a call answered 2xx afterwards leaves the kept record the failed one's;
 //   * and no byte the server or this board sent is in any line of it (spec/SYSTEM.md S-12).
 //
-// The shape scripted here is 8 November's: the request goes out whole, the modem answers *nothing
-// buffered yet* to the polls, a ring announces the answer, the close arrives, and one command goes
-// unanswered for the library's whole 30 seconds (`sim/fake_tls_socket.h`, and
+// The shape scripted here is 8 November's, as a board on this firmware meets it: the request goes
+// out whole, the modem has nothing for the three asks a silent connection is given, a ring
+// announces the answer, the read for it goes unanswered for the library's whole 30 seconds, and the
+// close arrives meanwhile (`sim/fake_tls_socket.h`, and
 // `tasks/phase-10/FOLLOWUPS.md` for the readings this is built from).
 #include <doctest.h>
 
@@ -51,14 +52,10 @@ std::string receivingOf(const std::string& said) {
 // The modem of 8 November, on every connection this socket makes.
 void theStallFromNowOn(AgentBench& bench) {
   sim::FakeTlsSocket& socket = bench.world.http.socket;
-  socket.not_yet_receives = 3;
-  socket.not_yet_ms = 50;            // the board's kReceivePollMs
-  socket.receive_hangs_ms = 30000;   // the library's command timeout
-  socket.receive_state = 2;          // WALTER_MODEM_STATE_TIMEOUT: nothing came back at all
-  socket.receive_cme = -1;
-  socket.ring_after_ms = 100;
-  socket.ring_bytes = 878;           // the length every lost answer had at the server
-  socket.close_after_ms = 500;
+  socket.modem_reads = true;
+  socket.loses_the_ok = true;
+  socket.first_arrival_ms = 3200;    // past three asks a second apart (core/net/announced_reads.h)
+  socket.close_gap_ms = 500;
   // ... the close of a server that says `Connection: close`, as meshmaster.dk's answers did on
   // 8 November: since task p26-02 a bench has to ask for that server.
   bench.world.http.server.keeps_connections = false;
@@ -66,11 +63,18 @@ void theStallFromNowOn(AgentBench& bench) {
 
 void theModemBehavesAgain(AgentBench& bench) {
   sim::FakeTlsSocket& socket = bench.world.http.socket;
-  socket.not_yet_receives = 0;
-  socket.receive_hangs_ms = 0;
-  socket.ring_after_ms = 0;
-  socket.ring_bytes = 0;
-  socket.close_after_ms = 0;
+  socket.loses_the_ok = false;
+  socket.first_arrival_ms = 240;
+}
+
+// The answer the modem announced and the board asked for whole: the length of the one read that
+// was not answered, in the first wake of a case.
+std::string lostBytes(AgentBench& bench) {
+  for (const sim::FakeTlsSocket::Read& read : bench.world.http.socket.reads) {
+    if (read.unanswered) return std::to_string(read.asked);
+  }
+  FAIL("no read of this bench went unanswered");
+  return std::string();
 }
 
 }  // namespace
@@ -97,9 +101,13 @@ TEST_CASE("agent calls says what the modem said in the newest failed call") {
   CHECK(has(record, "on socket "));
   CHECK(has(record, "bytes sent"));
   CHECK(has(record, "3 receives answered \"nothing buffered yet\""));
-  CHECK(has(record, "a ring: the modem announced 878 bytes"));
+  const std::string lost = lostBytes(bench);
+  CHECK(has(record, "a ring: the modem announced " + lost + " bytes"));
   CHECK(has(record, "a receive failed after 30000 ms"));
   CHECK(has(record, "nothing answered, the library gave up on the command"));
+  CHECK(has(record, "it asked for " + lost + " bytes, with " + lost +
+                        " announced and not yet read; the library's response held a receive's "
+                        "answer counting " + lost + " bytes"));
   CHECK(has(record, "the other end closed"));
   // And nothing after the failed receive: one command, and the call is given up (task p15-05).
   CHECK_FALSE(has(record, "asked again"));
@@ -176,7 +184,7 @@ TEST_CASE("the report's `calls` section carries the record, inside the section's
   // because the result was full is named `cut`, and this one is not.
   CHECK(has(data, "agent calls: "));
   CHECK(has(data, "what the modem said in it"));
-  CHECK(has(data, "a ring: the modem announced 878 bytes"));
+  CHECK(has(data, "a ring: the modem announced " + lostBytes(bench) + " bytes"));
   CHECK(has(data, "a receive failed after 30000 ms"));
   CHECK(has(data, "\"cut\":false"));
   CHECK_FALSE(has(data, "Bearer"));

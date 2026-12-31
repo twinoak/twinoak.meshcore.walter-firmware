@@ -148,7 +148,7 @@ class ModemLibrary {
     }
 
     // The call was begun and the modem then said nothing after all: a script of the socket's own
-    // (`receive_hangs_ms`) that has spent the time itself.
+    // (`loses_the_ok`) that has spent the time itself.
     void wasLeftUnanswered() {
       if (!in_hand_ || lib_ == nullptr) return;
       in_hand_ = false;

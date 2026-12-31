@@ -47,38 +47,35 @@ std::string answeredBlock(const std::string& said) {
   return at == std::string::npos ? std::string() : said.substr(at);
 }
 
-// The modem a call that works runs over: the answer in several pieces, a ring handed over while
-// they are read, and the close 30 ms after the request went out - the shape the record is read by.
+// The modem a call that works runs over (sim/fake_tls_socket.h, `modem_reads`): 512 bytes of the
+// answer and then the rest of it, each with its ring and each read as its ring is handed over, and
+// the server's close behind the last - the shape the record is read by.
 void theModemOfAGoodCall(AgentBench& bench) {
   sim::FakeTlsSocket& socket = bench.world.http.socket;
-  socket.piece_bytes = 64;
-  socket.piece_ms = 20;
-  socket.ring_after_ms = 10;
-  socket.ring_bytes = 512;
-  socket.close_after_ms = 30;
-  // The close 30 ms behind the request is a server that says `Connection: close` and closes,
+  socket.modem_reads = true;
+  socket.arrivals.assign(1, sim::FakeTlsSocket::Arrival{240, 512});
+  socket.ask_ms = 40;
+  socket.close_gap_ms = 5;
+  // That close is a server that says `Connection: close` and closes,
   // which since task p26-02 a bench has to ask for.
   bench.world.http.server.keeps_connections = false;
 }
 
-// 16 November's modem, on every connection: the polls, a ring, the close, and one command
-// unanswered for the library's 30 seconds.
+// 16 November's modem, on every connection: a server three seconds slow, a ring, the read for what
+// it announced unanswered for the library's 30 seconds, and the close while that read is out.
 void theStallFromNowOn(AgentBench& bench) {
   sim::FakeTlsSocket& socket = bench.world.http.socket;
-  socket.not_yet_receives = 3;
-  socket.not_yet_ms = 50;
-  socket.receive_hangs_ms = 30000;
-  socket.receive_state = 2;
-  socket.receive_cme = -1;
-  socket.ring_after_ms = 100;
-  socket.ring_bytes = 878;
-  socket.close_after_ms = 500;
+  socket.modem_reads = true;
+  socket.loses_the_ok = true;
+  socket.first_arrival_ms = 3200;
+  socket.close_gap_ms = 500;
+  bench.world.http.server.keeps_connections = false;
 }
 
 void theModemBehavesAgain(AgentBench& bench) {
   sim::FakeTlsSocket& socket = bench.world.http.socket;
-  socket.not_yet_receives = 0;
-  socket.receive_hangs_ms = 0;
+  socket.loses_the_ok = false;
+  socket.first_arrival_ms = 240;
 }
 
 // A wake of the unit's own shape: a job to claim, the observations post refused, and the job's

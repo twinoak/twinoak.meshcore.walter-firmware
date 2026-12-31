@@ -1124,7 +1124,17 @@ void WakeCycle::stepUpdate() {
   if (pass_.on_trial && self_ != nullptr) {
     allow(kTrialBoundMs);
     const std::uint64_t deadline = step_began_ms_ + kTrialBoundMs;
+    // Whether it is this step that ends it: a trial the exchange ended has had its result posted
+    // there, or tried, and is not told of twice.
+    const bool ends_here = self_->onTrial();
     const bool ended = runTrial(deadline);
+    // **The result a confirmed trial leaves goes in this wake** (task p26-04), and not as the
+    // third call of the next. A trial that rejected itself is not asked about: that ends in a
+    // restart, and the image that comes back is the one that owes the rollback's result.
+    if (ends_here && self_->status().state == update::SelfState::kConfirmed &&
+        pass_.ok(Step::kUplink) && uplink_.unanswered() == nullptr) {
+      (void)backend_.trialConfirmed(deadline);  // it says itself what became of it
+    }
     outside_ms_ += elapsed(step_began_ms_, clock_.nowMs());
     update_ran_ = true;
     pass_.carried = interfaces::Ask::kUpdateSelf;

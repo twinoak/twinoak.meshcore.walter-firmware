@@ -140,17 +140,14 @@ TEST_CASE("the two totals are gone: no line, and the key erased once") {
 TEST_CASE("a wake asks nothing again and writes no key of its own") {
   AgentBench bench(nullptr, false);
   bench.modemWorks();
-  // 16 November's modem, on every connection: the polls, a ring, the close, and one command
-  // unanswered for the library's 30 seconds.
+  // 16 November's modem, on every connection: a server three seconds slow, a ring, the read for
+  // what it announced unanswered for the library's 30 seconds, and the close while it is out.
   sim::FakeTlsSocket& socket = bench.world.http.socket;
-  socket.not_yet_receives = 3;
-  socket.not_yet_ms = 50;
-  socket.receive_hangs_ms = 30000;
-  socket.receive_state = 2;
-  socket.receive_cme = -1;
-  socket.ring_after_ms = 100;
-  socket.ring_bytes = 878;
-  socket.close_after_ms = 500;
+  socket.modem_reads = true;
+  socket.loses_the_ok = true;
+  socket.first_arrival_ms = 3200;
+  socket.close_gap_ms = 500;
+  bench.world.http.server.keeps_connections = false;
   (void)bench.oneWake();
 
   const std::string said = bench.v().runLine("agent calls");
@@ -160,5 +157,9 @@ TEST_CASE("a wake asks nothing again and writes no key of its own") {
   CHECK(has(said, "nothing answered, the modem did not answer a call and was reset by its line"));
   CHECK(bench.world.kv.has(core::net::kCallRecordKey));
   CHECK_FALSE(has(said, "asked again"));
+  // The modem was sent the three asks of a silent connection and the one read, and nothing after
+  // it in that wake.
+  REQUIRE(socket.reads.size() == 4);
+  CHECK(socket.reads.back().unanswered);
   CHECK_FALSE(bench.world.kv.has(agent::kRetiredReadAgainKey));
 }

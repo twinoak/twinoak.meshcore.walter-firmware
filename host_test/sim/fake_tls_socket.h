@@ -94,49 +94,25 @@ class FakeTlsSocket final : public interfaces::TlsSocket {
   // the connection ending, not this race.
   bool close_event_lost = false;
 
-  // -- what the modem does to a receive (task p15-02) ----------------------------------------
-  // The 8 November stall, scripted. On the board the firmware asks the modem for bytes every
-  // kReceivePollMs and is answered *nothing buffered yet* until the first byte is there
-  // (`+CME ERROR: 4`, or `+SQNSRECV: <id>,0`), and in a stalled call one of those commands goes
-  // **unanswered for the library's whole 30 s** and the answer the server sent is never read.
-  // None of that can be reached through this fake's own receive loop, because the loop that reads
-  // those answers is the board's (components/modem/walter_tls.cpp, receive) and this class is its
-  // peer - so these four knobs make the fake say the same things to the same record, and the
-  // record is the thing under test (core/net/call_record.h).
-  int not_yet_receives = 0;             // receives answered *nothing buffered yet* first
-  std::uint32_t not_yet_ms = 50;        // what one of them costs (the board's kReceivePollMs)
-  // The receive after them goes unanswered for this long and then fails. **It overruns the
-  // deadline**, as the library's blocking call does: the firmware checks the wall before a
-  // receive and not during it (interfaces/tls_socket.h), which is why a 30 s stall happens under
-  // a 15 s piece deadline and comes out as kSocketFailed and not as a timeout. 0 is never.
-  std::uint32_t receive_hangs_ms = 0;
-  std::uint8_t receive_state = 2;       // ... with this WalterModemState (2 is its own timeout)
-  int receive_cme = -1;                 // ... and this `+CME ERROR: n`, or -1 for none
-  // What the board then answers, and what this socket answers with it: the close delivered is
-  // *the other end hung up* (kClosed) and no close is this socket failing (kError). There is no
-  // knob for a second command, because there is no second command - task p15-03 made one and
-  // task p15-05 took it out, the modem having answered it `+CME ERROR: 4` 35 times out of 35.
-
-  // A ring, and the close, handed over this long after the request went out instead of with the
-  // response: what the stall needs, because on the board both arrive while the receive hangs.
-  std::uint32_t ring_after_ms = 0;
-  std::uint16_t ring_bytes = 0;         // 0 is no ring at all
-  std::uint32_t close_after_ms = 0;     // 0 keeps the behaviour every other test has
-
   // -- the modem's buffer, read by the board's own loop (task p25-01) -------------------------
   // Everything above makes this class the *peer* of the board's receive loop: one receive() here
-  // stands for the whole loop of asks there. Since task p25-01 that loop is in core/
+  // stands for the whole loop of asks there, and its record has receives and no ring - a call that
+  // came back, and nothing about how. Since task p25-01 that loop is in core/
   // (core/net/announced_reads.h) - what a read asks for and when - and with `modem_reads` this
   // socket **runs it**, over a modem that is modelled and not merely quoted: the response reaches
   // the modem in pieces at their own times, each piece is announced by a ring the library hands
   // over a moment later, the server's close follows the last piece, and every ask is one
   // `AT+SQNSRECV=<id>,<want>` answered out of what the modem held when the command arrived.
   //
-  // With it on, `piece_ms`, `not_yet_*`, `receive_hangs_ms`, `ring_*`, `close_after_ms` and
-  // `close_event_lateness` are not read: they script the quotes, and this is the thing itself.
-  // `piece_bytes` is still the most one read returns, `stall` and the server's `no_response` are
-  // still a response that never arrives (no piece, no ring, no close), a drop still cuts the
-  // response short, and `close_event_lost` is still a close the library never hands over.
+  // **Every record of a ring, a failed receive or a close at its own time comes from here** (task
+  // p26-04). The knobs of task p15-02 that quoted those things to the record beside the loop -
+  // so many receives *nothing buffered yet*, then one that hung, a ring and a close at set
+  // moments - are gone: a board on this firmware could not write the records they made.
+  //
+  // With it on, `piece_ms` and `close_event_lateness` are not read. `piece_bytes` is still the
+  // most one read returns, `stall` and the server's `no_response` are still a response that never
+  // arrives (no piece, no ring, no close), a drop still cuts the response short, and
+  // `close_event_lost` is still a close the library never hands over.
   bool modem_reads = false;
   // The pieces the response reaches the modem in: how long after the piece before it (the first:
   // after the request was whole on the wire) and how many bytes. What they do not cover arrives
@@ -166,8 +142,23 @@ class FakeTlsSocket final : public interfaces::TlsSocket {
   int ring_never_handed = -1;
   // What one answered command costs: a UART round trip.
   std::uint32_t ask_ms = 10;
-  // **The reading of 30 December 2026, as a modem** (`tasks/phase-25/README.md`): a read that
-  // asks for more than the modem held when the read arrived is never answered - the count in the
+  // **A read whose answer came whole and whose `OK` did not** (task p26-04): the record of
+  // 31 December 2026, and what it was (`tasks/phase-26/README.md`: the library's parser lost the
+  // `OK` when a read of the UART ended between the CR and the LF after the payload). Every read
+  // the modem holds bytes for ends so: the library gives up after its whole time-out - past
+  // whatever deadline the caller had, as its blocking call does - with its response holding the
+  // answer and its count. Task p26-01 mended the parser; this is how a test has a receive that is
+  // not answered, whatever the next reason for one is.
+  bool loses_the_ok = false;
+  // How long such a read stays out; 0 is the library's own command time-out.
+  std::uint32_t lost_ok_ms = 0;
+  // The modem answers a read it holds bytes for with this `+CME ERROR: n`; -1 for never. Not 4:
+  // the board reads that one as *nothing buffered yet* (components/modem/walter_tls.cpp).
+  int read_cme = -1;
+  // **The reading of 30 December 2026, as a modem** (`tasks/phase-25/README.md`), which task
+  // p26-01 found was not the cause; kept because it is the strictest modem the rule of
+  // core/net/announced_reads.h can be held against: a read that asks for more than the modem held
+  // when the read arrived is never answered - the count in the
   // modem's answer and the bytes behind it disagree, the library takes the `OK` for payload, and
   // the command runs out the library's whole time-out with the bytes gone. A read into a buffer
   // that is empty and stays empty for the length of the command is the exception: that one is
@@ -305,14 +296,6 @@ class FakeTlsSocket final : public interfaces::TlsSocket {
   // The socket is closed at this end: AT+SQNSH, and the counts.
   void putDown();
 
-  // -- the scripted modem (task p15-02) -------------------------------------------------------
-  // The ring and the close whose moment has come, into the rotation and the record, as the
-  // library's event task hands them over.
-  void deliverScripted();
-  // The clock forward by `cost`, in steps, delivering those as they fall due - and **past the
-  // deadline** if that is what the script says, which is what the library's blocking call does.
-  void hang(std::uint32_t cost);
-
   // -- the modelled modem (task p25-01) -------------------------------------------------------
   // What the modem and the library do as time passes, in order: a piece arriving in the modem's
   // buffer, a ring handed over by the library, the close handed over by the library.
@@ -367,11 +350,6 @@ class FakeTlsSocket final : public interfaces::TlsSocket {
   core::net::SocketRotation rotation_;
   core::net::CallRecord* record_ = nullptr;
   std::uint64_t went_out_ms_ = 0;    // when the request was whole on the wire
-  int not_yet_left_ = 0;             // of not_yet_receives, how many are still to be answered
-  bool receive_hung_ = false;        // the one unanswered command of this connection is spent
-  bool ring_done_ = false;
-  bool close_scripted_ = false;      // the server's close is waiting for close_after_ms
-  bool close_done_ = false;
   bool open_ = false;
   std::string request_;
   std::vector<std::uint8_t> response_;

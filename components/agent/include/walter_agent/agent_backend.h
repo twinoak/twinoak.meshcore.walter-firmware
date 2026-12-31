@@ -24,8 +24,10 @@
 //                     the jobs and `observations`;
 //   after it          the trial's third condition told when the heartbeat was answered
 //                     (walter_agent/agent_uplink_check.h), a trial that only waited for that
-//                     stepped to its end, and the loop's state saved. **Nothing is asked of the
-//                     server after the library's wake has returned**;
+//                     stepped to its end, and the loop's state saved. **One thing is asked of the
+//                     server after the library's wake has returned, and only then**: the result of
+//                     an apply whose trial was confirmed too late for the post above (task
+//                     p26-04), here or at the wake cycle's step 9 (`trialConfirmed()`);
 //   the answer        what the jobs carried out (`did`, `carried`, `outside_ms`, for S-7 and the
 //                     budget), and how long to sleep at least: the server's accepted interval
 //                     **only when it is longer than the policy's own** - the battery wins - and
@@ -99,7 +101,8 @@ constexpr std::uint64_t kWakeDownloadBytes = 1024u * 1024u;
 
 // How many steps of a trial the exchange drives itself once the heartbeat has met its third
 // condition: the confirmation is one step, and a few more cover a HELLO the trial was still
-// waiting on. A trial that does not end in them is step 9's, as before.
+// waiting on. A trial that does not end in them is step 9's, as before, and its result goes
+// from there (`trialConfirmed()`, task p26-04).
 constexpr int kTrialStepsAfterHeartbeat = 50;
 
 // -- what a trial's extra heartbeat may spend (task p14-05) ------------------------------------
@@ -282,6 +285,8 @@ class AgentBackend final : public interfaces::Backend, public core::console::Age
   interfaces::Beat beat(std::uint64_t deadline_ms) override;
   // beat() without the close of its connection, which beat() does on every way out (task p26-02).
   interfaces::Beat beatOnce(std::uint64_t deadline_ms);
+  // The owed result of the Walter's own apply, for a trial that step 9 confirmed (task p26-04).
+  bool trialConfirmed(std::uint64_t deadline_ms) override;
   // What this wake's claim did to the bound on it (task p16-06): the uplink's own three bytes,
   // which is where they are already (`walter_agent/modem_uplink.h`, `WakesRoom`).
   interfaces::WakesRoom roomTookOn() const override;
