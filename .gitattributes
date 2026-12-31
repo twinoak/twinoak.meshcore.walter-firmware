@@ -19,3 +19,8 @@ host_test/agent-core/** -text
 *.uf2 binary
 *.zip binary
 *.hex -text
+
+# The patch on the modem library and the library's own notice beside it (task p26-01): the patch
+# is applied line for line and its result is held to a hash, and the notice is compared with the
+# library's byte for byte (tools/modem_patch.py). Git must not touch them.
+components/modem/patches/** -text

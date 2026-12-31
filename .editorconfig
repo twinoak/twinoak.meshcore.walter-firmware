@@ -43,3 +43,13 @@ insert_final_newline = unset
 trim_trailing_whitespace = unset
 indent_style = unset
 indent_size = unset
+
+# The patch on the modem library, and the library's notice: a context line of a patch is one
+# space, and both files are compared by hash (tools/modem_patch.py).
+[components/modem/patches/**]
+charset = unset
+end_of_line = unset
+insert_final_newline = unset
+trim_trailing_whitespace = unset
+indent_style = unset
+indent_size = unset

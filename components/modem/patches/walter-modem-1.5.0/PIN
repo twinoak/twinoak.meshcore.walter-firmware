@@ -1,0 +1,10 @@
+# The library this patch is for, and the one file before and after (tools/modem_patch.py reads
+# this; README.md in this directory says what each line is held to).
+library = dptechnics/walter-modem
+version = 1.5.0
+# the component manager's hash of the registry's files, as dependencies.lock has it
+component_hash = 72a074b3764a8533a6b2e6895e051e700b4a852aee6c9f71da4e3563bad8ae7f
+file = src/WalterModem.cpp
+sha256_upstream = ee76096af0bbc35ec7a0c88002e289f24d4dd56d3df4c7284bb11790f88aef72
+patch = parser-keeps-the-ok.patch
+sha256_patched = 7168ffee4afaf76c6e614cf50391930d43ebdf746cd4f10fb141542e679cd9f2

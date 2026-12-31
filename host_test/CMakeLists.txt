@@ -513,6 +513,77 @@ twinoak_ours(agent_backend_tests)
 
 endif()  # WALTER_AGENT
 
+# -- the modem library's receive parser, from the file the board compiles (task p26-01) ---------
+# `walter-modem` cannot be compiled on a host; its receive parser can. host_test/modem-library/
+# lifts it - eight functions by name, unedited - out of the library's `src/WalterModem.cpp` at
+# build time and runs it under a doctest suite that cuts the modem's answers into reads in every
+# way a UART can (lift.py, library.h, test_the_parser_keeps_the_ok.cpp).
+#
+# Two binaries, from two files:
+#
+#   modem_library_tests                      the file **the firmware compiles**: the registry's
+#                                            1.5.0 with components/modem/patches/ applied, made by
+#                                            the same tools/modem_patch.py the firmware build
+#                                            calls and held by it to the same hash. Every case
+#                                            passes.
+#   modem_library_tests_as_upstream_has_it   the library's file as the registry has it. ctest
+#                                            holds this one to **failing** (WILL_FAIL): it is the
+#                                            proof, kept, that the suite sees the fault of
+#                                            31 December - and the day it passes, the pin has
+#                                            moved to a library that mended its parser and the
+#                                            patch goes (docs/upstream.md).
+#
+# No second copy of the parser is in the repository: both lifted files are in the build directory.
+# The library is a managed component, resolved by tools/verify.sh's `deps` step before this
+# project is configured, as ArduinoJson is.
+set(WALTER_MODEM ${REPO}/managed_components/dptechnics__walter-modem)
+if(NOT EXISTS ${WALTER_MODEM}/src/WalterModem.cpp)
+  message(FATAL_ERROR
+    "the modem library's parser is tested from the library's own source, which is a managed "
+    "component and is not resolved yet: ${WALTER_MODEM}/src/WalterModem.cpp is missing. "
+    "tools/verify.sh's `deps` step resolves it (tools/verify.ps1 -Only deps).")
+endif()
+set(MODEM_LIBRARY ${CMAKE_CURRENT_LIST_DIR}/modem-library)
+set(MODEM_LIBRARY_BUILT ${CMAKE_CURRENT_BINARY_DIR}/modem-library)
+file(GLOB WALTER_MODEM_PATCH_FILES CONFIGURE_DEPENDS ${REPO}/components/modem/patches/*/*)
+set(WALTER_MODEM_PATCHED ${MODEM_LIBRARY_BUILT}/as-built/WalterModem.cpp)
+add_custom_command(
+  OUTPUT ${WALTER_MODEM_PATCHED}
+  COMMAND ${PYTHON3} ${REPO}/tools/modem_patch.py apply --touch
+          --library ${WALTER_MODEM} --out ${WALTER_MODEM_PATCHED}
+  DEPENDS ${REPO}/tools/modem_patch.py ${WALTER_MODEM}/src/WalterModem.cpp ${WALTER_MODEM_PATCH_FILES}
+  COMMENT "walter-modem: src/WalterModem.cpp as the firmware compiles it (the pin and its patch)"
+  VERBATIM)
+file(GLOB MODEM_LIBRARY_TESTS CONFIGURE_DEPENDS ${MODEM_LIBRARY}/test_*.cpp)
+foreach(variant as-built as-upstream-has-it)
+  if(variant STREQUAL as-built)
+    set(source ${WALTER_MODEM_PATCHED})
+    set(suffix "")
+  else()
+    set(source ${WALTER_MODEM}/src/WalterModem.cpp)
+    set(suffix _as_upstream_has_it)
+  endif()
+  set(lifted ${MODEM_LIBRARY_BUILT}/${variant}/parser_lifted.inc)
+  add_custom_command(
+    OUTPUT ${lifted}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${MODEM_LIBRARY_BUILT}/${variant}
+    COMMAND ${PYTHON3} ${MODEM_LIBRARY}/lift.py ${source} ${WALTER_MODEM}/src/WalterModem.h ${lifted}
+    DEPENDS ${MODEM_LIBRARY}/lift.py ${source} ${WALTER_MODEM}/src/WalterModem.h
+    COMMENT "walter-modem: the receive parser lifted out of ${source}"
+    VERBATIM)
+  # The library's lines, with the sanitizers of every host test and without this repository's
+  # warning flags: on the board the library builds with -Wno-error, and a warning in it is not
+  # ours to fix here.
+  add_library(modem_library${suffix} STATIC ${MODEM_LIBRARY}/library.cpp ${lifted})
+  target_include_directories(modem_library${suffix} PRIVATE ${MODEM_LIBRARY_BUILT}/${variant})
+  target_include_directories(modem_library${suffix} PUBLIC ${MODEM_LIBRARY})
+  target_compile_options(modem_library${suffix} PRIVATE -w)
+  add_executable(modem_library_tests${suffix} main.cpp ${MODEM_LIBRARY_TESTS})
+  target_link_libraries(modem_library_tests${suffix} PRIVATE modem_library${suffix} doctest)
+  target_compile_definitions(modem_library_tests${suffix} PRIVATE TWINOAK_REPO_ROOT="${REPO}")
+  twinoak_ours(modem_library_tests${suffix})
+endforeach()
+
 # -- the console behind a pipe (task p2-02) -----------------------------------------------------
 # The firmware's own console and image store, over a simulated flash, on stdin and stdout, so that
 # tools/walterctl.py - the laptop's end of `image receive` - is tested before a board exists. It is
@@ -528,6 +599,14 @@ enable_testing()
 add_test(NAME core_tests COMMAND core_tests --no-intro)
 set_tests_properties(core_tests PROPERTIES
   ENVIRONMENT "ASAN_OPTIONS=detect_leaks=1:strict_string_checks=1;UBSAN_OPTIONS=print_stacktrace=1")
+
+# The modem library's receive parser (task p26-01): every case on the file the firmware compiles,
+# and the same cases held to **failing** on the library's file as the registry has it.
+add_test(NAME modem_library COMMAND modem_library_tests --no-intro)
+add_test(NAME modem_library_as_upstream_has_it COMMAND modem_library_tests_as_upstream_has_it --no-intro)
+set_tests_properties(modem_library modem_library_as_upstream_has_it PROPERTIES
+  ENVIRONMENT "ASAN_OPTIONS=detect_leaks=1:strict_string_checks=1;UBSAN_OPTIONS=print_stacktrace=1")
+set_tests_properties(modem_library_as_upstream_has_it PROPERTIES WILL_FAIL TRUE)
 
 if(WALTER_AGENT)
 # The library's own two suites (task p4-01), under the same sanitizers as everything else here.
