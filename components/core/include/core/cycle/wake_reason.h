@@ -423,6 +423,22 @@ class WakeReason {
   // followed. Nothing else of the record moves - the wake's own entry least of all.
   void putDownSleeping(std::uint32_t asked_s);
 
+  // -- a modem left awake by its line, remembered (task p26-03) ----------------------------------
+  //
+  // The reset line stops the modem talking and leaves it awake, and two rows of the table of ways
+  // down go to sleep with the line alone (core/uplink/modem_calls.h, rows 5 and 6). This is that,
+  // across the sleep: one bit, written by `core/cycle/sleep.cpp` where such a boot goes to sleep,
+  // and read by the sleep of every boot after it, which has the library started and the take-down
+  // asked whatever kept the wake from the modem (row 7).
+  //
+  // **Taken back by a take-down the modem answered, and by nothing else**: not by a wake, not by
+  // a restart, not by a cable. A power-on is no exception to that - it starts the modem with the
+  // board, and it finds no record at all; where a record does outlive one, begin() takes the bit
+  // back by name. True from either: the bit changed, which is when the journal gets its line.
+  bool modemLeftAwake() const { return record_.left_awake != 0; }
+  bool modemGoesToSleepAwake();
+  bool modemWentDownByAsking();
+
   // **The radio's clock, written down before a sleep** (task p14-06, deliverable 1). Called by
   // `core/cycle/sleep.h` after the agent's state has been saved and before SLEEP_NOTICE, with
   // the `boot_id` of the session the reading was taken in (§5.1) and the `uptime_s` PING
@@ -534,7 +550,10 @@ class WakeReason {
     // that task reads back as *none owed*.
     std::uint8_t put_down : 2;
     std::uint8_t put_down_line : 1;
-    std::uint8_t spare : 2;
+    // The modem was left awake by its reset line when the unit last slept (task p26-03): one of
+    // the two bits that byte had left. A record written before that task reads back as *no*.
+    std::uint8_t left_awake : 1;
+    std::uint8_t spare : 1;
     std::uint8_t faults_in_a_row;
     std::uint8_t band;              // core::power::Band, for the next wake's hysteresis
     std::uint8_t wakes_in_saving;

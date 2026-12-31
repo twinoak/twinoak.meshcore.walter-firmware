@@ -57,6 +57,17 @@ CallEnd ModemCalls::end(bool ok, bool not_answered) {
   const char* name = in_hand_ != nullptr ? in_hand_ : "";
   in_hand_ = nullptr;
   if (told_ != nullptr) told_->cameBack();
+  // The take-down wayDown() said to ask for (task p26-03): `setOpState`, after the start where
+  // the way was to start first. Its answer is what says the modem is down by asking; a start
+  // that failed has no take-down behind it.
+  if (awaiting_down_) {
+    if (callNumber(name) == callNumber("setOpState")) {
+      awaiting_down_ = false;
+      down_answered_ = ok;
+    } else if (!ok) {
+      awaiting_down_ = false;
+    }
+  }
   if (ok) return CallEnd::kAnswered;
   if (!not_answered) return CallEnd::kRefused;
   if (unanswered_.happened) return CallEnd::kNotAnswered;  // one a boot; this cannot be a second
@@ -73,9 +84,19 @@ CallEnd ModemCalls::end(bool ok, bool not_answered) {
 }
 
 WayDown ModemCalls::wayDown(bool library_started) {
+  const WayDown way = decideWayDown(library_started);
+  last_way_ = static_cast<std::uint8_t>(way);
+  awaiting_down_ = way == WayDown::kAsk || way == WayDown::kStartAndAsk;
+  down_answered_ = false;
+  return way;
+}
+
+WayDown ModemCalls::decideWayDown(bool library_started) {
   if (unanswered_.happened) return WayDown::kLineAlready;
   if (library_started) return WayDown::kAsk;
-  if (woke_from_sleep_) return WayDown::kNothing;
+  // Never started, in a wake from deep sleep: the sleep before left the modem down - unless it
+  // is remembered to have left it awake by the line (the header's rows 2 and 7).
+  if (woke_from_sleep_ && !left_awake_) return WayDown::kNothing;
   // Not a wake from deep sleep, and never started: the modem is not reset with the chip. It is
   // asked - started first - unless the wake said that must not be tried, and then the line is all
   // there is (the header's rows 3 and 6).

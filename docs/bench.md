@@ -3277,7 +3277,11 @@ library gives.
       is `wake N: its modem had been reset by its line; one boot more to put it down by a call`
       (task p25-03), with how that boot ended under it; and **the next wake is an ordinary
       one**, on the beat. A unit that says it at most wakes, and always for the same call, is the
-      thing to bring back - with which call.
+      thing to bring back - with which call. Where that boot was not answered either the line
+      after it is `the modem is awake through this sleep: reset by its line and not put down by
+      a call` (task p26-03), `reboots` in a report says `the modem was left awake by its reset
+      line` until a take-down is answered, and the journal says when it was (§35, under `stall
+      unanswered`). **Tested on the host only.**
 
 ## 32. A wake ended from outside its own task
 
@@ -3525,6 +3529,33 @@ answer. The numbers in front of them - the entry, the sequence, the wake - are t
       down: the unit slept all the same, with its modem awake, and that is the thing to bring
       back - with `lte` from the wake after. If the unit **restarts more than once**, that is a
       fault in this firmware and the unit does not go on a mast: `reboots` has every one.
+
+      **What this stall shows of a modem left awake, and what it does not** (task p26-03,
+      `docs/cycle.md`, *A modem left awake is remembered*). A stall whose one boot more is
+      answered - the block above - leaves nothing to remember: `journal` has **no** `the modem
+      is awake through this sleep` line and `reboots` no `the modem was left awake by its reset
+      line`, and a wake after it that the band or the backoff keeps from the modem starts
+      nothing. That is the reading to expect, and it is worth one look. The other reading - the
+      boot that puts the modem down not answered either, which is where the word is written -
+      **no recipe at the desk makes**: a stall is one fault for one wake, taken off before it
+      stalls, and that boot is no wake. It was tested on the host only. If the paragraph above
+      ever happens by itself, these are the lines that follow it, and the hour to read is the
+      one after the second of them - **15 to 17 mA again**
+      (`host_test/core/cycle/test_a_modem_left_awake.cpp` holds the block to what the firmware
+      prints, as `test_stall.cpp` holds the others):
+
+      ```left awake
+      journal | the modem is awake through this sleep: reset by its line and not put down by a call
+      journal | was not answered and there is no restart to take; remembered: the next sleep starts its library and asks
+      reboots | the modem was left awake by its reset line when this unit last slept
+      journal | the modem that was left awake by its reset line is down: the take-down was answered
+      ```
+
+      The first three are in the reading of the sleep it was left awake through; the fourth is
+      written by the first wake whose take-down the modem answers - a wake the band kept from
+      the modem too, which then starts the library for that alone (`wake` shows no `M` for it,
+      and the load is up for a few seconds more than such a wake's). After it `reboots` has no
+      such line.
 
 - [ ] ★ **`stall main`: a main task that blocks outside the modem.** Steps 1 to 5 with
       `stall main`. The wake blocks at the start of step 5, before the modem is touched.

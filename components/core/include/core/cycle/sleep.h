@@ -29,6 +29,11 @@
 // boot after it is `putDown()` below - the library started, the take-down asked, and what was
 // left of this sleep slept. Once for one wake: `WakeReason::mayRestartToPutDown()`.
 //
+// **And where a boot sleeps with the line alone, that is remembered** (task p26-03): the modem is
+// awake through that sleep, one bit of the retained record says so, and step 3 of every sleep
+// after it has the library started and the take-down asked - in a wake the band or the backoff
+// kept from the modem too - until one is answered (core/uplink/modem_calls.h, row 7).
+//
 // -- when it refuses ----------------------------------------------------------------------------
 //
 // "If an update of either MCU is mid-step, the step is finished or left at a journalled point
@@ -292,6 +297,13 @@ class Sleep {
   // on again and the pads released. True where the unit slept.
   bool lastStep(std::uint32_t seconds, bool arm_radio_line, SleepResult* r);
   bool restartsToPutDown() const;
+  // **The modem down, and what is remembered of it** (task p26-03, core/cycle/modem_put_down.h):
+  // the rule is told what the retained record says of the sleep before, the take-down is made,
+  // and a take-down the modem answered takes the word back and says so in the journal.
+  void modemDown();
+  // ... and where this boot goes to sleep with the line alone, the word is written, and the
+  // journal's line with it - once, however many sleeps it lasts.
+  void rememberAModemLeftAwake();
   bool worthALine(const power::Decision& d, const SleepResult& r, bool by_hand) const;
 
   interfaces::Sleeper& sleeper_;

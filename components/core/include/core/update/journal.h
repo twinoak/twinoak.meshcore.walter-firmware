@@ -129,6 +129,11 @@ constexpr std::uint16_t kChipWatchdog = 0x000E;
 // library, asked the take-down and slept what was left. One entry for one such boot - written by
 // it on the way into its sleep, or by the boot after it where it did not reach one.
 constexpr std::uint16_t kModemPutDown = 0x000F;
+// **A modem left awake by its reset line, and the take-down that ended it** (task p26-03,
+// core/cycle/modem_put_down.h, *left awake, and remembered*): one entry where the unit goes to
+// sleep with the line alone, and one where a take-down is answered afterwards - which may be
+// many sleeps later. Nothing between the two, however many wakes there are.
+constexpr std::uint16_t kModemLeftAwake = 0x0010;
 }  // namespace kind
 
 struct Entry {

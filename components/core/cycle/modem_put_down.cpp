@@ -86,5 +86,70 @@ void describePutDown(const PutDownPayload& p, char* first, std::size_t first_cap
   }
 }
 
+// -- left awake, and remembered (task p26-03) ------------------------------------------------------
+
+void encodeLeftAwake(const LeftAwakePayload& payload, std::uint8_t out[kLeftAwakePayloadBytes]) {
+  for (std::size_t i = 0; i < kLeftAwakePayloadBytes; ++i) out[i] = 0;
+  out[0] = static_cast<std::uint8_t>(payload.what);
+  out[1] = static_cast<std::uint8_t>(payload.way);
+  out[2] = payload.call;
+  put32(out + 4, payload.wakes);
+}
+
+bool decodeLeftAwake(const update::Entry& entry, LeftAwakePayload* out) {
+  if (out == nullptr || entry.kind != update::kind::kModemLeftAwake) return false;
+  if (entry.size != kLeftAwakePayloadBytes) return false;
+  const std::uint8_t* p = entry.payload;
+  *out = LeftAwakePayload{};
+  out->what = static_cast<LeftAwake>(p[0]);
+  out->way = static_cast<uplink::WayDown>(p[1]);
+  out->call = p[2];
+  out->wakes = get32(p + 4);
+  return true;
+}
+
+void describeLeftAwake(const LeftAwakePayload& p, char* first, std::size_t first_cap,
+                       char* second, std::size_t second_cap) {
+  const unsigned long wakes = static_cast<unsigned long>(p.wakes);
+  const bool has_first = first != nullptr && first_cap != 0;
+  const bool has_second = second != nullptr && second_cap != 0;
+  if (p.what == LeftAwake::kDown) {
+    if (has_first) {
+      std::snprintf(first, first_cap,
+                    "wake %lu: the modem that was left awake by its reset line is down: the "
+                    "take-down was answered",
+                    wakes);
+    }
+    if (!has_second) return;
+    if (p.way == uplink::WayDown::kStartAndAsk) {
+      std::snprintf(second, second_cap,
+                    "its library was started for that alone: nothing else of this boot used "
+                    "the modem; nothing is remembered of it now");
+    } else {
+      std::snprintf(second, second_cap,
+                    "asked as every wake that used the modem asks; nothing is remembered of it "
+                    "now");
+    }
+    return;
+  }
+  if (has_first) {
+    std::snprintf(first, first_cap,
+                  "wake %lu: the modem is awake through this sleep: reset by its line and not "
+                  "put down by a call",
+                  wakes);
+  }
+  if (!has_second) return;
+  if (p.way == uplink::WayDown::kByLine) {
+    std::snprintf(second, second_cap,
+                  "it must not be asked in this boot; remembered: the next sleep starts its "
+                  "library and asks, whatever kept the wake from the modem");
+  } else {
+    std::snprintf(second, second_cap,
+                  "`%s` was not answered and there is no restart to take; remembered: the next "
+                  "sleep starts its library and asks, whatever kept the wake from the modem",
+                  uplink::callName(p.call));
+  }
+}
+
 }  // namespace cycle
 }  // namespace core

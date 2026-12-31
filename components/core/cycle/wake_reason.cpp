@@ -154,6 +154,22 @@ void WakeReason::putDownSleeping(std::uint32_t asked_s) {
   save();
 }
 
+// A modem left awake by its line, remembered across the sleep (task p26-03). Stored at once, as
+// everything of this record that a boot may not come back to say.
+bool WakeReason::modemGoesToSleepAwake() {
+  if (record_.left_awake != 0) return false;
+  record_.left_awake = 1;
+  if (begun_) save();
+  return true;
+}
+
+bool WakeReason::modemWentDownByAsking() {
+  if (record_.left_awake == 0) return false;
+  record_.left_awake = 0;
+  if (begun_) save();
+  return true;
+}
+
 void WakeReason::begin(const health::BootRecord& boot, interfaces::WokeBy woke, bool usb_host,
                        AttentionSource* attentions) {
   load();
@@ -285,6 +301,9 @@ void WakeReason::begin(const health::BootRecord& boot, interfaces::WokeBy woke, 
   // A person switched it on (task p24-03). The record a power-on finds is empty, and setting the
   // count here rather than relying on that is what makes it begin at a power-on and nowhere else.
   if (wake == Wake::kPowerOn) record_.switched_on = kSwitchedOnSleeps;
+  // ... and a power-on started the modem with the board: whatever the line left it doing before
+  // is over (task p26-03). By the chip's reason and not by `wake`, which a cable renames.
+  if (boot.reason == health::ResetReason::kPowerOn) record_.left_awake = 0;
 
   if (record_.wakes != 0xFFFFFFFFu) ++record_.wakes;
   push(wake, attention);

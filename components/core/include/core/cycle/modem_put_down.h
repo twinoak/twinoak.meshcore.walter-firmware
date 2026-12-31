@@ -70,6 +70,28 @@
 //    8  owed_s    u32  what the wake's sleep had asked its timer for
 //   12  slept_s   u32  what this boot asked it for
 //
+// -- left awake, and remembered (task p26-03) ---------------------------------------------------
+//
+// Two rows of the table of ways down go to sleep with the line alone (core/uplink/modem_calls.h,
+// rows 5 and 6), and the modem is awake through that sleep. One bit of the retained wake record
+// says so (core/cycle/wake_reason.h, `modemLeftAwake()`), and the sleep of every boot after it
+// has the library started and the take-down asked - also in a wake the battery's band or the
+// uplink's backoff keeps from the modem, which is the wake that would otherwise leave it awake
+// for another interval (row 7). The bit is taken back by a take-down the modem answered and by
+// nothing else. Said twice in the journal, where it begins and where it ends:
+//
+// kind::kModemLeftAwake, 8 bytes:
+//
+//    0  what    u8   a LeftAwake
+//    1  way     u8   for kLeft, why the line was all there was: a `uplink::WayDown` - kByLine
+//                    where the boot must not ask, kLineAlready where a call was not answered and
+//                    there was no restart to take. For kDown, how it was asked: kAsk in a wake
+//                    that had started the library for itself, kStartAndAsk where it was started
+//                    for the take-down alone
+//    2  call    u8   for kLeft after a call that was not answered: that call's number
+//    3  spare   u8   0
+//    4  wakes   u32  the wake's number, as `wake` counts them
+//
 // Logic: no ESP-IDF include, no heap.
 #pragma once
 
@@ -78,6 +100,7 @@
 
 #include "core/update/journal.h"
 #include "core/uplink/call_in_hand.h"
+#include "core/uplink/modem_calls.h"
 
 namespace core {
 namespace cycle {
@@ -120,6 +143,37 @@ bool decodePutDown(const update::Entry& entry, PutDownPayload* out);
 // The entry in words, for `journal`: two sentences, no newline, each inside a console line.
 void describePutDown(const PutDownPayload& p, char* first, std::size_t first_cap, char* second,
                      std::size_t second_cap);
+
+// -- left awake, and remembered (task p26-03; the header's last section) --------------------------
+
+enum class LeftAwake : std::uint8_t {
+  kUnsaid = 0,
+  kLeft = 1,  // the unit goes to sleep with its modem awake: reset by its line, not put down
+  kDown = 2,  // a take-down was answered: the modem sleeps again, and nothing is remembered
+};
+
+constexpr std::size_t kLeftAwakePayloadBytes = 8;
+
+struct LeftAwakePayload {
+  LeftAwake what = LeftAwake::kUnsaid;
+  uplink::WayDown way = uplink::WayDown::kNothing;
+  std::uint8_t call = uplink::kCallNone;
+  std::uint32_t wakes = 0;
+};
+
+void encodeLeftAwake(const LeftAwakePayload& payload, std::uint8_t out[kLeftAwakePayloadBytes]);
+// False unless the entry is one of these.
+bool decodeLeftAwake(const update::Entry& entry, LeftAwakePayload* out);
+
+// The entry in words, for `journal`: two sentences, no newline, each inside a console line.
+void describeLeftAwake(const LeftAwakePayload& p, char* first, std::size_t first_cap,
+                       char* second, std::size_t second_cap);
+
+// The one line `reboots` - and so a report's `restarts` - carries for as long as the word is
+// kept, and the words of it a test and the bench's document look for.
+constexpr const char kLeftAwakeLine[] =
+    "the modem was left awake by its reset line when this unit last slept, about 8 mA until it "
+    "is put down: the next sleep starts its library and asks";
 
 }  // namespace cycle
 }  // namespace core

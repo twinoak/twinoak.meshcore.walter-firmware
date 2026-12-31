@@ -955,6 +955,12 @@ void Console::reboots() {
     cycle::describeChipFound(chip->found(), line, sizeof line);
     printf("%s\n", line);
   }
+  // A modem left awake by its line, for as long as that is remembered (task p26-03,
+  // core/cycle/modem_put_down.h): here because a report carries this command's lines, and the
+  // journal's line of it may be many wakes back.
+  if (duty_ != nullptr && duty_->reason().modemLeftAwake()) {
+    printf("%s\n", cycle::kLeftAwakeLine);
+  }
 }
 
 // The heap as the chip keeps it (task p11-02; docs/ARCHITECTURE.md §14). Four figures and a
@@ -5133,6 +5139,17 @@ void Console::printJournalEntry(std::size_t number, const update::Entry& entry) 
       char first[120];
       char second[150];
       cycle::describePutDown(p, first, sizeof first, second, sizeof second);
+      printf("  %2lu. seq %lu: %s\n", static_cast<unsigned long>(number),
+             static_cast<unsigned long>(entry.seq), first);
+      printf("       %s\n", second);
+      return;
+    }
+    case update::kind::kModemLeftAwake: {
+      cycle::LeftAwakePayload p;
+      if (!cycle::decodeLeftAwake(entry, &p)) break;
+      char first[120];
+      char second[180];
+      cycle::describeLeftAwake(p, first, sizeof first, second, sizeof second);
       printf("  %2lu. seq %lu: %s\n", static_cast<unsigned long>(number),
              static_cast<unsigned long>(entry.seq), first);
       printf("       %s\n", second);

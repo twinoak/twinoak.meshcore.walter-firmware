@@ -803,7 +803,8 @@ next boot it can.** So:
   way - by being a wake from deep sleep. So there is a sleep between any two of them, and no order
   of failures makes a loop of restarts. If that boot's own start or take-down is not answered, the
   line is pulsed once, as in any boot, the journal's line says which call, and **the sleep
-  follows** - with the modem awake through it, as it was before this task. If that boot does not
+  follows** - with the modem awake through it, which is remembered (*A modem left awake is
+  remembered*, below). If that boot does not
   reach its sleep at all - a crash, its bound, the second task, the chip's watchdog - the boot
   after is an ordinary wake that says so in the journal (*the boot before it was to put the modem
   down by a call and did not reach its sleep*) and takes no restart for its modem, whatever its
@@ -834,13 +835,67 @@ test to a row:
 | | The boot | How the modem goes down |
 |---|---|---|
 | 1 | the library was started and has answered everything | **asked**: every ordinary wake |
-| 2 | never started, in a wake from deep sleep | nothing: the sleep before left it down |
+| 2 | never started, in a wake from deep sleep | nothing: the sleep before left it down - true because row 7 takes the one case where it did not |
 | 3 | never started, in a boot that is **not** a wake from deep sleep - after a crash, a watchdog, the bound or a reset the modem is in whatever state the life before left it in | **started and asked, in that boot** (until p25-03: the line). No call of the boot went unanswered, so the library may be asked |
 | 4 | a call of this boot was not answered - the take-down of rows 1 and 3 among them | the line already, at that call and once; then **the one boot more**, which is row 3 and nothing else |
 | 5 | row 4 in the boot that only puts the modem down, or in the boot after one that did not reach its sleep | the line already, and the sleep: asking was tried and failed, and there is no second restart |
 | 6 | never started, not a wake from deep sleep, and the wake says the modem **must not be asked**: two boots in a row were ended inside a modem call that never returned (below) | **the line**: a take-down is two calls into the library that hung twice |
+| 7 | never started, in a wake from deep sleep, and **the sleep before left the modem awake by its line** (rows 5 and 6; task p26-03) | **started and asked, in that wake**, whatever kept the wake from the modem. Row 6 comes first: a boot that must not ask does not ask for this |
 
 The line alone is left in rows 5 and 6.
+
+#### A modem left awake is remembered (task p26-03)
+
+Rows 5 and 6 go to sleep with the modem awake: about 8 mA for as long as the unit sleeps. Until
+p26-03 nothing remembered that. The wake from that sleep was row 2 - *the sleep before left it
+down* - which for that one wake was false, and a wake that the battery's band or the uplink's
+backoff kept from the modem left it awake for another interval, and the next: on a unit that is
+being kept from its modem because it has little left.
+
+- **One bit of the retained wake record says it** (`WakeReason::modemLeftAwake()`), written by
+  the sleep where a boot goes to sleep with the line alone. Not by row 4: that wake restarts, and
+  the boot after it may yet put the modem down.
+- **Taken back by a take-down the modem answered, and by nothing else**: not by a wake, not by a
+  restart, not by a cable. A power-on starts the modem with the board and leaves no record.
+- **A wake that would not have started the library starts it for the take-down** (row 7): the
+  band said no modem, `saving` was between its fourth wakes, the backoff had wakes to go, a step
+  before the uplink failed. The sleep's fourth step starts the library and asks, and that is all:
+  no server is called, the step of the uplink still reads *skipped*, the backoff counts no try,
+  and `wake` shows no `M`. In a wake from deep sleep the library's start resets nothing - an `AT`
+  and its two reports (`WalterModem.cpp`, `begin()`) - so it is two short exchanges with a modem
+  that has been awake since the pulse.
+- **A wake that starts the library anyway** ends in the take-down every wake ends in, and that
+  answer takes the word back.
+- **Not answered either**: the rows that exist decide. The wake is row 4 and restarts once; the
+  boot that only puts the modem down asks again; if that is not answered it is row 5, the sleep,
+  and the word stays. One boot more for one wake, as before, and never a second.
+- **Said once at each end.** The journal has one line where the unit goes to sleep with its
+  modem awake and one where a take-down is answered, however many wakes lie between; and
+  `reboots` - which a report carries as `restarts` - has a line for as long as the word is kept:
+
+```
+  wake 731: the modem is awake through this sleep: reset by its line and not put down by a call
+       `setOpState` was not answered and there is no restart to take; remembered: the next sleep starts its library and asks, whatever kept the wake from the modem
+  wake 733: the modem that was left awake by its reset line is down: the take-down was answered
+       its library was started for that alone: nothing else of this boot used the modem; nothing is remembered of it now
+```
+
+```
+the modem was left awake by its reset line when this unit last slept, about 8 mA until it is put down: the next sleep starts its library and asks
+```
+
+**What it costs, and what it saves.** A modem that answers: one start and one take-down in a
+wake that would have made neither - four seconds in p25-03's own run, where the start reset the
+modem, and less here, where it does not - at about 41 mA awake against 8 asleep. Call it five
+seconds at 33 mA more: 0.05 mAh, once. Left awake, the modem takes about 8 mA for the interval:
+2 mAh over the shortest (15 minutes), 192 mAh over the longest (24 hours, `critical`), and the
+same again for every wake the band goes on keeping from the modem - which in `critical` is all
+of them. A modem that does **not** answer costs each such wake the library's thirty seconds, the
+restart and the boot that asks again: a minute or two awake, about 1 mAh, against the 192 it
+is trying to save in `critical`, 48 in `saving` and 8 at an hour. At the 15-minute interval of a
+full battery the trying is half of what it could save (1 mAh against 2), and a unit in `plenty`
+has it to spend. The figures are the two readings `docs/power.md` has - about 41 mA awake, about
+8 asleep - and the 8 to 9 mA a modem awake added on 30 December; none was measured for this.
 
 The unit says it in four places: the journal (`the modem did not answer` and the call by its name,
 the wake, and that the modem was reset by its line), `lte`, the line of `agent calls` for the call
