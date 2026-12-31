@@ -462,7 +462,15 @@ void AgentBackend::stepTheTrialToItsEnd() {
 
 interfaces::Exchanged AgentBackend::exchange(const interfaces::BackendKnowledge& known, std::uint64_t deadline_ms,
                                              interfaces::BackendAnswer* out) {
-  return run(known, deadline_ms, out, nullptr);
+  const interfaces::Exchanged ended = run(known, deadline_ms, out, nullptr);
+  // **The exchange is over, and so is its connection** (task p26-02, core/net/http_over_tls.h).
+  // Every call of the wake above went over one connection where the server let it; nothing of
+  // this firmware's own is asked of the server after the library's wake has returned
+  // (docs/cycle.md, *The order of a wake's calls*), and what follows may be step 9's update -
+  // twenty minutes with the radio - so it is closed from this end here, on every way out of
+  // run(). The sleep's take-down would close it too; this is the same close, sooner.
+  if (p_.server != nullptr) p_.server->hangUp();
+  return ended;
 }
 
 interfaces::Exchanged AgentBackend::run(const interfaces::BackendKnowledge& known, std::uint64_t deadline_ms,
@@ -732,6 +740,14 @@ interfaces::Exchanged AgentBackend::run(const interfaces::BackendKnowledge& know
 // print and what the wake's record was written from. This is a heartbeat the trial asked for,
 // and `counters_.trial_beats` is where it is counted.
 interfaces::Beat AgentBackend::beat(std::uint64_t deadline_ms) {
+  const interfaces::Beat ended = beatOnce(deadline_ms);
+  // One heartbeat, one connection, closed when it is answered (task p26-02): the trial's loop
+  // waits between two of these, and a connection is not kept over a wait.
+  if (p_.server != nullptr) p_.server->hangUp();
+  return ended;
+}
+
+interfaces::Beat AgentBackend::beatOnce(std::uint64_t deadline_ms) {
   if (!begun_ || p_.loop == nullptr) return interfaces::Beat::kNone;
   const std::uint64_t now = clock_.nowMs();
   if (now >= deadline_ms) return interfaces::Beat::kWaiting;
@@ -927,6 +943,8 @@ bool AgentBackend::wake(interfaces::TextOut& out) {
   const std::uint32_t was =
       p_.duty != nullptr ? p_.duty->guard().raiseFor(core::cycle::kBackendBoundMs) : 0;
   const interfaces::Exchanged how = run(console_known_, deadline, &console_answer_, &out);
+  // As exchange() ends: the wake's one connection is closed with the wake (task p26-02).
+  if (p_.server != nullptr) p_.server->hangUp();
   // The seam's own answer, in its three words rather than two (task p10-02): *the backend
   // answered*, or why nothing was sent. `printReport` above has already said the library's
   // sentence; this is the line that says what the wake cycle was told.
@@ -1130,6 +1148,18 @@ void AgentBackend::calls(interfaces::TextOut& out) {
        static_cast<unsigned long>(c.recorded), static_cast<unsigned long>(c.pushed_out),
        static_cast<unsigned long>(c.writes), static_cast<unsigned long>(c.refused),
        log.survived() ? "was read back at" : "starts at");
+  // **The connections of this boot** (task p26-02, core/net/http_over_tls.h), which on a mast is
+  // this wake: the calls made, the connections opened for them - each a TLS handshake over
+  // LTE-M, which is what one connection for a wake saves - and what became of the kept ones.
+  // Counts of the transport's own, read where they are kept; a sleep takes them.
+  if (p_.server != nullptr) {
+    const interfaces::HttpConnections k = p_.server->connections();
+    sayf(&out, "  this boot: %lu call(s) to a server over %lu connection(s) opened; %lu went over a "
+               "kept connection, %lu found theirs closed and opened a new one, %lu made again\n",
+         static_cast<unsigned long>(k.calls), static_cast<unsigned long>(k.opened),
+         static_cast<unsigned long>(k.over_kept), static_cast<unsigned long>(k.found_closed),
+         static_cast<unsigned long>(k.made_again));
+  }
   if (log.count() == 0) {
     say(&out, "  no call has failed since the list began\n");
     // ... and the call that worked all the same, which is the whole of what this unit has to show
@@ -1138,8 +1168,16 @@ void AgentBackend::calls(interfaces::TextOut& out) {
     sayAnsweredCall(out, log);
     return;
   }
+  // Each went over a connection opened for it unless its line says otherwise (task p26-02).
+  say(&out, "  each over a connection opened for it, unless it says \"over a kept connection\"\n");
   for (std::size_t i = 0; i < log.count(); ++i) {
     const FailedCall call = log.at(i);
+    // Which connection, in the words after the time - so that `<call>, wake <n>, at <epoch>`
+    // reads as it always did: short, because the longest line of this list is already near the
+    // console's 200 bytes (task p9-04).
+    const char* over = call.made_again  ? ", made again"
+                       : call.over_kept ? ", over a kept connection"
+                                        : "";
     char when[32];
     if (call.at_epoch != 0) {
       std::snprintf(when, sizeof when, "at %lu", static_cast<unsigned long>(call.at_epoch));
@@ -1147,13 +1185,13 @@ void AgentBackend::calls(interfaces::TextOut& out) {
       std::snprintf(when, sizeof when, "no clock then");
     }
     if (call.status != 0) {
-      sayf(&out, "  %lu. %s, wake %lu, %s: http %lu\n", static_cast<unsigned long>(i + 1),
-           callKindName(call.what), static_cast<unsigned long>(call.wake), when,
+      sayf(&out, "  %lu. %s, wake %lu, %s%s: http %lu\n", static_cast<unsigned long>(i + 1),
+           callKindName(call.what), static_cast<unsigned long>(call.wake), when, over,
            static_cast<unsigned long>(call.status));
     } else {
-      sayf(&out, "  %lu. %s, wake %lu, %s: nothing answered, %s\n",
+      sayf(&out, "  %lu. %s, wake %lu, %s%s: nothing answered, %s\n",
            static_cast<unsigned long>(i + 1), callKindName(call.what),
-           static_cast<unsigned long>(call.wake), when, interfaces::describe(call.outcome));
+           static_cast<unsigned long>(call.wake), when, over, interfaces::describe(call.outcome));
     }
   }
   // And under the list, **what the modem said in the newest of them** (task p15-02,

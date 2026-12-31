@@ -59,6 +59,9 @@ void theStallFromNowOn(AgentBench& bench) {
   socket.ring_after_ms = 100;
   socket.ring_bytes = 878;           // the length every lost answer had at the server
   socket.close_after_ms = 500;
+  // ... the close of a server that says `Connection: close`, as meshmaster.dk's answers did on
+  // 8 November: since task p26-02 a bench has to ask for that server.
+  bench.world.http.server.keeps_connections = false;
 }
 
 void theModemBehavesAgain(AgentBench& bench) {

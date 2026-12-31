@@ -76,7 +76,9 @@ void CallLog::begin() {
 void CallLog::pack(std::uint8_t* at, const FailedCall& call) {
   at[0] = static_cast<std::uint8_t>((static_cast<std::uint8_t>(call.what) & 0x0Fu) |
                                     ((static_cast<std::uint8_t>(call.outcome) & 0x0Fu) << 4));
-  put16(at + 1, call.status);
+  put16(at + 1, static_cast<std::uint16_t>((call.status & kCallStatusMask) |
+                                           (call.over_kept ? kCallOverKeptBit : 0u) |
+                                           (call.made_again ? kCallMadeAgainBit : 0u)));
   put16(at + 3, call.wake);
   put32(at + 5, call.at_epoch);
 }
@@ -87,7 +89,10 @@ FailedCall CallLog::unpack(const std::uint8_t* at) {
   const std::uint8_t outcome = static_cast<std::uint8_t>((at[0] >> 4) & 0x0Fu);
   call.what = kind < static_cast<std::uint8_t>(CallKind::kCount) ? static_cast<CallKind>(kind)
                                                                  : CallKind::kUnknown;
-  call.status = get16(at + 1);
+  const std::uint16_t status = get16(at + 1);
+  call.status = static_cast<std::uint16_t>(status & kCallStatusMask);
+  call.over_kept = (status & kCallOverKeptBit) != 0;
+  call.made_again = (status & kCallMadeAgainBit) != 0;
   call.outcome = outcome <= static_cast<std::uint8_t>(interfaces::kHttpOutcomeLast)
                      ? static_cast<interfaces::HttpOutcome>(outcome)
                      : interfaces::HttpOutcome::kOk;
@@ -148,6 +153,12 @@ void CallLog::record(CallKind what, std::uint16_t status, interfaces::HttpOutcom
   call.outcome = outcome;
   call.wake = wake_;
   call.at_epoch = at_epoch;
+  // Which connection it went over, off the same live record whose receiving side is kept below
+  // (task p26-02). A call that asked the modem nothing has no record and went over none.
+  if (receiving_ != nullptr && receiving_->held()) {
+    call.over_kept = receiving_->wentOverKept();
+    call.made_again = receiving_->wasMadeAgain();
+  }
   pack(items_, call);
   // Whatever is past the list is zeroed: a stale entry the move pushed into an unused slot would
   // be read back from the store as a ninth call, because a kind of 0 is what ends the list.

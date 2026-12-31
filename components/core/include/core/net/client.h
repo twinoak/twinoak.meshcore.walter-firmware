@@ -143,6 +143,12 @@ class Client {
 
   std::uint32_t requests() const { return requests_; }
 
+  // The connection a call left open is closed from this end, and what the transport has done
+  // with its connections (task p26-02, core/net/http_over_tls.h): both are the transport's own,
+  // handed through for the callers that hold a client and not a transport.
+  void hangUp() { http_.hangUp(); }
+  interfaces::HttpConnections connections() const { return http_.connections(); }
+
  private:
   Result run(interfaces::HttpMethod method, const char* url, const std::uint8_t* body,
              std::size_t body_size, const char* content_type, const Options& options,

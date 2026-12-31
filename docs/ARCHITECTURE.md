@@ -1154,9 +1154,10 @@ client** — read at `walter-modem` 1.5.0, the modem's HTTP (`AT+SQNHTTPQRY`/`+S
 and its receive omits the size (a "known bug" in the library) and then reads to the next `OK`,
 which a binary image can contain. So `core/net/http1.h` writes and parses HTTP/1.1 itself - some
 600 lines, every rule a host test, the parser fuzzed - over `interfaces/tls_socket.h`, whose one
-implementation is `AT+SQNSD` in command mode with `AT+SQNSSCFG` naming a TLS profile. Every
-request is one connection (`Connection: close`); a received `+SQNSRECV: <id>,<len>` is followed by
-exactly `len` raw bytes, which the library reads by count, so the path is binary-safe.
+implementation is `AT+SQNSD` in command mode with `AT+SQNSSCFG` naming a TLS profile. Until
+task p26-02 every request was one connection (`Connection: close`); since then a wake's calls
+share one (*One connection for a wake's calls*, below). A received `+SQNSRECV: <id>,<len>` is
+followed by exactly `len` raw bytes, which the library reads by count, so the path is binary-safe.
 
 **One connection, one socket** (task p8-03). A request ends when its Content-Length has been read,
 which is *before* the server's close reaches the modem; that close arrives as a `+SQNSH: <id>` the
@@ -1210,8 +1211,8 @@ facts: every receive that returned bytes now carries **how long its command took
 asked can be placed against the rings as the failed receive's always could; and a call something
 answered carries **what the answer said of itself** - the status, the framing, the bytes of body,
 and whether the server said `Connection: close`, which is the one thing `core/net/http1.h`'s parser
-was taught to read for this (it is reported and acted on by nothing: one request is one connection
-here either way). Those four are outside the record's stored bytes, so a record read back out of
+was taught to read for this (it was acted on by nothing until task p26-02, where it became one of
+the things that decide whether a connection is kept). Those four are outside the record's stored bytes, so a record read back out of
 the store - every one written by an earlier firmware among them - says what it always said.
 
 **A read asks for what the modem announced, and for nothing before it announced anything** (task
@@ -1247,6 +1248,45 @@ unread at that moment, and what the library's response held when it gave up** - 
 count of a `+SQNSRECV` it had parsed - which is what says, at the next failure, whether the reading
 held. A download reads through the same loop; what it costs there is the ring's own way to this
 firmware, once a range (`tasks/phase-25/reports/01.md` has the figures).
+
+**One connection for a wake's calls** (task p26-02). Until then every request said
+`Connection: close` and every call paid a TLS handshake over LTE-M: five in an ordinary wake, one
+a range in a download. The request no longer says it, and `core/net/http_over_tls.h` - still with
+no modem in it - keeps the connection a call leaves open for the next call **to the same host,
+port and root**:
+
+- it is **kept** only when the call came back whole: the answer ended by its own framing (a
+  length, chunks, or a status that has no body), was HTTP/1.1, did not say `Connection: close`,
+  was below 400, and left nothing behind it - no byte past its end in the last read, nothing
+  announced and unread, and no close handed over. An answer with no framing still ends at the
+  close, and that connection is not kept. A call that fails in any way closes it;
+- it is **not trusted**. One the modem has said was closed is not used: a new one is opened, and
+  that is no failure and no entry in the list of failed calls. Bytes announced on it since the
+  last answer belong to no call: they are written into the record, never read, and a new
+  connection is opened. And a call on a kept connection that fails **before a byte of its answer**
+  - the send refused, the close, a socket error, or nothing in the time a piece is given - is
+  **made once more on a new connection**, inside the same deadline, and never a third time. After
+  a byte a failure is a failure, and a call on a new connection is never repeated. (Why a second
+  copy of any call this firmware makes is harmless is argued call by call in
+  `tasks/phase-26/reports/02.md`; none needed to be excepted.) Not when the modem left a command
+  unanswered: nothing more is asked of it in that boot (task p24-01);
+- another host, port or root closes the kept one first: there is **one connection at a time**,
+  never two, and nothing is sent before the answer to the request before it is whole;
+- it is **closed from this end** (`hangUp()`: one `AT+SQNSH`, and no close owed by the socket's
+  id, because the other end was not going to send one) before the modem is taken down - which is
+  before every sleep, in `core/uplink/policy.cpp` - at the end of every exchange, before every
+  step of the radio's update machine and of a session, before the restart of an apply and before
+  the radio's base is written (`components/agent/firmware_jobs.cpp`), and after every line typed
+  at the console. Nothing is kept across a sleep.
+
+The interface gained three questions with defaults that keep any other socket as it was
+(`interfaces/tls_socket.h`): `peerClosed()`, `unread()` and `hangUp()`. The rotation of task p8-03
+is unchanged - a kept connection is one connection on one id for as long as it lasts - and so is
+task p25-01's count: it is per connection, a read still asks only for what a ring announced, and
+between two calls it is nothing or the connection is not used. The transport counts what it did
+(`interfaces::HttpConnections`: calls, connections opened, calls over a kept one, kept ones found
+closed, calls made again), and `agent calls` prints the counts and says of each failed call which
+kind of connection it was on.
 
 **The chain is verified, and nothing in this firmware can ask otherwise.** The roots
 (`keys/tls/*.pem`, ISRG Root X1 and USERTrust ECC; each with its subject, fingerprint, expiry,

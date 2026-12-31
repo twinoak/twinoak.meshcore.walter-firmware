@@ -288,23 +288,50 @@ interfaces::TlsRecv WalterTlsSocket::receive(std::uint8_t* out, std::size_t max,
   return end;
 }
 
-void WalterTlsSocket::close() {
-  if (!open_) return;
-  open_ = false;
+void WalterTlsSocket::sayClose() {
   // AT+SQNSH. A socket the other end already closed answers ERROR, which is fine: it is closed.
   // And where a call of this boot was not answered nothing is sent at all: the modem was reset
   // by its line, which closed every socket it had.
+  //
+  // Nor to a modem that is not up (task p26-02): a connection may now be open when the modem is
+  // taken down, its sockets went with it, and a command sent to a modem that is off is a command
+  // the library would have to give up on.
+  if (uplink_.state() == interfaces::UplinkState::kDown) return;
   const int id = rotation_.currentId();
   WalterModemRsp rsp = {};
   (void)door().ask("socketClose", &rsp,
                    [id](WalterModemRsp* r) { return WalterModem::socketClose(id, r); });
+}
+
+void WalterTlsSocket::hangUp() {
+  if (!open_) return;
+  open_ = false;
+  sayClose();
+  // **Nothing is owed for it** (task p26-02, walter_tls.h): the other end was not asked to close
+  // and has not said it would, so no `+SQNSH` is on its way and a debt here would be one nobody
+  // pays. Two cases are the rule's own all the same: the other end did close meanwhile and the
+  // close was seen, and a debt of an earlier connection on this id has now had a whole
+  // connection to be paid in - end() settles both as it always has (core/net/socket_rotation.h).
+  if (rotation_.closedSeen() || rotation_.owes(rotation_.currentId())) {
+    rotation_.end();
+  } else {
+    rotation_.cancel();
+  }
+}
+
+void WalterTlsSocket::close() {
+  if (!open_) return;
+  open_ = false;
+  sayClose();
   // What this id owes is settled after the close command, not before it: the server's `+SQNSH`
   // may well have been dispatched while that command was in flight, and then nothing is owed.
   //
-  // And it is owed only when the other end answered. A response arrives under `Connection:
-  // close` and the server's FIN follows the last byte of it, so a connection that gave us bytes
-  // has a close on its way; a handshake with no request behind it (core/update/tls_check.h) is
-  // closed by this end alone and has none, so owing one for it would be a debt nobody can pay.
+  // And it is owed only when the other end answered. The transport calls close() - and not
+  // hangUp() - for a connection whose answer said `Connection: close`, whose body ran to the
+  // close or whose call failed (task p26-02), and the server's FIN follows the last byte of
+  // such an answer, so a connection that gave us bytes has a close on its way; a handshake with
+  // no request behind it (core/update/tls_check.h) is closed by this end alone and has none, so
+  // owing one for it would be a debt nobody can pay.
   // A debt that is never paid now costs one wait and one write-off and no more
   // (core/net/socket_rotation.h, *A debt lives for one connection*), but not making it in the
   // first place is still better than bounding it.

@@ -103,10 +103,17 @@ constexpr std::size_t kCallsKept = 8;
 // wake and the epoch, little-endian.
 //
 //   0  kind     u8 low nibble (CallKind), outcome u8 high nibble (interfaces::HttpOutcome)
-//   1  status   u16  the HTTP status; 0 when nothing came back
+//   1  status   u16  the HTTP status in bits 0-13; 0 when nothing came back. Bit 15: the call
+//                    went over a connection kept from the call before it; bit 14: it was made a
+//                    second time (task p26-02, core/net/http_over_tls.h). Both are 0 in every
+//                    entry written before that task, which is true of them: a status is three
+//                    digits and every call had a connection of its own
 //   3  wake     u16  the wake's number, clamped
 //   5  epoch    u32  when the clock was set; 0 when it was not
 constexpr std::size_t kCallEntryBytes = 9;
+constexpr std::uint16_t kCallStatusMask = 0x3FFFu;
+constexpr std::uint16_t kCallOverKeptBit = 0x8000u;
+constexpr std::uint16_t kCallMadeAgainBit = 0x4000u;
 
 // The key, and the hex it is kept as: a version byte, then the entries newest first.
 constexpr const char kCallsKey[] = "agent_calls";
@@ -130,6 +137,12 @@ struct FailedCall {
   interfaces::HttpOutcome outcome = interfaces::HttpOutcome::kOk;
   std::uint16_t wake = 0;
   std::uint32_t at_epoch = 0;
+  // Which connection it went over (task p26-02): one kept from the call before it, and not one
+  // opened for it; and whether this was the second try of a call whose first, on a kept
+  // connection, got no byte of an answer. Read off the live record at the moment the call is
+  // recorded, as its receiving side is.
+  bool over_kept = false;
+  bool made_again = false;
 };
 
 // The wake's number as this list keeps it. A wake count is the duty cycle's `wakes`, which starts

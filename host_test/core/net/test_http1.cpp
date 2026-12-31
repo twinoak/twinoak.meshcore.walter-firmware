@@ -47,7 +47,7 @@ ParseState feedIn(ResponseParser& p, const std::string& text, std::size_t piece,
 
 }  // namespace
 
-TEST_CASE("the request head: method, path, Host, User-Agent, Accept, Connection: close, the caller's headers, Content-Length") {
+TEST_CASE("the request head: method, path, Host, User-Agent, Accept, the caller's headers, Content-Length - and no Connection header") {
   HttpRequest r;
   r.method = HttpMethod::kGet;
   r.host = "meshmaster.dk";
@@ -63,7 +63,6 @@ TEST_CASE("the request head: method, path, Host, User-Agent, Accept, Connection:
         "Host: meshmaster.dk\r\n"
         "User-Agent: twinoak-walter 0.0.0-dev\r\n"
         "Accept: */*\r\n"
-        "Connection: close\r\n"
         "Range: bytes=0-65535\r\n"
         "If-Range: \"etag\"\r\n"
         "\r\n");

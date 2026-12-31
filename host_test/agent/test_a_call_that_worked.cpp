@@ -56,6 +56,9 @@ void theModemOfAGoodCall(AgentBench& bench) {
   socket.ring_after_ms = 10;
   socket.ring_bytes = 512;
   socket.close_after_ms = 30;
+  // The close 30 ms behind the request is a server that says `Connection: close` and closes,
+  // which since task p26-02 a bench has to ask for.
+  bench.world.http.server.keeps_connections = false;
 }
 
 // 16 November's modem, on every connection: the polls, a ring, the close, and one command

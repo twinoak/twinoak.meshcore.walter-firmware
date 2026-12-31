@@ -49,6 +49,10 @@ class FakeSleeper final : public interfaces::Sleeper {
   // Called after the pins have been checked and before the clock is advanced: how a bench makes
   // the world move while the Walter is away - a battery that sinks, a radio that was reset.
   std::function<void(const interfaces::SleepPlan&)> on_sleep;
+  // Whether a connection to a server is open, when the bench has one to ask (task p26-02): a
+  // wake's one connection is closed from this end before the sleep, and a bench that says how
+  // to ask has every sleep of every test checked for it.
+  std::function<bool()> a_connection_open;
   // The chip's own watchdog, where a bench has one (task p24-04): **it never ends a sleep**, so
   // at the moment of sleeping it is off, and a sleep entered with it armed fails the test at
   // once - every sleep of every bench that sets this, the month of wakes among them.
@@ -68,6 +72,10 @@ class FakeSleeper final : public interfaces::Sleeper {
     if (chip != nullptr) {
       INFO("the chip's watchdog at the moment of sleeping");
       CHECK_FALSE(chip->on);
+    }
+    if (a_connection_open) {
+      INFO("the connection to the server at the moment of sleeping");
+      CHECK_FALSE(a_connection_open());
     }
     plans.push_back(plan);
     ++sleeps;

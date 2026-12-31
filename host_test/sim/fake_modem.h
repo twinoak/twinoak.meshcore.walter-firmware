@@ -113,6 +113,9 @@ class FakeModem final : public interfaces::Uplink {
   int identities = 0;
   int power_savings = 0;
   int take_downs = 0;
+  // Run when the modem is told to go down, before it does (task p26-02: the wake's connection is
+  // closed while the modem can still be told).
+  std::function<void()> on_take_down;
   int timeouts = 0;       // calls that ran to their deadline and failed there
   int overruns = 0;       // calls that returned *after* their deadline: this fake makes none
   // The seconds this modem spent with its radio on and no network: the battery's bill.

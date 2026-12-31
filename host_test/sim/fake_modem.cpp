@@ -369,6 +369,7 @@ void FakeModem::resetByLine() {
 }
 
 void FakeModem::takeDown() {
+  if (on_take_down) on_take_down();
   // How the modem goes down is the rule's decision when the bench has one, exactly as it is the
   // board's (components/modem/walter_uplink.cpp, takeDown): by asking, by the line, or not at all.
   if (library.calls != nullptr) {

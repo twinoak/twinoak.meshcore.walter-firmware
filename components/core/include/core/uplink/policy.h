@@ -97,6 +97,7 @@
 #include "core/uplink/modem_calls.h"
 #include "core/uplink/psm.h"
 #include "interfaces/clock.h"
+#include "interfaces/http.h"
 #include "interfaces/retained.h"
 #include "interfaces/uplink.h"
 
@@ -385,6 +386,12 @@ class UplinkPolicy {
   // default - is a build or a test without one, and then nothing here changes.
   void watchCalls(ModemCalls* calls) { calls_ = calls; }
   const ModemCalls* calls() const { return calls_; }
+  // **What goes over this uplink is told before it is taken down** (task p26-02,
+  // core/net/http_over_tls.h): the transport may be keeping a connection open for its next call,
+  // and takeDown() - the one way the modem goes off, on every way out of a wake - has it closed
+  // from this end first, while the modem can still be asked to. nullptr - the default - is a
+  // build or a test with no transport, and then nothing here changes.
+  void closesBeforeTakeDown(interfaces::Http* transport) { over_it_ = transport; }
   // **The library must not be asked in this boot** (task p25-03, core/uplink/modem_calls.h, row
   // 6): the wake cycle's word for the boot after two that were ended inside a call that never
   // returned. It reaches the take-down, which would otherwise start the library to ask.
@@ -457,6 +464,7 @@ class UplinkPolicy {
   interfaces::Clock& clock_;
   interfaces::Retained& retained_;
   ModemCalls* calls_ = nullptr;
+  interfaces::Http* over_it_ = nullptr;
   Settings settings_;
   Record record_{};
   Status status_{};

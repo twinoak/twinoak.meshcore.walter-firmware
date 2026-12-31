@@ -476,6 +476,8 @@ Result UplinkPolicy::bringUp(std::uint32_t budget_ms) {
 }
 
 void UplinkPolicy::takeDown() {
+  // The connection a call left open, closed from this end before the modem goes (task p26-02).
+  if (over_it_ != nullptr) over_it_->hangUp();
   link_.takeDown();
   status_.state = link_.state();
 }

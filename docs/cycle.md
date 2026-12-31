@@ -637,6 +637,53 @@ owes nothing makes no first pass and makes the calls it always made, in the orde
   the radio's HELLO) has no result yet: the wake proper runs, step 9 ends the trial, and the
   result is call 3 of the next wake.
 
+### One connection for a wake's calls (task p26-02)
+
+Every call in the table above used to open its own TLS connection: five handshakes in an ordinary
+wake (config, heartbeat, claim, a result, the observations), each a second or more of the modem's
+transmitter on LTE-M. Since task p26-02 **a wake opens one, at its first call, and closes it
+before the sleep** (`core/net/http_over_tls.h`; [`ARCHITECTURE.md`](ARCHITECTURE.md), *One
+connection for a wake's calls*, has the rule in full).
+
+| | |
+|---|---|
+| **opened** | by the first call of the wake, and again by the first call after anything below closed it |
+| **kept** | after a call that came back whole: framed, HTTP/1.1, no `Connection: close`, below 400, nothing left behind it. For the next call to the same host, port and root |
+| **closed from this end** | before the modem is taken down (so before every sleep), at the end of an exchange, before every step of the radio's update and of a session - rail R25's steps, when the UART and the minutes belong to the radio - before the restart of an apply, before the radio's base is written, after a line typed at the console, and when a call fails in any way |
+| **not used** | when the modem has said the other end closed it, or has announced bytes on it that answer nothing. A new one is opened; that is no failed call |
+| **a call made again** | once, on a new connection, when a call on a kept connection fails before a byte of its answer. Never a third time, never after a byte, never a call that was on a new connection |
+
+So a download's ranges go over one connection, and the calls between two steps of an apply over
+one - but an apply or a session opens several in all, one for each stretch between two steps.
+
+**The bounds, argued again. None is raised.**
+
+- **A call's deadline covers both tries.** The second try is begun only while the deadline of the
+  call it belongs to has not passed, and every wait in it is bounded by that same deadline. A call
+  that is made again and fails ends no later than a call that failed once could.
+- **What a call costs in the ordinary case goes down**, by the handshake it no longer makes. On
+  the host's modelled link an ordinary wake of five calls is 5.5 s where it was 8.7 s
+  (`host_test/agent/test_one_connection_for_a_wake.cpp`; a handshake is 800 ms there, and
+  `bench.md` §38 is where a board's figure goes).
+- **What it can cost more**: a call on a kept connection that has gone *without the modem saying
+  so* waits the time a piece is given (15 s) for a first byte before it is made again, where a
+  call on a new connection would have had its answer. That is inside the call's deadline, and it
+  is the price of not trusting the connection further than the modem's word. A server that takes
+  a request on a kept connection and never answers costs the same 15 s twice - once on each
+  connection - and then fails as it did.
+- **The bound on the wake** (`kWakeBoundMs`, and what a claim raises it to) is not touched: every
+  call still takes what is left of the sooner of its own deadline and the bound, so no second try
+  is begun that the wake has no room to finish.
+- **The close before the sleep is one command** (`AT+SQNSH`) where there were five, and a
+  connection closed from this end owes no close: the next wake's first connection waits for
+  nothing. It is asked before the take-down because that is the last moment the modem can be
+  asked; a modem that is already down, or that left a command unanswered, is not asked.
+
+`agent calls` says, for the boot, how many calls went over how many connections, how many kept
+connections were found closed, and how many calls were made again; a failed call says whether it
+was *over a kept connection* or *made again*, and the record under the list says the same of the
+call it is about ([`console.md`](console.md)).
+
 ## Nothing runs twice
 
 Each step runs once per pass, in order, and `run()` is not re-entrant. **At most one update step

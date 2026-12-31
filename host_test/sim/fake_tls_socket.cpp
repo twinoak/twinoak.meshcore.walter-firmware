@@ -131,7 +131,9 @@ void FakeTlsSocket::scheduleTheResponse() {
   close_pending_ = false;
   if (stall || server_.no_response) return;  // nothing ever arrives, and nothing closes
   std::uint64_t at = went_out_ms_;
-  std::size_t placed = 0;
+  // What the modem already holds - bytes of the answer before this one that nobody read (task
+  // p26-02, beginNextRequest) - is there; the rest arrives.
+  std::size_t placed = arrived_;
   std::size_t piece = 0;
   int ring = 0;
   while (placed < cut_at_) {
@@ -163,8 +165,9 @@ void FakeTlsSocket::scheduleTheResponse() {
   }
   // The scripted server answers and closes; a drop in the middle of a body is a close too. The
   // library can lose that event as it can lose a ring (`close_event_lost`), but never the close
-  // of a dropped connection - as everywhere else in this class.
-  if (!close_event_lost || dropped_) {
+  // of a dropped connection - as everywhere else in this class. **A server that keeps the
+  // connection open closes nothing** (task p26-02): `server_closed_` is its answer.
+  if (server_closed_ && (!close_event_lost || dropped_)) {
     Event closes;
     closes.at_ms = at + close_gap_ms + handed_over_ms;
     closes.what = Happens::kCloseHanded;
@@ -308,6 +311,86 @@ interfaces::TlsRecv FakeTlsSocket::receiveAsV0118(std::uint8_t* out, std::size_t
   }
 }
 
+// -- a kept connection (task p26-02) ------------------------------------------------------------
+
+void FakeTlsSocket::beginNextRequest() {
+  // What the modem held of the last answer and nobody read stays in its buffer, in front of
+  // whatever comes next: a socket is a stream and knows nothing of requests.
+  carried_.clear();
+  if (modem_reads && !bytes_gone_ && arrived_ > read_) {
+    carried_.assign(response_.begin() + static_cast<std::ptrdiff_t>(read_),
+                    response_.begin() + static_cast<std::ptrdiff_t>(arrived_));
+  }
+  request_.clear();
+  response_.clear();
+  read_ = 0;
+  cut_at_ = 0;
+  answered_ = false;
+  dropped_ = false;
+  went_out_ms_ = 0;
+  not_yet_left_ = not_yet_receives;
+  receive_hung_ = false;
+  ring_done_ = ring_bytes == 0;
+  close_scripted_ = false;
+  close_done_ = false;
+  events_.clear();
+  next_event_ = 0;
+  arrived_ = carried_.size();
+  response_ = carried_;
+  if (!requests_on.empty()) ++requests_on.back();
+  // The script's own loss: this request finds the connection gone, and nobody was told.
+  if (requests == kept_gone_at_request) server_closed_ = true;
+}
+
+void FakeTlsSocket::idleUntilNow() {
+  if (!open_ || server_closed_ || server_idle_close_ms == 0 || !answered_on_connection_) return;
+  if (!answered_ || read_ < cut_at_) return;  // a request is out, or its answer is being read
+  if (clock_.nowMs() - last_read_ms_ < server_idle_close_ms) return;
+  server_closed_ = true;
+  if (!close_event_lost) deliverClose(socket_id_);
+}
+
+bool FakeTlsSocket::peerClosed() const {
+  FakeTlsSocket* self = const_cast<FakeTlsSocket*>(this);
+  if (modem_reads) self->happenUntilNow();
+  self->idleUntilNow();
+  return open_ && closedNow();
+}
+
+std::size_t FakeTlsSocket::unread() const {
+  if (!open_ || !modem_reads) return 0;
+  const_cast<FakeTlsSocket*>(this)->happenUntilNow();
+  return rotation_.announced();
+}
+
+void FakeTlsSocket::putDown() {
+  ++closes;
+  open_ = false;
+  if (!spans.empty() && spans.back().open) {
+    spans.back().open = false;
+    spans.back().to_ms = clock_.nowMs();
+  }
+  // AT+SQNSH, when the library may still be asked; the socket is gone either way.
+  { ModemLibrary::Call call(library, "socketClose"); }
+}
+
+void FakeTlsSocket::hangUp() {
+  if (!open_) return;
+  idleUntilNow();
+  ++hang_ups;
+  putDown();
+  if (as_v0_1_0) return;
+  // The board's own rule (components/modem/walter_tls.cpp, hangUp): nothing is owed for a
+  // connection the other end was not going to close, unless it did close and that was seen, or
+  // an older debt on this id has now had its connection.
+  if (rotation_.closedSeen() || rotation_.owes(rotation_.currentId())) {
+    rotation_.end();
+  } else {
+    rotation_.cancel();
+  }
+  close_pending_ = false;
+}
+
 void FakeTlsSocket::endConnection() {
   if (as_v0_1_0) return;
   // The scripted server closes *after* it answers. A connection it never answered - a handshake
@@ -316,7 +399,7 @@ void FakeTlsSocket::endConnection() {
   // returned a byte and calls end() or cancel() the same way
   // (components/modem/walter_tls.cpp, close()); what a debt that is never paid costs, and how
   // long it lives, is in socket_rotation.h.
-  if (!answered_) {
+  if (!answered_on_connection_) {
     rotation_.cancel();
     return;
   }
@@ -377,21 +460,44 @@ interfaces::TlsOpen FakeTlsSocket::open(const char* host, std::uint16_t, std::ui
   // is the board's race and the harshest moment for them to land.
   deliverDueCloses();
   open_ = true;
+  spans.push_back(Span{clock_.nowMs(), 0, true});
   request_.clear();
   response_.clear();
   read_ = 0;
   cut_at_ = 0;
   answered_ = false;
   dropped_ = false;
+  // The connection's own (task p26-02): nothing answered on it yet, and the server's count of
+  // the requests it takes on one connection begins again.
+  answered_on_connection_ = false;
+  server_closed_ = false;
+  last_read_ms_ = clock_.nowMs();
+  carried_.clear();
+  requests_on.push_back(1);
+  server_.connectionOpened();
   return interfaces::TlsOpen::kOpen;
 }
 
 bool FakeTlsSocket::send(const std::uint8_t* data, std::size_t size, std::uint64_t deadline_ms) {
   if (!open_ || data == nullptr) return false;
+  if (modem_reads) happenUntilNow();
+  idleUntilNow();
   // The board, when a late close had set the flag: `send` stops and the request never goes out.
   if (closedNow()) return false;
+  // A request after an answered one, on the same connection (task p26-02).
+  if (answered_) beginNextRequest();
   ModemLibrary::Call call(library, "socketSend");
   if (!call.goesOn()) return false;
+  if (server_closed_) {
+    // The other end closed this connection and the modem has not said so (task p26-02; the
+    // check above is the one for a close that was handed over). What the bytes meet is the
+    // script's: an error from the modem, silence, or the close handed over behind them.
+    if (gone == Gone::kRefusesTheSend) return false;
+    if (!spend(piece_ms, deadline_ms)) return false;
+    request_.append(reinterpret_cast<const char*>(data), size);
+    if (gone == Gone::kClosesOnTheSend && requestComplete()) deliverClose(socket_id_);
+    return true;
+  }
   if (!spend(piece_ms, deadline_ms)) return false;
   request_.append(reinterpret_cast<const char*>(data), size);
   if (!answered_ && requestComplete()) {
@@ -424,8 +530,12 @@ bool FakeTlsSocket::requestComplete() const {
 
 void FakeTlsSocket::answer() {
   answered_ = true;
+  answered_on_connection_ = true;
   const int number = requests++;
   response_ = server_.respond(request_);
+  // Behind what the modem still held of the answer before it (task p26-02): nothing, unless a
+  // test left bytes unread on a kept connection.
+  if (!carried_.empty()) response_.insert(response_.begin(), carried_.begin(), carried_.end());
   cut_at_ = response_.size();
   if (drop_after_response_bytes >= 0 && static_cast<std::size_t>(drop_after_response_bytes) < cut_at_) {
     cut_at_ = static_cast<std::size_t>(drop_after_response_bytes);
@@ -443,15 +553,20 @@ void FakeTlsSocket::answer() {
       }
     }
   }
+  // **Does the server hang up behind this answer?** (task p26-02.) It says so itself
+  // (scripted_server.h, `closesAfterLast`): always, unless it was scripted to keep connections
+  // and this answer leaves one open. A connection dropped in the middle of an answer is closed
+  // whatever the answer said.
+  server_closed_ = dropped_ || server_.closesAfterLast();
   // The modelled modem (task p25-01): the response reaches it in pieces, at their own times, and
   // the close behind them - none of it is here yet.
   if (modem_reads) {
     scheduleTheResponse();
     return;
   }
-  // The scripted server answers and closes (`Connection: close`), so its close is on its way the
+  // A scripted server that answers and closes (`Connection: close`) has its close on its way the
   // moment the response is: delivered now, or at a later connection (close_event_lateness).
-  theServerClosed();
+  if (server_closed_) theServerClosed();
 }
 
 interfaces::TlsRecv FakeTlsSocket::receive(std::uint8_t* out, std::size_t max, std::size_t* got,
@@ -466,8 +581,10 @@ interfaces::TlsRecv FakeTlsSocket::receive(std::uint8_t* out, std::size_t max, s
     if (as_v0_1_18) return receiveAsV0118(out, max, got, deadline_ms);
     ModemClock modem_clock(*this);
     ModemAsks asks(*this);
-    return core::net::receiveAnnounced(asks, rotation_, modem_clock, record_, out, max, got,
-                                       deadline_ms);
+    const interfaces::TlsRecv end = core::net::receiveAnnounced(asks, rotation_, modem_clock, record_,
+                                                                out, max, got, deadline_ms);
+    if (end == interfaces::TlsRecv::kData) last_read_ms_ = clock_.nowMs();
+    return end;
   }
   // One receive of this fake's is the board's whole loop of them, and so one call of the
   // library's here: not asked after a call that was not answered, and left unanswered when the
@@ -509,6 +626,9 @@ interfaces::TlsRecv FakeTlsSocket::receive(std::uint8_t* out, std::size_t max, s
     // not handed over, exactly as the modem's bytes are gone when the command gives up.
     return closedNow() ? interfaces::TlsRecv::kClosed : interfaces::TlsRecv::kError;
   }
+  // A request sent on a connection that had gone, and the close handed over behind it (task
+  // p26-02, `Gone::kClosesOnTheSend`): the other end hung up and no byte of an answer came.
+  if (!answered_ && server_closed_ && closedNow()) return interfaces::TlsRecv::kClosed;
   if (stall || server_.no_response || !answered_) {
     // Nothing will come: the deadline.
     spend(0xFFFFFFFFu, deadline_ms);
@@ -536,6 +656,7 @@ interfaces::TlsRecv FakeTlsSocket::receive(std::uint8_t* out, std::size_t max, s
   read_ += n;
   bytes_out += n;
   *got = n;
+  last_read_ms_ = clock_.nowMs();
   if (record_ != nullptr) {
     record_->gotData(clock_.nowMs(), n, static_cast<std::uint32_t>(clock_.nowMs() - asked_at));
   }
@@ -544,11 +665,20 @@ interfaces::TlsRecv FakeTlsSocket::receive(std::uint8_t* out, std::size_t max, s
 
 void FakeTlsSocket::close() {
   if (!open_) return;  // a refused open costs no connection and settles nothing
-  ++closes;
-  open_ = false;
-  // AT+SQNSH, when the library may still be asked; the socket is gone either way.
-  { ModemLibrary::Call call(library, "socketClose"); }
+  putDown();
   endConnection();
+  // **A server that had kept the connection open closes it now** (task p26-02): this end hung
+  // up on a connection whose call failed or whose answer it would not keep, the other end's own
+  // close follows, and it reaches the library as any close does - at once, late or never, by
+  // the same knobs. (hangUp() is the close nothing follows.)
+  if (!as_v0_1_0 && answered_on_connection_ && !server_closed_) {
+    server_closed_ = true;
+    if (!modem_reads) {
+      theServerClosed();
+    } else if (!close_event_lost) {
+      deliverClose(socket_id_);
+    }
+  }
   // The modelled modem's close that had not been handed over when the call ended - a body framed
   // by a length ends on its last byte, before the `+SQNSH` behind it - arrives now, before the
   // next connection: owed by end() a line ago and paid here, which is the well-behaved case of

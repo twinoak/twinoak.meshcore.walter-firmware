@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <string>
 
 #include "core/console/crlf.h"
@@ -70,8 +71,12 @@ class FakeRestart final : public interfaces::Restart {
   struct Restarted {};
   bool does_not_return = false;
 
+  // Run at the moment a restart is asked for, before it does or does not return.
+  std::function<void()> on_restart;
+
   void restart() override {
     asked++;
+    if (on_restart) on_restart();
     if (does_not_return) throw Restarted{};
   }
 };

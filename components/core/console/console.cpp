@@ -339,6 +339,11 @@ void Console::feed(char c) {
     print("\n");
     line_[length_] = 0;
     runLine(line_);
+    // **No connection is kept over a prompt** (task p26-02, core/net/http_over_tls.h): a typed
+    // line's calls - `http get`, `fetch`, `agent wake` and the agent's probes - share one
+    // connection and it is closed from this end when the line is done. The next line may be
+    // typed in an hour.
+    if (http_ != nullptr) http_->hangUp();
     length_ = 0;
     prompt();
     return;

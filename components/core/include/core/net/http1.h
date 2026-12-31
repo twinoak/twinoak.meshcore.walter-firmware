@@ -37,15 +37,22 @@
 //   * 204, 304 and the answer to a HEAD request have no body whatever the headers say (§3.3.3
 //     items 1 and 2); the caller says which request it made.
 //   * `Connection` is read for one thing only: whether the `close` connection option is in it
-//     (§6.1), which is `connectionClose()` below. It changes nothing the parser does - this
-//     firmware keeps no connection alive and sends `Connection: close` itself - and is kept
-//     because a call's record says whether the server asked for the close it then sent
-//     (task p15-07, core/net/call_record.h). A value longer than the parser's own buffer reads
-//     as *it did not say so*, and no value of the header is kept.
+//     (§6.1), which is `connectionClose()` below. It changes nothing the parser does. A call's
+//     record says whether the server asked for the close it then sent (task p15-07,
+//     core/net/call_record.h), and since task p26-02 the transport keeps no connection whose
+//     answer said so. A value longer than the parser's own buffer reads as *it did not say so*,
+//     and no value of the header is kept.
+//   * **whether the connection may carry another request** (task p26-02) is `mayBeKept()`: the
+//     answer is whole by its own framing - a length, the last chunk, or a status that has no
+//     body - it is HTTP/1.1, whose connections persist unless one end says otherwise (§6.3; an
+//     HTTP/1.0 answer persists only by an extension this firmware does not speak), and it did
+//     not say `Connection: close`. A body that ran to the close has nothing behind it to keep.
 //
 // What the parser does not do: decompress (this firmware sends no Accept-Encoding, so a
-// conforming server sends none), handle HTTP/2, or keep a connection alive (the writer says
-// `Connection: close`, and one request is one connection).
+// conforming server sends none), handle HTTP/2, or read a second response out of the bytes it
+// was fed - the request head asks for no close (the writer, below), one response is one
+// begin(), and bytes past the end of a response are counted by the caller and belong to no call
+// (core/net/http_over_tls.h).
 #pragma once
 
 #include <cstddef>
@@ -78,8 +85,10 @@ constexpr std::size_t kRequestHeadBytes = 2560;
 
 // -- the writer --------------------------------------------------------------------------------
 
-// The request head - request line, Host, User-Agent, Accept, Connection: close, the caller's
-// headers, Content-Length for a body, the empty line - into `out`. Returns its length, or 0 when
+// The request head - request line, Host, User-Agent, Accept, the caller's headers,
+// Content-Length for a body, the empty line - into `out`. **No `Connection` header** (task
+// p26-02): an HTTP/1.1 connection persists unless one end says `close` (RFC 7230 §6.3), and
+// this end no longer says it - a wake's calls go over one connection where the server lets them. Returns its length, or 0 when
 // it does not fit or when a header name or value carries CR or LF (a header injection, refused).
 // `user_agent` is what goes after `User-Agent: ` (core::banner() with a slash: the product and
 // its version; nothing that identifies a unit).
@@ -131,7 +140,8 @@ class ResponseParser {
   // The next bytes from the connection, in any chunking. Body bytes go to `sink` as they are
   // recognised; a sink that returns false ends the parse with kSinkStopped. Returns how many of
   // `size` were consumed: all of them until the response is done or in error, after which nothing
-  // more is read (a server that sends more after `Connection: close` is ignored).
+  // more is read: what is left of `size` belongs to no response of this parser's, and the
+  // transport counts it (core/net/http_over_tls.h).
   std::size_t feed(const std::uint8_t* data, std::size_t size, interfaces::HttpBodySink& sink);
 
   // The other end closed the connection. True when that completes the response (a body read
@@ -150,9 +160,16 @@ class ResponseParser {
   std::uint32_t contentLength() const { return content_length_; }
   bool chunked() const { return chunked_; }
   bool untilClose() const { return until_close_; }
-  // Whether the response's `Connection` header carried the `close` option (RFC 7230 §6.1). Read
-  // and reported, never acted on: one request is one connection here either way.
+  // Whether the response's `Connection` header carried the `close` option (RFC 7230 §6.1).
   bool connectionClose() const { return connection_close_; }
+  // Whether the status line said HTTP/1.0, whose connections do not persist (§6.3).
+  bool http10() const { return http10_; }
+  // Whether the connection this response came over may carry another request (task p26-02; the
+  // rule is in the header of this file): the response is whole by its own framing, it is
+  // HTTP/1.1, and it did not say `Connection: close`.
+  bool mayBeKept() const {
+    return state_ == ParseState::kDone && !until_close_ && !connection_close_ && !http10_;
+  }
   std::uint64_t bodyBytes() const { return body_bytes_; }
   std::size_t headerBytes() const { return header_bytes_; }
 
@@ -199,6 +216,7 @@ class ResponseParser {
   bool chunked_ = false;
   bool until_close_ = false;
   bool connection_close_ = false;
+  bool http10_ = false;
   std::size_t header_bytes_ = 0;
   std::uint64_t body_bytes_ = 0;
   std::uint64_t body_left_ = 0;    // of a Content-Length body or of the current chunk
