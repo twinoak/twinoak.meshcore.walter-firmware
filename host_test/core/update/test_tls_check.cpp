@@ -4,6 +4,9 @@
 // elsewhere, or that cannot be reached, is "not reached"; the roots are loaded first.
 #include <doctest.h>
 
+#include <vector>
+
+#include "core/net/http_over_tls.h"
 #include "core/net/trust.h"
 #include "core/update/tls_check.h"
 #include "fakes/fake_clock.h"
@@ -70,4 +73,53 @@ TEST_CASE("a modem that will not take the roots is a failed check, not a confirm
   upd::TlsHandshakeCheck check(socket, &trust, clock, "meshmaster.dk", 443);
   CHECK(check.check() == upd::UplinkVerdict::kFailed);
   CHECK(socket.opens == 0);
+}
+
+TEST_CASE("a connection kept from a call is hung up before the check's own handshake, and the next call opens its own") {
+  // Since task p26-02 the transport keeps a wake's connection open between calls, on the same
+  // socket this check dials: one connection at a time, so the kept one goes first - from this
+  // end, with nothing owed - and the check is a handshake of its own, as it always was.
+  fakes::FakeClock clock;
+  sim::ScriptedServer server;
+  server.hosts.push_back(sim::ScriptedHost{"meshmaster.dk", core::net::kRootIsrgX1});
+  server.keeps_connections = true;
+  server.serve("/hello", {'h', 'i'});
+  sim::FakeTlsSocket socket(server, clock);
+  fakes::FakeRetained retained;
+  sim::FakeTlsStore store;
+  core::net::TrustLoader trust(store, retained, clock);
+  trust.begin();
+  core::net::HttpOverTls http(socket, &trust, clock);
+
+  struct Nowhere final : interfaces::HttpBodySink {
+    bool piece(const std::uint8_t*, std::size_t) override { return true; }
+  } sink;
+  interfaces::HttpRequest request;
+  request.method = interfaces::HttpMethod::kGet;
+  request.host = "meshmaster.dk";
+  request.path = "/hello";
+  request.root = core::net::kRootIsrgX1;
+  interfaces::HttpResponse response;
+  http.request(request, nullptr, 0, &response, sink);
+  REQUIRE(response.status == 200);
+  REQUIRE(socket.isOpen());
+  REQUIRE(http.keeping());
+
+  upd::TlsHandshakeCheck check(socket, &trust, clock, "meshmaster.dk", 443);
+  CHECK(check.check() == upd::UplinkVerdict::kReached);
+  CHECK(socket.hang_ups == 1);
+  CHECK(socket.opens == 2);
+  CHECK_FALSE(socket.isOpen());
+  CHECK(socket.requests_on == std::vector<int>{1, 1});  // the handshake carried no request of its own
+  CHECK(server.requests.size() == 1);
+
+  // The transport finds its kept connection closed under it, and opens a new one: no failure,
+  // and not a call made again.
+  http.request(request, nullptr, 0, &response, sink);
+  CHECK(response.status == 200);
+  CHECK(response.outcome == interfaces::HttpOutcome::kOk);
+  CHECK_FALSE(response.kept_connection);
+  CHECK_FALSE(response.made_again);
+  CHECK(socket.opens == 3);
+  CHECK(http.connections().made_again == 0u);
 }
