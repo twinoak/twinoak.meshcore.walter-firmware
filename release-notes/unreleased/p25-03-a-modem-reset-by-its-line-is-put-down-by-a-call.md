@@ -1,1 +1,0 @@
-After a wake in which the modem stopped answering, the unit now restarts once and tells the modem to sleep before it sleeps itself, so the hours after such a wake should cost what ordinary ones do instead of about 8 mA more. That restart is not counted as a wake. Tested on the host only; not yet on a board.

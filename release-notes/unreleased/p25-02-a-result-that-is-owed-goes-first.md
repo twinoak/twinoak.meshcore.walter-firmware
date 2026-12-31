@@ -1,1 +1,0 @@
-An update of the unit's own firmware now reports how it ended straight after the first check-in of the wake that follows it, before any other work, so it reads succeeded or rolled back within minutes even when a later call of that wake fails. That wake checks in twice. Tested on the host only; not yet on a board - the unit in service is the first.
