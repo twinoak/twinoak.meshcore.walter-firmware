@@ -104,6 +104,27 @@ class TlsSocket {
   // Close whatever is open. Never fails loudly; harmless when nothing is.
   virtual void close() = 0;
 
+  // -- a connection that is kept between two calls (task p26-02, core/net/http_over_tls.h) ------
+  //
+  // Whether the modem has said that the other end closed the connection that is open. A kept
+  // connection is asked this before a call is put on it: one the other end closed is not used.
+  // A socket that is told nothing of the kind never says yes.
+  virtual bool peerClosed() const { return false; }
+
+  // How many bytes the modem has announced on the connection that is open and no receive has
+  // taken. Asked when an answer has ended and before the next call: bytes nobody asked for
+  // belong to no call, and a connection that holds any is not kept and not used. A socket whose
+  // modem announces no counts says 0.
+  virtual std::size_t unread() const { return 0; }
+
+  // Close a connection **the other end is not going to close**: one kept after an answer that
+  // ended by its own framing, and put down from this end before a sleep, a restart or a long
+  // job. close() above is for the others - an answer that said `Connection: close`, a body that
+  // ran to the close, a call that failed - where the other end's close is on its way and the
+  // socket layer may have to account for it (core/net/socket_rotation.h). The default is
+  // close(), for a socket that keeps no such account.
+  virtual void hangUp() { close(); }
+
   // Whether a call into the modem's library has gone unanswered in this boot (task p24-01,
   // core/uplink/modem_calls.h): the modem was reset by its line and this socket asks it nothing
   // more. The transport reads it when a request has failed, so that the call it happened in

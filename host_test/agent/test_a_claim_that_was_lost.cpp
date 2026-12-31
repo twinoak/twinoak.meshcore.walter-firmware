@@ -50,6 +50,11 @@ TEST_CASE("a claim whose answer was lost is made once more in the same wake, and
   bench.modemWorks();
   bench.server().queue(twoOwnJobs(39302));
   bench.server().loseTheAnswerToClaims(1);
+  // A server that closes after every answer, so that the claim made once more is **the
+  // library's** and is seen as one. On a connection kept from the heartbeat the transport makes
+  // the lost claim again itself (task p26-02, `test_one_connection_for_a_wake.cpp`), the server
+  // hands the two jobs back to it, and no call has failed at all.
+  bench.world.http.server.keeps_connections = false;
 
   const core::cycle::Pass& pass = bench.oneWake();
 

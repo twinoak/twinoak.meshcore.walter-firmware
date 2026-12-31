@@ -39,6 +39,21 @@
 //
 // and, once for the call: the socket id, the bytes sent, and how it ended.
 //
+// **And, since task p26-02, which connection it went over.** A wake's calls share one connection
+// where the server lets them (core/net/http_over_tls.h), so a record says whether its call went
+// over a connection **opened for it** or one **kept from the call before** (one bit beside the
+// socket id), and two more things are moments of their own:
+//
+//   the call was made again           its first try, on a kept connection, failed before a byte
+//                                     of an answer came; this record is the second try's, on a
+//                                     connection opened for it, and the moment says how the
+//                                     first ended and after how long
+//   bytes that belong to no call      bytes past the end of the answer in the read that ended it,
+//                                     bytes the modem had announced and nobody had read when the
+//                                     answer ended, or bytes a kept connection had announced
+//                                     before this call was put on it - shown, never read in
+//                                     another call's name, and the connection is not kept
+//
 // **And, since task p15-07, what the answer said of itself** when one came back: the status,
 // whether it was framed by a length or by chunks or by the close, how many bytes of body were
 // read, and whether it said `Connection: close`. Those four are **not stored**: they are what a
@@ -115,6 +130,26 @@ enum class CallMoment : std::uint8_t {
   // response held when it gave up (task p25-01). Laid out in its own way, below: it is not a
   // thing that happened at a time of its own, so it carries no `at_ms`.
   kAsked = 6,
+  // This call was made a second time (task p26-02): its first try went over a kept connection
+  // and failed before a byte of an answer came. `state` is the `interfaces::HttpOutcome` the
+  // first try ended with and `value` how long it had taken, in ms, capped. Written before the
+  // second try's request goes out, so it carries no `at_ms`; the rest of the record is the
+  // second try's.
+  kMadeAgain = 7,
+  // Bytes that belong to no call (task p26-02): `value` is how many, capped, and `state` is the
+  // `LeftOver` that says where they were found. No `at_ms`: it is written where the answer ended
+  // or before the request went out.
+  kLeftOver = 8,
+  kCount,
+};
+
+// Where bytes that belong to no call were found, as the `state` nibble of a kLeftOver moment.
+// Stored, so not reordered.
+enum class LeftOver : std::uint8_t {
+  kPastTheEnd = 0,     // behind the last byte of the answer, in the read that ended it
+  kAnnouncedAtEnd = 1, // announced by the modem and not read when the answer ended
+  kOnKept = 2,         // announced on a kept connection before this call: the connection was
+                       // not used and one was opened for the call
   kCount,
 };
 
@@ -178,10 +213,15 @@ constexpr std::uint16_t kCallHeldCountAtMost = 0x0FFFu;
 //
 //   0    version u8
 //   1    which call it was (low nibble) | how it ended (high nibble)
-//   2    the socket id (low nibble) | the moments there was no room for, capped at 15 (high nibble)
+//   2    the socket id (bits 0-2: the modem has six sockets) | bit 3: the call went over a
+//        connection kept from the call before (task p26-02; 0 in every record written before
+//        it, which is true of them) | the moments there was no room for, capped at 15 (high
+//        nibble)
 //   3-4  the bytes sent, capped                                                              u16
 //   5-6  the receives answered *not yet*, capped                                             u16
 constexpr std::size_t kCallRecordHeadBytes = 7;
+// The bit of byte 2 that says *over a kept connection*.
+constexpr std::uint8_t kCallKeptBit = 0x08u;
 
 constexpr std::size_t kCallRecordBytes = kCallRecordHeadBytes + kCallMoments * kCallMomentBytes;
 constexpr std::size_t kCallRecordHexBytes = 2 * kCallRecordBytes + 1;
@@ -250,6 +290,17 @@ class CallRecord {
   // out, and kept whatever happens after.
   void onSocket(int id);
 
+  // This call goes over a connection kept from the call before it, on socket `id` (task p26-02).
+  // In place of onSocket(), which is the socket layer's word for a connection it has just opened.
+  void overKept(int id);
+
+  // This call is a second try: the first, on a kept connection, ended as `first` after
+  // `took_ms` with no byte of an answer (task p26-02). Straight after begin().
+  void madeAgain(std::uint32_t took_ms, interfaces::HttpOutcome first);
+
+  // `bytes` bytes that belong to no call, found `where` (task p26-02). Before ended().
+  void leftOver(LeftOver where, std::size_t bytes);
+
   // The request - head and body - is on the wire. This is the moment every `at_ms` is counted
   // from, and the moment recording begins.
   void wentOut(std::uint64_t now_ms, std::size_t bytes);
@@ -305,6 +356,10 @@ class CallRecord {
   void callWas(std::uint8_t what);
 
   int socketId() const;
+  // Whether the call went over a connection kept from the call before it, and whether it was
+  // made a second time (task p26-02).
+  bool wentOverKept() const;
+  bool wasMadeAgain() const;
   std::uint16_t bytesSent() const;
   std::uint16_t notYets() const;
   std::uint8_t dropped() const;

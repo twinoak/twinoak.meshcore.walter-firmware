@@ -108,7 +108,9 @@ std::size_t writeRequestHead(const interfaces::HttpRequest& request, const char*
   }
   ok = ok && append(out, capacity, &at, "\r\nUser-Agent: ") &&
        append(out, capacity, &at, user_agent != nullptr ? user_agent : "twinoak-walter") &&
-       append(out, capacity, &at, "\r\nAccept: */*\r\nConnection: close\r\n");
+       // No `Connection` header (task p26-02, http1.h): the connection is asked to persist by
+       // saying nothing, which is HTTP/1.1's default.
+       append(out, capacity, &at, "\r\nAccept: */*\r\n");
   for (std::size_t i = 0; ok && i < request.header_count; ++i) {
     const interfaces::HttpHeader& h = request.headers[i];
     if (h.name == nullptr || h.name[0] == 0 || !cleanHeaderText(h.name) || !cleanHeaderText(h.value)) {
@@ -179,6 +181,7 @@ void ResponseParser::begin(bool expect_body, interfaces::HttpWantedHeader* wante
   chunked_ = false;
   until_close_ = false;
   connection_close_ = false;
+  http10_ = false;
   header_bytes_ = 0;
   body_bytes_ = 0;
   body_left_ = 0;
@@ -227,6 +230,8 @@ bool ResponseParser::statusByte(std::uint8_t c) {
       return false;
     }
     status_ = code;
+    // `HTTP/1.0`: the eighth character. Such a connection does not persist (RFC 7230 §6.3).
+    http10_ = line_[7] == '0';
     state_ = ParseState::kHeaderStart;
     return true;
   }
@@ -412,7 +417,8 @@ bool ResponseParser::headerByte(std::uint8_t c) {
       }
       if (sameName(name_, "Content-Length")) own_ = Own::kContentLength;
       if (sameName(name_, "Transfer-Encoding")) own_ = Own::kTransferEncoding;
-      // Read for one bit and acted on by nothing (task p15-07, http1.h).
+      // Read for one bit (task p15-07, http1.h), which since task p26-02 decides whether the
+      // connection is kept.
       if (sameName(name_, "Connection")) own_ = Own::kConnection;
       state_ = ParseState::kHeaderValue;
       return true;

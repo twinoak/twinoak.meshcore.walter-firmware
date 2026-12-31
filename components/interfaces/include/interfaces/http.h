@@ -26,7 +26,7 @@ inline const char* describe(HttpMethod method) {
 }
 
 // A request header the caller adds (Range, If-Range, Authorization, Content-Type ...). The
-// writer adds Host, Connection and Content-Length itself.
+// writer adds Host and Content-Length itself, and no `Connection` at all (task p26-02).
 struct HttpHeader {
   const char* name = nullptr;
   const char* value = nullptr;
@@ -143,13 +143,32 @@ struct HttpResponse {
   bool has_content_length = false;
   std::uint32_t content_length = 0;     // when has_content_length
   bool chunked = false;                 // Transfer-Encoding: chunked was used
-  // The response's `Connection` header carried `close` (task p15-07). Nothing is done about it -
-  // one request is one connection here whatever the server says - and it is reported because a
-  // call's record says whether the close that followed the last byte was one the server had
-  // announced (core/net/call_record.h).
+  // The response's `Connection` header carried `close` (task p15-07). Since task p26-02 it is
+  // acted on - a connection whose answer said so is not kept for the next call - and it is still
+  // reported, because a call's record says whether the close that followed the last byte was one
+  // the server had announced (core/net/call_record.h).
   bool connection_close = false;
   std::uint64_t body_bytes = 0;         // bytes handed to the sink
   std::uint32_t elapsed_ms = 0;
+  // The call went over a connection kept from the call before it, and not one opened for it
+  // (task p26-02, core/net/http_over_tls.h).
+  bool kept_connection = false;
+  // The call was made a second time: its first try, on a kept connection, failed before a byte
+  // of an answer came, and this response is the second try's, on a connection opened for it.
+  bool made_again = false;
+};
+
+// What a transport has done with its connections since it was made, which on a mast is since the
+// wake began (task p26-02): how many calls it was asked for, how many connections it opened for
+// them, how many calls went over a connection kept from the call before, how many kept
+// connections the other end had closed by the time they were wanted, and how many calls were made
+// a second time.
+struct HttpConnections {
+  std::uint32_t calls = 0;
+  std::uint32_t opened = 0;
+  std::uint32_t over_kept = 0;
+  std::uint32_t found_closed = 0;
+  std::uint32_t made_again = 0;
 };
 
 class Http {
@@ -161,6 +180,16 @@ class Http {
   // the only combination in which the body was whole.
   virtual void request(const HttpRequest& request, HttpWantedHeader* wanted, std::size_t wanted_count,
                        HttpResponse* response, HttpBodySink& sink) = 0;
+
+  // **The connection a call left open is closed, from this end** (task p26-02). A transport may
+  // keep the connection of a call that was answered for the next call to the same server; this
+  // is how everything that takes the board away from the server says so first - the sleep, a
+  // restart, a step of an update or of a session. Harmless when nothing is kept, and the default
+  // is for a transport that keeps nothing.
+  virtual void hangUp() {}
+
+  // The counts above. A transport that keeps none says nothing happened.
+  virtual HttpConnections connections() const { return HttpConnections{}; }
 };
 
 }  // namespace interfaces

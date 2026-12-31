@@ -93,6 +93,10 @@ TEST_CASE("a batch the server took and whose answer was lost goes out again unde
   // The post reaches the server, which stores it; the answer never reaches this board, which is
   // the failure of 16 November 2026 as the unit met it.
   bench.server().loseTheAnswerToObservations(1);
+  // A server that closes after every answer, so that the lost answer is the call's end. On a
+  // connection kept from the call before it the post is made once more in the same wake (task
+  // p26-02, `test_one_connection_for_a_wake.cpp`), and this case is about what a sleep keeps.
+  bench.world.http.server.keeps_connections = false;
 
   REQUIRE(wakeUntilBatches(bench, 1) == 1);
   const std::string id = bench::member(bench.server().batches[0], "clientId");
@@ -150,6 +154,10 @@ TEST_CASE("a batch whose answer is lost twice is still that batch, and costs the
     bench.world.simrak->observations.push_back(heard(static_cast<std::uint8_t>(0xC0 + i), "Risskov Garden"));
   }
   bench.server().loseTheAnswerToObservations(2);
+  // A server that closes after every answer, so that the lost answer is the call's end. On a
+  // connection kept from the call before it the post is made once more in the same wake (task
+  // p26-02, `test_one_connection_for_a_wake.cpp`), and this case is about what a sleep keeps.
+  bench.world.http.server.keeps_connections = false;
 
   REQUIRE(wakeUntilBatches(bench, 3) >= 3u);
   const std::string id = bench::member(bench.server().batches[0], "clientId");
@@ -237,6 +245,10 @@ TEST_CASE("`agent obs` names a batch waiting for its answer and says since which
     bench.world.simrak->observations.push_back(heard(static_cast<std::uint8_t>(0xA0 + i), "Risskov Garden"));
   }
   bench.server().loseTheAnswerToObservations(3);
+  // A server that closes after every answer, so that the lost answer is the call's end. On a
+  // connection kept from the call before it the post is made once more in the same wake (task
+  // p26-02, `test_one_connection_for_a_wake.cpp`), and this case is about what a sleep keeps.
+  bench.world.http.server.keeps_connections = false;
 
   REQUIRE(wakeUntilBatches(bench, 1) == 1u);
   const std::string id = bench::member(bench.server().batches[0], "clientId");
@@ -289,6 +301,10 @@ TEST_CASE("the wake a batch has been waiting since is written once and no wake w
     bench.world.simrak->observations.push_back(heard(static_cast<std::uint8_t>(0xA0 + i), "Risskov Garden"));
   }
   bench.server().loseTheAnswerToObservations(4);
+  // A server that closes after every answer, so that the lost answer is the call's end. On a
+  // connection kept from the call before it the post is made once more in the same wake (task
+  // p26-02, `test_one_connection_for_a_wake.cpp`), and this case is about what a sleep keeps.
+  bench.world.http.server.keeps_connections = false;
 
   REQUIRE(wakeUntilBatches(bench, 1) == 1u);
   CHECK(bench.half().batch.writes().writes == 1u);
@@ -312,6 +328,10 @@ TEST_CASE("a claimed twinoak.report for `observations` names the batch that is w
     bench.world.simrak->observations.push_back(heard(static_cast<std::uint8_t>(0xA0 + i), "Risskov Garden"));
   }
   bench.server().loseTheAnswerToObservations(2);
+  // A server that closes after every answer, so that the lost answer is the call's end. On a
+  // connection kept from the call before it the post is made once more in the same wake (task
+  // p26-02, `test_one_connection_for_a_wake.cpp`), and this case is about what a sleep keeps.
+  bench.world.http.server.keeps_connections = false;
   REQUIRE(wakeUntilBatches(bench, 1) == 1u);
   const std::string id = bench::member(bench.server().batches[0], "clientId");
   const std::uint32_t at = bench.duty().wake().wakes;

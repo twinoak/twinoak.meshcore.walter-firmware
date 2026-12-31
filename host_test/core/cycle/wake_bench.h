@@ -383,6 +383,16 @@ struct WakeWorld {
     // One modem, and one library in front of it (task p24-01, sim/modem_library.h): the sockets'
     // calls go through the same door as the uplink's, and a pulse of the line resets the modem.
     http.socket.library = &modem.library;
+    // **The server keeps a connection open for the next call** (task p26-02,
+    // sim/scripted_server.h): a wake's calls go over one. A test of a server that closes after
+    // every answer turns it off.
+    http.server.keeps_connections = true;
+    // ... and it is closed from this end before the modem is taken down, which is the only time
+    // the modem can be told (`AT+SQNSH`): every take-down of every test is checked for it.
+    modem.on_take_down = [this] {
+      INFO("the connection to the server at the moment the modem is taken down");
+      CHECK_FALSE(http.socket.isOpen());
+    };
     modem_line.on_pulse = [this] { modem.resetByLine(); };
   }
 
@@ -556,6 +566,8 @@ struct WakeWalter {
     // What a boot finds of the chip's watchdog: off. And no sleep of this life with it armed.
     w.chip_watchdog.booted();
     sleeper.chip = &w.chip_watchdog;
+    // And none with a connection to the server open (task p26-02).
+    sleeper.a_connection_open = [this] { return w.http.socket.isOpen(); };
     w.restart_returned = [this] { return restart.asked > 0; };
     w.modem.library.ended = [this] { return watch.ended(); };
     // And the network's clock has been running while the Walter slept.

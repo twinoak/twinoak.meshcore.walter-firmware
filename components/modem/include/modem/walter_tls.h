@@ -61,6 +61,21 @@
 // this file adds is the mapping of the library's answer - bytes, *nothing held* in its two
 // spellings, or a failure with what the library's response was left holding.
 //
+// **A connection may outlive a call** (task p26-02). The transport keeps the connection of a call
+// that was answered for the next call to the same server, so open() and close() are no longer
+// one of each a request: several requests are sent and received between them. Three things here
+// follow from that. `peerClosed()` and `unread()` are what the transport asks of a kept
+// connection before it trusts it - the close and the rings come from the library's event task
+// whether or not a call is in progress, and the rotation holds both. `hangUp()` is the close of
+// a connection the other end was **not** going to close: no `+SQNSH` is on its way for it, so
+// nothing is owed, where close() goes on owing one for a connection whose answer said
+// `Connection: close` or that failed. And a connection whose modem has been taken down is
+// simply forgotten: its sockets went with it, and no command is sent to a modem that is off.
+// **What a GM02SP does with a connection the other end closed while nothing was asked, and
+// whether it raises a `+SQNSH` of its own for an AT+SQNSH, no board has shown**
+// (docs/bench.md); the accounting is right either way - a close that does arrive for an id
+// nothing is owed on is cleared by the next connection on that id.
+//
 // **A receive that failed with the close seen is the other end hanging up, and costs one command
 // timeout.** Task p15-03 asked the modem once more at that moment, on the chance that it still
 // held the answer the failed command never brought back; the unit made that ask 35 times in a
@@ -150,6 +165,14 @@ class WalterTlsSocket final : public interfaces::TlsSocket {
   // A call into the library went unanswered in this boot: the door is shut (walter_door.h).
   bool modemUnanswered() const override { return !uplink_.door().open(); }
 
+  // -- a connection kept between two calls (task p26-02, core/net/http_over_tls.h) --------------
+  // The `+SQNSH` of the connection that is open has been handed over.
+  bool peerClosed() const override { return open_ && rotation_.closedSeen(); }
+  // What the modem's rings have announced on it and no receive has taken.
+  std::size_t unread() const override { return open_ ? rotation_.announced() : 0; }
+  // AT+SQNSH for a connection the other end was not going to close: nothing is owed for it.
+  void hangUp() override;
+
   // The rotation, for the console's counters and so that the library's event handler can reach
   // it: the handler is given `this` as its argument and nothing here is a global any more.
   core::net::SocketRotation& rotation() { return rotation_; }
@@ -169,6 +192,8 @@ class WalterTlsSocket final : public interfaces::TlsSocket {
   void noteClose(int id);
 
  private:
+  // AT+SQNSH for the connection that is open, when the modem can still be asked.
+  void sayClose();
   bool before(std::uint64_t deadline_ms) const { return clock_.nowMs() < deadline_ms; }
   // The one door into the library, which is the uplink's (modem/walter_door.h).
   WalterDoor& door() const { return uplink_.door(); }

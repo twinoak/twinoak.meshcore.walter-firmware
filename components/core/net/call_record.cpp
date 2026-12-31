@@ -75,9 +75,43 @@ void CallRecord::begin() {
 }
 
 void CallRecord::onSocket(int id) {
+  // A connection opened for this call: the kept bit is cleared with the id written.
   const std::uint8_t kept = static_cast<std::uint8_t>(bytes_[2] & 0xF0u);
-  const std::uint8_t narrow = static_cast<std::uint8_t>(id > 0 && id < 16 ? id : 0);
+  const std::uint8_t narrow = static_cast<std::uint8_t>(id > 0 && id < 8 ? id : 0);
   bytes_[2] = static_cast<std::uint8_t>(kept | narrow);
+}
+
+void CallRecord::overKept(int id) {
+  onSocket(id);
+  bytes_[2] = static_cast<std::uint8_t>(bytes_[2] | kCallKeptBit);
+}
+
+void CallRecord::madeAgain(std::uint32_t took_ms, interfaces::HttpOutcome first) {
+  if (!held_) return;
+  // Not gated on recording(): this is written before the second try's request goes out, and it
+  // is about the try before it. `at_ms` is left at 0 and never printed.
+  const std::size_t index = take();
+  if (index >= kCallMoments) return;
+  std::uint8_t* at = bytes_ + kCallRecordHeadBytes + index * kCallMomentBytes;
+  put16(at, 0);
+  put16(at + 3, cap16(took_ms));
+  at[5] = 0;
+  at[2] = static_cast<std::uint8_t>(
+      static_cast<std::uint8_t>(CallMoment::kMadeAgain) |
+      static_cast<std::uint8_t>((static_cast<std::uint8_t>(first) & 0x0Fu) << 4));
+}
+
+void CallRecord::leftOver(LeftOver where, std::size_t bytes) {
+  if (!held_) return;
+  const std::size_t index = take();
+  if (index >= kCallMoments) return;
+  std::uint8_t* at = bytes_ + kCallRecordHeadBytes + index * kCallMomentBytes;
+  put16(at, 0);
+  put16(at + 3, cap16(bytes));
+  at[5] = 0;
+  at[2] = static_cast<std::uint8_t>(
+      static_cast<std::uint8_t>(CallMoment::kLeftOver) |
+      static_cast<std::uint8_t>((static_cast<std::uint8_t>(where) & 0x0Fu) << 4));
 }
 
 void CallRecord::wentOut(std::uint64_t now_ms, std::size_t bytes) {
@@ -213,6 +247,7 @@ void CallRecord::ended(interfaces::HttpOutcome outcome) {
   const std::uint8_t dropped = over > kCallDroppedAtMost ? kCallDroppedAtMost
                                                          : static_cast<std::uint8_t>(over);
   bytes_[2] = static_cast<std::uint8_t>((bytes_[2] & 0x0Fu) | static_cast<std::uint8_t>(dropped << 4));
+  // (The low nibble is the socket id and the kept bit, both left as they are.)
 }
 
 // ------------------------------------------------------------------------------- what is in it
@@ -223,7 +258,15 @@ void CallRecord::callWas(std::uint8_t what) {
   bytes_[1] = static_cast<std::uint8_t>((bytes_[1] & 0xF0u) | (what & 0x0Fu));
 }
 
-int CallRecord::socketId() const { return static_cast<int>(bytes_[2] & 0x0Fu); }
+int CallRecord::socketId() const { return static_cast<int>(bytes_[2] & 0x07u); }
+bool CallRecord::wentOverKept() const { return (bytes_[2] & kCallKeptBit) != 0; }
+bool CallRecord::wasMadeAgain() const {
+  const std::size_t count = steps();
+  for (std::size_t i = 0; i < count; ++i) {
+    if (step(i).what == CallMoment::kMadeAgain) return true;
+  }
+  return false;
+}
 std::uint16_t CallRecord::bytesSent() const { return get16(bytes_ + 3); }
 std::uint16_t CallRecord::notYets() const { return get16(bytes_ + 5); }
 std::uint8_t CallRecord::dropped() const { return static_cast<std::uint8_t>((bytes_[2] >> 4) & 0x0Fu); }
@@ -368,6 +411,13 @@ void CallRecord::describe(interfaces::TextOut& out, const char* what, const char
                     static_cast<unsigned>(bytesSent()), orMore(bytesSent(), kCallBytesAtMost),
                     static_cast<unsigned>(not_yet), orMore(not_yet, kCallNotYetAtMost)));
   say(std::snprintf(line, sizeof line, "    it ended as: %s\n", interfaces::describe(outcome())));
+  // Which connection it went over (task p26-02). A call that was never dialled went over none,
+  // and a record kept by a firmware before that task has the bit clear, which is true of it:
+  // every call had a connection of its own then.
+  if (socketId() != 0) {
+    say(std::snprintf(line, sizeof line, "    it went over a connection %s\n",
+                      wentOverKept() ? "kept from the call before it" : "opened for it"));
+  }
   const std::size_t count = steps();
   if (count == 0) {
     say(std::snprintf(line, sizeof line, "    and the modem said nothing at all after that\n"));
@@ -462,6 +512,30 @@ void CallRecord::describe(interfaces::TextOut& out, const char* what, const char
                           "library's response held %s\n",
                           static_cast<unsigned>(s.asked), orMore(s.asked, kCallAskedAtMost),
                           static_cast<unsigned>(s.value), orMore(s.value, kCallBytesAtMost), held));
+        break;
+      }
+      case CallMoment::kMadeAgain: {
+        // One line, as the task asks (p26-02): the first try's end, in the transport's own words.
+        const interfaces::HttpOutcome first =
+            s.state <= static_cast<std::uint8_t>(interfaces::kHttpOutcomeLast)
+                ? static_cast<interfaces::HttpOutcome>(s.state)
+                : interfaces::HttpOutcome::kOk;
+        say(std::snprintf(line, sizeof line,
+                          "    made again: on the kept connection no byte of an answer came in "
+                          "%u%s ms (%.90s)\n",
+                          static_cast<unsigned>(s.value), orMore(s.value, kCallMomentAtMost),
+                          interfaces::describe(first)));
+        break;
+      }
+      case CallMoment::kLeftOver: {
+        const char* where =
+            s.state == static_cast<std::uint8_t>(LeftOver::kPastTheEnd)
+                ? "came behind the last byte of the answer, in the same read"
+                : s.state == static_cast<std::uint8_t>(LeftOver::kAnnouncedAtEnd)
+                      ? "were announced and not read when the answer ended"
+                      : "were announced on the kept connection before this call, so it was not used";
+        say(std::snprintf(line, sizeof line, "    %u%s bytes that belong to no call %s\n",
+                          static_cast<unsigned>(s.value), orMore(s.value, kCallBytesAtMost), where));
         break;
       }
       case CallMoment::kNothing:

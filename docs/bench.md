@@ -85,6 +85,7 @@ Two marks:
 | [25](#25-what-a-wake-was-doing-when-it-was-ended) | What a wake was doing when it was ended | §18, the cable pulled in the middle of a wake |
 | [35](#35-the-bench-stalls-a-wake-on-purpose) ★ | The bench stalls a wake on purpose | §18, the unit at the desk with the cable out; **before any mast** |
 | [36](#36-a-wake-that-loses-nothing-to-one-call-at-the-desk) ★ | A wake that loses nothing to one call | §18, §35, the unit at the desk; a clean hour |
+| [38](#38-one-connection-for-a-wake) ★ | One connection for a wake | §18, the unit at the desk on the release before this one and then on this one |
 | [—](#what-to-bring-back) | **What to bring back** | the numbers, in one table |
 
 The numbers above are this walk's, in walking order; the task files' own section numbers are not
@@ -1632,6 +1633,7 @@ the firmware's own HTTP, and the one thing a session cannot script is the modem'
     1. observations, wake 1214, at 1792022430: nothing answered, the modem stopped answering for this socket before the body was complete
     what the modem said in it (observations), on socket 6: 1158 bytes sent, 612 receives answered "nothing buffered yet"
       it ended as: the modem stopped answering for this socket before the body was complete
+      it went over a connection opened for it
       +102 ms: a ring: the modem announced 878 bytes
       +514 ms: the other end closed
       +30150 ms (asked at +150 ms): a receive failed after 30000 ms: nothing answered, the library gave up on the command
@@ -1700,11 +1702,13 @@ the firmware's own HTTP, and the one thing a session cannot script is the modem'
   ```
     what the modem said in it (observations), on socket 6: 1158 bytes sent, 612 receives answered "nothing buffered yet"
       it ended as: the modem stopped answering for this socket before the body was complete
+      it went over a connection opened for it
       +102 ms: a ring: the modem announced 878 bytes
       +514 ms: the other end closed
       +30150 ms (asked at +150 ms): a receive failed after 30000 ms: nothing answered, the library gave up on the command
     what the modem said in the latest call that was answered (claim), on socket 1: 304 bytes sent, 0 receives answered "nothing buffered yet"
       it ended as: ok
+      it went over a connection opened for it
       +20 ms (asked at +0 ms): a receive returned 64 bytes
       +20 ms: a ring: the modem announced 512 bytes
       +40 ms (asked at +20 ms): a receive returned 64 bytes
@@ -3758,6 +3762,71 @@ named in brackets.
       inside the event's first two bytes, is lost. Nothing to walk; if `agent calls` ever shows a
       send answered and a close or a ring that the next call did not know of, this is where to
       look first.
+
+## 38. One connection for a wake
+
+From task p26-02. A wake used to open a TLS connection for every call it made - five in an
+ordinary wake - and now opens one at its first call and closes it before the sleep
+([`cycle.md`](cycle.md), *One connection for a wake's calls*). **It was tested on the host only**:
+against a scripted server that keeps a connection open, over a modem that is modelled. **No board
+has run it**, and three things about it are the modem's and the server's to say and nobody's to
+assume: whether meshmaster.dk's front end keeps a connection open when the request does not ask
+for the close, what the GM02SP says when the other end closes a connection nothing is being asked
+on, and what `AT+SQNSH` costs on a connection the other end has not closed. By cable type the
+command; without one, *Fetch now* on meshmaster.dk's Diagnostics tab gives the same lines, in the
+section named in brackets.
+
+- [ ] ★ **The handshakes of an ordinary wake, before and after.** On the release before this one:
+      three ordinary wakes of the unit at the desk, and for each the seconds awake (`journal`
+      [`journal`], `awake N s`) and the calls it made (the unit's page on meshmaster.dk). That
+      firmware made a connection a call, so its handshakes are its calls. Then this release, three
+      ordinary wakes: `agent calls` [`calls`] after each, the line `this boot: N call(s) to a
+      server over N connection(s) opened; ...`. **Expected: `over 1 connection(s) opened`, every
+      wake, with `0 made again`**, and fewer seconds awake by about a handshake for every call
+      after the first. Write down both threes - calls, connections, seconds awake - side by side.
+
+- [ ] **Whether the server keeps the connection.** If the line says as many connections as calls
+      and `0 went over a kept connection`, the server is closing after every answer: `agent calls`
+      prints the latest answered call's record, and its last line but one says `and it said
+      Connection: close`. Nothing is wrong with the unit then and nothing is gained either; bring
+      the line back, because the server's front end is where that is changed, not this firmware.
+
+- [ ] **What the modem says about a connection closed while idle.** A job that takes a while
+      between its claim and its result is the case: a `status` of a neighbour a few hops away, or
+      a power cycle of the radio with `offSeconds` 60. After such a wake, `agent calls`: **`1
+      found theirs closed and opened a new one`** means the server closed the idle connection and
+      the modem said so (`+SQNSH`), which is the cheap case. **`1 made again`** means the
+      connection had gone and the modem had not said so; the record of a call made again that
+      then failed has `made again: on the kept connection no byte of an answer came in N ms
+      (...)`, and `N` and the words in the brackets are what to bring back - an `N` near 15000
+      with `the deadline passed` is a modem that took the bytes and said nothing, and is 15 s of
+      a wake that a shorter wait for a kept connection's first byte would give back. Neither
+      count, and one connection: the server's patience is longer than the job; write down how
+      long the job took.
+
+- [ ] **The close before the sleep.** `lte` [`modem`] after a wake by cable (`agent wake`, then
+      `lte`): the socket block's `waited for` and `timed out` are 0 for the first connection of
+      the *next* `agent wake` - a connection closed from this end owes no close, so nothing waits
+      250 ms for one. A count there means the modem reports a close for our own `AT+SQNSH` after
+      all, or the server's close crossed ours; bring the block back.
+
+- [ ] ★ **A download, before any unit on a mast.** `lte up`, then `fetch <base-url>` of a release
+      (§13). The ranges go over one connection to each host - the redirect to the asset host
+      opens the second. `agent calls` afterwards: connections opened against calls made, and the
+      `fetch` line's milliseconds against the same fetch on the release before. **Expected: two
+      or three connections for the whole fetch, and no `made again`.** A range that fails in the
+      middle is retried by the download as it always was (`attempt 2`), on a new connection.
+
+- [ ] **An apply and a session, once each.** The radio's *Offer and apply*, and a NoiseScope
+      session of two steps. Both close the connection before every step and open one again for
+      the calls between, so `agent calls` after each shows a handful of connections and not one -
+      and fewer than calls. The lines of a session's steps still all arrive (§19's count), which
+      is what the close before a step is for.
+
+- [ ] **Bytes that belong to no call** should never be seen: `agent calls` on any unit, any day,
+      with a record that has `bytes that belong to no call`. It means the modem announced bytes
+      on a connection after the answer on it had ended. Bring back the whole record and the one
+      before it.
 
 ## What to bring back
 

@@ -55,7 +55,8 @@ TEST_CASE("a small GET: 200, the body, the headers asked for, the trace line") {
   CHECK(seen.method == "GET");
   CHECK(seen.path == "/hello");
   CHECK(seen.host == "server.example");
-  CHECK(seen.header("Connection") == "close");
+  // No `Connection` header since task p26-02: the connection is the wake's, not the call's.
+  CHECK_FALSE(seen.has("Connection"));
   CHECK(has(seen.header("User-Agent"), "twinoak-walter"));
   CHECK_FALSE(seen.has("Authorization"));
   // The connection was held to the host's root, and closed afterwards.

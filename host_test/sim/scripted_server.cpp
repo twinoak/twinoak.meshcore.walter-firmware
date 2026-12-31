@@ -95,7 +95,7 @@ std::vector<std::uint8_t> ScriptedServer::response(int status, const std::vector
   append(out, "Server: scripted/1\r\n");
   for (const std::string& h : headers) append(out, h + "\r\n");
   if (with_length) append(out, "Content-Length: " + std::to_string(body_size) + "\r\n");
-  append(out, "Connection: close\r\n\r\n");
+  append(out, connectionLine() + "\r\n");
   if (body != nullptr && body_size != 0) out.insert(out.end(), body, body + body_size);
   return out;
 }
@@ -106,7 +106,7 @@ std::vector<std::uint8_t> ScriptedServer::chunkedResponse(int status, const std:
   std::vector<std::uint8_t> out;
   append(out, "HTTP/1.1 " + std::to_string(status) + " " + statusText(status) + "\r\n");
   for (const std::string& h : headers) append(out, h + "\r\n");
-  append(out, "Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n");
+  append(out, "Transfer-Encoding: chunked\r\n" + connectionLine() + "\r\n");
   if (chunk == 0) chunk = 1;
   for (std::size_t at = 0; at < body_size;) {
     const std::size_t n = body_size - at < chunk ? body_size - at : chunk;
@@ -121,7 +121,57 @@ std::vector<std::uint8_t> ScriptedServer::chunkedResponse(int status, const std:
   return out;
 }
 
+namespace {
+
+std::string lowered(const std::string& text) {
+  std::string out = text;
+  for (char& c : out) {
+    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+  }
+  return out;
+}
+
+// Whether the connection a response went over may carry another request, read off the response
+// as it is on the wire (RFC 7230 §6.3 and §3.3.3): HTTP/1.1, no `Connection: close`, and an end
+// of its own - a length, chunks, or a status that has no body.
+bool persistsAfter(const std::vector<std::uint8_t>& response) {
+  const std::string text(response.begin(), response.end());
+  const std::size_t head_end = text.find("\r\n\r\n");
+  if (head_end == std::string::npos) return false;
+  const std::string head = lowered(text.substr(0, head_end + 2));
+  if (head.compare(0, 9, "http/1.1 ") != 0) return false;
+  const std::size_t connection = head.find("\r\nconnection:");
+  if (connection != std::string::npos) {
+    const std::size_t line_end = head.find("\r\n", connection + 2);
+    if (head.substr(connection, line_end - connection).find("close") != std::string::npos) return false;
+  }
+  if (head.find("\r\ncontent-length:") != std::string::npos) return true;
+  if (head.find("\r\ntransfer-encoding:") != std::string::npos) return true;
+  return head.compare(9, 3, "204") == 0 || head.compare(9, 3, "304") == 0;
+}
+
+}  // namespace
+
 std::vector<std::uint8_t> ScriptedServer::respond(const std::string& text) {
+  // **Does this answer leave the connection open?** (task p26-02.) The server's own choice
+  // first - it keeps connections at all, it has not answered its fill on this one, and the
+  // request did not ask for the close - and then what the bytes it sends say, which is all the
+  // other end has to go by and so all the socket is told.
+  ++on_this_connection_;
+  const std::size_t head_end = text.find("\r\n\r\n");
+  const std::string head = lowered(text.substr(0, head_end == std::string::npos ? text.size() : head_end));
+  const std::size_t asked = head.find("\r\nconnection:");
+  const bool asked_to_close =
+      asked != std::string::npos &&
+      head.substr(asked, head.find("\r\n", asked + 2) - asked).find("close") != std::string::npos;
+  keep_this_one_ = keeps_connections && !asked_to_close &&
+                   (requests_a_connection == 0 || on_this_connection_ < requests_a_connection);
+  const std::vector<std::uint8_t> out = answerTo(text);
+  closes_after_last_ = !out.empty() && !(keeps_connections && persistsAfter(out));
+  return out;
+}
+
+std::vector<std::uint8_t> ScriptedServer::answerTo(const std::string& text) {
   // The request line and the headers; the body by Content-Length.
   SeenRequest r;
   std::size_t at = 0;

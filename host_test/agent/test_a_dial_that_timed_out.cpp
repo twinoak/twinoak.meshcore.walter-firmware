@@ -116,6 +116,8 @@ TEST_CASE("the second dial of a wake is the one not answered: the first call sta
   sim::ModemLibrary& library = bench.world.modem.library;
   library.unanswered = "socketDial";
   library.unanswered_after = 1;
+  // A wake has a second dial only against a server that closes after every answer (task p26-02).
+  bench.world.http.server.keeps_connections = false;
   const Pass& pass = bench.oneWake();
 
   CHECK(library.count("socketDial") == 2);

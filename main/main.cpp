@@ -471,6 +471,10 @@ extern "C" void app_main() {
   core::net::CallRecord* call_record = new core::net::CallRecord();
   https.recordInto(call_record);
   tls_socket.recordInto(call_record);
+  // One connection for a wake's calls (task p26-02, core/net/http_over_tls.h): the transport
+  // keeps the connection of a call that was answered, and the uplink's take-down - the sleep's,
+  // a failure's, `lte down`'s - has it closed from this end before the modem goes off.
+  uplink.closesBeforeTakeDown(&https);
   // And a second block of it for **the latest call of this boot that was answered** (task
   // p15-07), which `agent calls` and the report lay beside the failed one a sleep kept. There is
   // one live record and the next call overwrites it, so a call that worked is copied out of it

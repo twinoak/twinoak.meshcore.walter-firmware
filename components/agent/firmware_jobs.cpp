@@ -1313,6 +1313,11 @@ bool FirmwareJobs::runApply(const mm::ClaimedJob& job, const char* payload, mm::
     } else if (clock_.nowMs() >= extend_due_ms_) {
       extendLease(job.id, ctx);
     }
+    // **Nothing is held open to the server over a step** (task p26-02): a flash is a quarter of
+    // an hour and a proving period three minutes, and a connection kept over one is a connection
+    // the other end gives up on while nobody is looking. The lease and the progress post above
+    // shared one; it is put down here and the next post opens its own.
+    server_.hangUp();
     const upd::StepResult s = parts_.update->step();
     if (s.changed) {
       char note[kJournalNoteBytes];
@@ -1492,6 +1497,9 @@ bool FirmwareJobs::runSelfApply(const mm::ClaimedJob& job, const char* expected_
   // a `HELLO` nobody had decided about.
   request.radio_known_down = core::supervisor::radioKnownDown(radioHealth());
   const std::uint64_t began = clock_.nowMs();
+  // **The connection is closed before the restart** (task p26-02): the switch does not return on
+  // a board, and a restart with a connection open leaves the server holding its end of it.
+  server_.hangUp();
   const upd::SelfReason why = parts_.self->switchNow(request);
   did_.outside_ms += static_cast<std::uint32_t>(clock_.nowMs() - began);
   if (why != upd::SelfReason::kNone) {
@@ -2832,6 +2840,11 @@ bool FirmwareJobs::runSession(const mm::ClaimedJob& job, const char* payload, mm
         extendLease(job.id, ctx);
       }
     }
+    // **Nothing is held open to the server over a step** (task p26-02; rail R25 is the rule that
+    // nothing is *asked* of it there): the lease above, and the lines and the progress of the
+    // step before, shared one connection, and it is put down before the machine is stepped - a
+    // flash, a scan and the wait for a scanner's lines are minutes each.
+    server_.hangUp();
     const upd::SessionStep s = parts_.session->step();
     // **The flash did not begin and is being made once more** (task p18-05): the update machine
     // journalled it, the session's own stage did not move, and this is the one line of that
@@ -3203,6 +3216,9 @@ bool FirmwareJobs::runProvision(const mm::ClaimedJob& job, const char* payload,
   ctx.log("the five conditions hold: S-5a's seven steps begin");
   did_.asks = static_cast<std::uint8_t>(did_.asks | interfaces::askBit(interfaces::Ask::kUpdateRadio));
   did_.carried = interfaces::Ask::kUpdateRadio;
+  // The seven steps are one call of minutes this end cannot interrupt: nothing is held open to
+  // the server over it (task p26-02).
+  server_.hangUp();
   looked = provision_->run(radio_.slot(), core::nrf52::grantFromJobCommand(named[1], named[0]));
   const prov::Result& done = looked;
   // **The last step that *ended*** (the contract): `Result::ended` is the step a run ended *in*,

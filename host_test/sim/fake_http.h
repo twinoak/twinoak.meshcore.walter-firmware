@@ -41,6 +41,9 @@ class FakeHttp final : public interfaces::Http {
                interfaces::HttpBodySink& sink) override {
     http.request(request, wanted, wanted_count, response, sink);
   }
+  // The kept connection and the counts are the transport's own (task p26-02).
+  void hangUp() override { http.hangUp(); }
+  interfaces::HttpConnections connections() const override { return http.connections(); }
 };
 
 }  // namespace sim

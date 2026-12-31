@@ -183,6 +183,60 @@ class FakeTlsSocket final : public interfaces::TlsSocket {
   // whatever the modem announced, and the modem is asked every 50 ms before anything has arrived.
   bool as_v0_1_18 = false;
 
+  // -- a connection kept between two calls (task p26-02) ---------------------------------------
+  // Whether a connection outlives an answer is the **server's** script (scripted_server.h,
+  // `keeps_connections`): this socket asks it after every answer whether it hung up. A server
+  // that did not leaves the connection open with no close on its way, and the next request sent
+  // on it is answered like the first. What can go wrong with such a connection is scripted here.
+  //
+  // The server closes a connection nothing has been asked on for this long, counted from the
+  // last byte read; 0 for never. The close is handed over as any other is - at once, or never
+  // with `close_event_lost`, which is a connection that has gone and that nobody was told about.
+  std::uint32_t server_idle_close_ms = 0;
+  // The request numbered so (0-based, counted over this socket's life as `drop_at_request` is)
+  // finds its connection gone, **when it is sent on a connection that has answered one before**:
+  // the other end closed it and the modem said nothing. -1 for never.
+  int kept_gone_at_request = -1;
+  // What a request sent on a connection that has gone meets.
+  enum class Gone : std::uint8_t {
+    kSaysNothing = 0,     // the modem takes the bytes and nothing ever comes back
+    kRefusesTheSend = 1,  // the modem answers the send with an error
+    kClosesOnTheSend = 2, // the modem takes the bytes and then hands over the close
+  };
+  Gone gone = Gone::kSaysNothing;
+
+  // What became of the connections, for a test to read: the requests each one took (answered or
+  // not), in the order the connections were opened, and how many were put down by hangUp().
+  std::vector<int> requests_on;
+  int hang_ups = 0;
+  // When each connection was open, on the world's clock: for a test that has to show that none
+  // was at some moment - a sleep, a flash, a step of a session.
+  struct Span {
+    std::uint64_t from_ms = 0;
+    std::uint64_t to_ms = 0;  // not read while `open`
+    bool open = false;
+  };
+  std::vector<Span> spans;
+  // Whether a connection was open inside the stretch from `from_ms` to `to_ms`. One closed at
+  // the very millisecond the stretch begins, or opened at the one it ends, was not: a clock that
+  // only moves in delays cannot tell those from *before* and *after*. With the two the same it
+  // asks about that one moment.
+  bool openDuring(std::uint64_t from_ms, std::uint64_t to_ms) const {
+    for (const Span& span : spans) {
+      const bool still = span.open;
+      if (from_ms == to_ms) {
+        if (span.from_ms <= from_ms && (still || span.to_ms > from_ms)) return true;
+      } else if (span.from_ms < to_ms && (still || span.to_ms > from_ms)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool peerClosed() const override;
+  std::size_t unread() const override;
+  void hangUp() override;
+
   // Every read asked of the modelled modem, over this socket's life: when (after the request went
   // out), for how many bytes, how many the modem held at that moment and how many came back.
   struct Read {
@@ -242,6 +296,14 @@ class FakeTlsSocket final : public interfaces::TlsSocket {
   void deliverDueCloses();
   void deliverClose(int id);
   void endConnection();
+  // -- a kept connection (task p26-02) --------------------------------------------------------
+  // The request after an answered one, on the same connection: the script for one request back
+  // to its beginning, with whatever the modem still held of the last answer in front.
+  void beginNextRequest();
+  // The server's idle close, when its time has come.
+  void idleUntilNow();
+  // The socket is closed at this end: AT+SQNSH, and the counts.
+  void putDown();
 
   // -- the scripted modem (task p15-02) -------------------------------------------------------
   // The ring and the close whose moment has come, into the rotation and the record, as the
@@ -317,6 +379,11 @@ class FakeTlsSocket final : public interfaces::TlsSocket {
   std::size_t cut_at_ = 0;  // response_ is delivered up to here, then the connection "drops"
   bool answered_ = false;
   bool dropped_ = false;
+  // Of the connection, where the two above are of the request (task p26-02).
+  bool answered_on_connection_ = false;  // the other end has answered a request on it
+  bool server_closed_ = false;           // the other end has closed it, handed over or not
+  std::uint64_t last_read_ms_ = 0;       // when the last byte of an answer was handed out
+  std::vector<std::uint8_t> carried_;    // what the modem held unread when the next request went
   int socket_id_ = 0;
   bool v010_closed_ = false;  // the one flag of the v0.1.0 rule
   std::uint32_t connections_ = 0;

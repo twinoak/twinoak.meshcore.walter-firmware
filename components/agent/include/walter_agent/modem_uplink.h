@@ -217,6 +217,17 @@ class ModemUplink final : public mm::IUplink {
   // The wake's uplink deadline on interfaces::Clock's milliseconds; 0 is none. Every call from
   // here on takes what is left of it as its total deadline.
   void setDeadline(std::uint64_t deadline_ms) { deadline_ms_ = deadline_ms; }
+
+  // **The connection to the server is closed from this end** (task p26-02,
+  // core/net/http_over_tls.h). A wake's calls go over one connection, kept open between them; it
+  // is put down here when the exchange is over and before anything that keeps the board away
+  // from the server for minutes - a step of an update or of a session, a provision, the switch
+  // to another image (walter_agent/firmware_jobs.h). Harmless when none is open; the next call
+  // opens its own.
+  void hangUp() { http_.hangUp(); }
+  // What the transport has done with its connections in this boot, for `agent calls` and the
+  // report: the calls, the connections opened for them, the calls that went over a kept one.
+  interfaces::HttpConnections connections() const { return http_.connections(); }
   std::uint64_t deadline() const { return deadline_ms_; }
   // **Whether the radio has lost its identity** (task p10-03), as the identity read before this
   // wake found it (walter_agent/identity.h, `identityLost()`). The library builds the heartbeat

@@ -119,6 +119,9 @@ struct SessionJob : AgentBench {
   // Every call the server took while the machine said it was listening to a step. Nought is the
   // rule of task p18-03's first deliverable, and the hook below is what makes every case check it.
   std::vector<std::string> calls_in_a_step;
+  // The waits of the firmware while a step was listened to, and those with a connection open.
+  int waits_in_a_step = 0;
+  int waits_with_a_connection = 0;
 
   explicit SessionJob(bool with_scanner = true, bool golden_in_store = true) : AgentBench() {
     if (golden_in_store) {
@@ -144,6 +147,17 @@ struct SessionJob : AgentBench {
       if (walter == nullptr || !walter->session.listening()) return;
       calls_in_a_step.push_back(path);
       CHECK_MESSAGE(false, "a call to the server between a step's command and its end: " << path);
+    };
+    // And **no connection is open either** (task p26-02): the wake's one connection is closed
+    // from this end before a step, so the modem has nothing of ours to announce while the UART
+    // is the scanner's. Asked at every wait of the firmware, of the machine itself.
+    world.on_tick = [this](std::uint32_t) {
+      if (walter == nullptr || !walter->session.listening()) return;
+      ++waits_in_a_step;
+      if (world.http.socket.isOpen()) {
+        ++waits_with_a_connection;
+        CHECK_MESSAGE(false, "a connection to the server open while a step is listened to");
+      }
     };
   }
 

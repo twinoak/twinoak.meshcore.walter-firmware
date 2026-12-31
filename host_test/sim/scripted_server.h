@@ -99,6 +99,23 @@ class ScriptedServer {
   bool honour_if_range = true;      // false: If-Range is ignored
   std::string raw_response;         // when set, sent verbatim to any request
   bool no_response = false;         // the server takes the request and says nothing (a stall)
+  // **A server that keeps a connection open for the next request** (task p26-02), as HTTP/1.1
+  // does unless one end says `close` (RFC 7230 §6.3) - and this firmware's requests no longer
+  // say it. With it on, an answer built here carries no `Connection: close` and the socket is
+  // told the server did not hang up (`closesAfterLast()`), so the next request goes over the
+  // same connection. A request that itself says `Connection: close` is still answered with it,
+  // and an answer with no framing still ends with the connection.
+  //
+  // **Off by default, and that is a statement about the tests and not about the server**: a
+  // server that says `Connection: close` in every answer and then closes is a server HTTP/1.1
+  // allows, the transport must go on working against it exactly as it did, and every test
+  // written before that task was written against it. The wake benches and the tests of task
+  // p26-02 turn it on. What meshmaster.dk's front end really does with a request that asks for
+  // no close is `docs/bench.md`'s to show.
+  bool keeps_connections = false;
+  // How many requests the server answers on one connection before it says `Connection: close`
+  // in an answer and hangs up (nginx's `keepalive_requests`); 0 for as many as come.
+  int requests_a_connection = 0;
   // **meshmaster.dk's rule, not a knob of the script** (task p10-05): a request to a path under
   // `kAgentPrefix` that does not carry `kAgentVersionHeader` is answered with the 400 of problem
   // details `AgentV1.RequireVersionHeaderAsync` answers, before the script is consulted at all.
@@ -131,7 +148,21 @@ class ScriptedServer {
   // The response to a request as it arrived, as the bytes to send back. Empty when `no_response`.
   std::vector<std::uint8_t> respond(const std::string& request_text);
 
+  // A connection was opened to this server: the count of `requests_a_connection` begins again.
+  void connectionOpened() { on_this_connection_ = 0; }
+  // Whether the server hangs up behind the response respond() last built: it said
+  // `Connection: close`, it is not HTTP/1.1, or it has no framing but the close. False for a
+  // request that got no response at all - a server that says nothing closes nothing.
+  bool closesAfterLast() const { return closes_after_last_; }
+
  private:
+  // respond(), before the question of the connection.
+  std::vector<std::uint8_t> answerTo(const std::string& request_text);
+  // `Connection: close` and its line end, or nothing when this answer leaves the connection open.
+  std::string connectionLine() const { return keep_this_one_ ? "" : "Connection: close\r\n"; }
+  int on_this_connection_ = 0;
+  bool keep_this_one_ = false;
+  bool closes_after_last_ = true;
   static std::string statusText(int status);
   static void append(std::vector<std::uint8_t>& out, const std::string& text);
   std::vector<std::uint8_t> response(int status, const std::vector<std::string>& headers,

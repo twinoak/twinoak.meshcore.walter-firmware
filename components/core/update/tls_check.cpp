@@ -13,6 +13,11 @@ UplinkVerdict TlsHandshakeCheck::check() {
       return UplinkVerdict::kFailed;
     }
   }
+  // A connection the transport kept for its next call (task p26-02, core/net/http_over_tls.h)
+  // is on this same socket, and one object holds one connection: it goes first. The transport
+  // asks the socket whether its kept connection is still open before it uses it, so it finds
+  // out by itself.
+  if (socket_.isOpen()) socket_.hangUp();
   last_ = socket_.open(host_, port_, net::rootForHost(host_), deadline);
   socket_.close();
   return last_ == interfaces::TlsOpen::kOpen ? UplinkVerdict::kReached : UplinkVerdict::kFailed;
