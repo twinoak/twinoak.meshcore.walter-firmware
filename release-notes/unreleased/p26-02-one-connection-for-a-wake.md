@@ -1,1 +1,0 @@
-A wake now makes all its calls to the server over one connection instead of one for each call, so it is awake for less time and uses less of the battery on each; `agent calls` says how many connections the calls went over and whether a call had to be made again. Seen on the host tests and in QEMU, not yet on a board.
