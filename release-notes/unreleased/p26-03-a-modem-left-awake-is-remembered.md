@@ -1,1 +1,0 @@
-A modem that did not answer when it was told to go to sleep is no longer left awake for sleep after sleep: the unit remembers it, and every wake after asks again before its own sleep, also a wake the battery keeps from the modem, until the modem answers. The journal says when it began and ended, and `reboots` shows it meanwhile. Tested on the host only; no board has run it.
